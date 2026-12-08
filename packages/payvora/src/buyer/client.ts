@@ -24,5 +24,13 @@ export function createBuyer(options: BuyerOptions) {
     getOrder: (orderId: string, accessToken: string) => call('GET', `/v1/orders/${orderId}`, undefined, { authorization: `Bearer ${accessToken}` }),
     payCheckout: (orderId: string, accessToken: string, urls: { successUrl: string; cancelUrl: string }, idempotencyKey: string) =>
       call('POST', `/v1/orders/${orderId}/pay/checkout`, urls, { authorization: `Bearer ${accessToken}`, 'idempotency-key': idempotencyKey }),
+    paySpt: (orderId: string, accessToken: string, sharedPaymentToken: string, idempotencyKey: string) =>
+      call('POST', `/v1/orders/${orderId}/pay/spt`, { shared_payment_token: sharedPaymentToken }, { authorization: `Bearer ${accessToken}`, 'idempotency-key': idempotencyKey }),
+    payMpp: (orderId: string, accessToken: string, input: { credential?: string; challengeId?: string } = {}) => {
+      const headers: Record<string, string> = input.credential
+        ? { authorization: `Payment ${input.credential}`, 'x-order-access-token': accessToken }
+        : { authorization: `Bearer ${accessToken}` }
+      return call('POST', `/v1/orders/${orderId}/pay/mpp`, input.challengeId ? { challengeId: input.challengeId } : {}, headers)
+    },
   }
 }

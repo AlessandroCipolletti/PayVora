@@ -894,6 +894,12 @@ export class PayvoraStore {
     return this.getChallenge(row.id)
   }
 
+  async findOpenChallenge(orderId: string): Promise<any | null> {
+    const row = await this.db.get<any>(`SELECT id FROM payvora_challenges WHERE order_id=? AND state='open' ORDER BY created_at DESC LIMIT 1`, [orderId])
+    if (!row) return null
+    return this.getChallenge(row.id)
+  }
+
   async updateChallenge(id: string, patch: { state?: string; receipt?: unknown }): Promise<void> {
     await this.db.run('UPDATE payvora_challenges SET state=COALESCE(?, state), receipt_json=COALESCE(?, receipt_json) WHERE id=?', [patch.state ?? null, patch.receipt ? JSON.stringify(patch.receipt) : null, id])
   }
@@ -940,11 +946,14 @@ export class PayvoraStore {
   }
 
   async expireStaleAttempts(olderThanIso: string): Promise<string[]> {
-    const stale = await this.countStaleAttempts(olderThanIso)
+    const stale = await this.db.all<any>(
+      `SELECT id FROM payvora_payment_attempts WHERE state='attempting' AND stripe_payment_intent_id IS NULL AND updated_at <= ?`,
+      [olderThanIso],
+    )
     const expired: string[] = []
     for (const row of stale) {
       const updated = await this.db.run(
-        `UPDATE payvora_payment_attempts SET state='expired', updated_at=? WHERE id=? AND state IN ('attempting', 'processing')`,
+        `UPDATE payvora_payment_attempts SET state='expired', updated_at=? WHERE id=? AND state='attempting' AND stripe_payment_intent_id IS NULL`,
         [this.iso(), row.id],
       )
       if (updated.changes === 1) expired.push(row.id)

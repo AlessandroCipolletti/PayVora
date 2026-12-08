@@ -54,6 +54,16 @@ export class FakeStripe implements StripePort {
   readonly schedules = new Map<string, { id: string; subscriptionId: string; currentPriceId: string; nextPriceId: string; currentPeriodEnd: number; status: 'active' | 'released' }>()
   offSessionResult: 'paid' | 'failed' = 'paid'
   private renewalCount = 0
+  private readonly pendingOnceKeys = new Set<string>()
+  private readonly failOnceKeys = new Set<string>()
+
+  armSptPending(idempotencyKey: string): void {
+    this.pendingOnceKeys.add(idempotencyKey)
+  }
+
+  armSptFailure(idempotencyKey: string): void {
+    this.failOnceKeys.add(idempotencyKey)
+  }
 
   async ensureProduct(input: { name: string; existingId?: string | null }): Promise<{ id: string }> {
     if (input.existingId && this.products.has(input.existingId)) {
@@ -254,16 +264,26 @@ export class FakeStripe implements StripePort {
 
   async confirmSptPayment(input: { token: string; amount: number; currency: string; idempotencyKey: string; metadata: Record<string, string> }): Promise<PaymentIntentResult> {
     const existing = [...this.paymentIntents.values()].find((item) => item.idempotencyKey === input.idempotencyKey)
-    if (existing) return existing
+    if (existing) {
+      if (existing.status === 'processing') existing.status = 'succeeded'
+      return existing
+    }
     const record = await this.verifySpt(input.token)
+    const bound = Boolean(input.metadata.challengeId || record.challengeId)
     if (record.currency !== input.currency) throw new PayvoraError('TOKEN_INVALID', { reason: 'currency' })
-    if (record.amountCap < input.amount) throw new PayvoraError('SPT_AMOUNT_EXCEEDED')
+    if (record.amountCap < input.amount || (bound && record.amountCap !== input.amount)) throw new PayvoraError('SPT_AMOUNT_EXCEEDED')
     if (record.used) throw new PayvoraError('TOKEN_INVALID', { reason: 'used' })
-    record.used = true
-    this.spt.set(input.token, record)
+    if (bound && record.challengeId !== input.metadata.challengeId) throw new PayvoraError('TOKEN_INVALID', { reason: 'challenge' })
+    if (input.metadata.profileId && record.profileId !== input.metadata.profileId) throw new PayvoraError('TOKEN_INVALID', { reason: 'profile' })
+    const fail = this.failOnceKeys.delete(input.idempotencyKey)
+    const pending = this.pendingOnceKeys.delete(input.idempotencyKey)
+    if (!fail) {
+      record.used = true
+      this.spt.set(input.token, record)
+    }
     const intent: PaymentIntentResult & { metadata: Record<string, string>; idempotencyKey: string } = {
       id: createId('pi'),
-      status: 'succeeded',
+      status: fail ? 'failed' : pending ? 'processing' : 'succeeded',
       amount: input.amount,
       currency: input.currency,
       metadata: input.metadata,

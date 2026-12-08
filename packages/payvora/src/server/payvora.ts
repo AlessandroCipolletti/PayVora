@@ -880,40 +880,56 @@ export class Payvora {
     },
     paySpt: async (input: { orderId: string; accessToken: string; sharedPaymentToken: string; idempotencyKey: string }) => {
       if (!this.channelEnabled('spt')) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'spt' })
+      if (!input.sharedPaymentToken) throw new PayvoraError('INVALID_INPUT', { field: 'sharedPaymentToken' })
       const order = await this.authorizedOrder(input.orderId, input.accessToken)
       if (order.paymentStatus === 'paid') return this.publicOrder(order)
-      await this.reserveAttempt(order, 'spt', input.idempotencyKey)
-      const intent = await this.requireStripe().confirmSptPayment({ token: input.sharedPaymentToken, amount: order.totalMinor, currency: order.currency, idempotencyKey: input.idempotencyKey, metadata: { orderId: order.id } })
-      if (intent.status !== 'succeeded') throw new PayvoraError(intent.status === 'requires_action' ? 'PAYMENT_PENDING' : 'TOKEN_INVALID', { status: intent.status })
-      await this.finishOrderPayment(order.id, intent.id, 'spt')
-      return this.publicOrder(await this.authorizedOrder(order.id, input.accessToken))
+      return withLock(`order:${order.id}`, async () => {
+        const current = await this.authorizedOrder(input.orderId, input.accessToken)
+        if (current.paymentStatus === 'paid') return this.publicOrder(current)
+        const attempt = await this.reserveAttempt(current, 'spt', input.idempotencyKey)
+        const intent = await this.confirmMachineCharge(attempt, {
+          token: input.sharedPaymentToken,
+          amount: current.totalMinor,
+          currency: current.currency,
+          idempotencyKey: attempt.paymentIntentId ? attempt.idempotencyKey : input.idempotencyKey,
+          metadata: { orderId: current.id },
+        })
+        await this.settleMachineCharge(current.id, attempt, intent, 'spt')
+        return this.publicOrder(await this.authorizedOrder(current.id, input.accessToken))
+      })
     },
     payMpp: async (input: { orderId: string; accessToken: string; paymentCredential?: string; challengeId?: string }) => {
       if (!this.channelEnabled('mpp')) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'mpp' })
-      if (!this.config.stripe.businessProfileId) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'mpp', reason: 'profile' })
+      const profileId = this.config.stripe.businessProfileId
+      if (!profileId) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'mpp', reason: 'profile' })
       const order = await this.authorizedOrder(input.orderId, input.accessToken)
-      if (order.paymentStatus === 'paid') return { status: 200, order: this.publicOrder(order) }
-      const store = await this.use()
-      let challenge = input.challengeId ? await store.getChallenge(input.challengeId) : await store.latestChallenge(order.id)
-      if (!challenge || challenge.state === 'expired') {
-        const attempt = await this.reserveAttempt(order, 'mpp', `mpp:${order.id}`)
-        const id = createId('ch')
-        const expiresAt = new Date(this.config.now().getTime() + 10 * 60 * 1000).toISOString()
-        const binding = sha256(`${id}:${order.id}:${order.totalMinor}:${order.currency}`)
-        await store.insertChallenge({ id, orderId: order.id, attemptId: attempt.id, bindingDigest: binding, amount: order.totalMinor, currency: order.currency, expiresAt, state: 'open' })
-        challenge = await store.getChallenge(id)
-      }
-      if (!input.paymentCredential) {
-        return { status: 402, challengeId: challenge.id, amountMinor: challenge.amount, currency: challenge.currency, expiresAt: challenge.expiresAt, profileId: this.config.stripe.businessProfileId, method: 'stripe', intent: 'charge' }
-      }
-      if (Date.parse(challenge.expiresAt) <= this.config.now().getTime()) throw new PayvoraError('TOKEN_EXPIRED')
-      if (challenge.receipt) return { status: 200, order: this.publicOrder(order), receipt: challenge.receipt }
-      const intent = await this.requireStripe().confirmSptPayment({ token: input.paymentCredential, amount: challenge.amount, currency: challenge.currency, idempotencyKey: `mpp:${challenge.id}`, metadata: { orderId: order.id, challengeId: challenge.id } })
-      if (intent.status !== 'succeeded') throw new PayvoraError('PAYMENT_PENDING', { status: intent.status })
-      const receipt = { challengeId: challenge.id, paymentIntentId: intent.id, amountMinor: intent.amount, currency: intent.currency }
-      await store.updateChallenge(challenge.id, { state: 'paid', receipt })
-      await this.finishOrderPayment(order.id, intent.id, 'mpp')
-      return { status: 200, order: this.publicOrder(await this.authorizedOrder(order.id, input.accessToken)), receipt }
+      if (order.paymentStatus === 'paid') return this.paidMpp(order, input.challengeId)
+      return withLock(`order:${order.id}`, async () => {
+        const current = await this.authorizedOrder(input.orderId, input.accessToken)
+        if (current.paymentStatus === 'paid') return this.paidMpp(current, input.challengeId)
+        const reserved = await this.reserveAttempt(current, 'mpp', `mpp:${current.id}`)
+        const store = await this.use()
+        const challenge = await this.resolveMppChallenge(store, current, input).catch(async (error: unknown) => {
+          if (isPayvoraError(error) && error.code === 'CHALLENGE_NOT_FOUND') await this.releaseUnusedAttempt(current.id, reserved)
+          throw error
+        })
+        if (!input.paymentCredential) {
+          return { status: 402 as const, challengeId: challenge.id, amountMinor: challenge.amount, currency: challenge.currency, expiresAt: challenge.expiresAt, profileId, method: 'stripe' as const, intent: 'charge' as const }
+        }
+        if (challenge.receipt) return { status: 200 as const, order: this.publicOrder(current), receipt: challenge.receipt }
+        const attempt = await this.reserveAttempt(current, 'mpp', `mpp:${current.id}`)
+        const intent = await this.confirmMachineCharge(attempt, {
+          token: input.paymentCredential,
+          amount: challenge.amount,
+          currency: challenge.currency,
+          idempotencyKey: `mpp:${challenge.id}`,
+          metadata: { orderId: current.id, challengeId: challenge.id, profileId },
+        }, current.id)
+        await this.settleMachineCharge(current.id, attempt, intent, 'mpp')
+        const receipt = { challengeId: challenge.id, paymentIntentId: intent.id, amountMinor: intent.amount, currency: intent.currency }
+        await store.updateChallenge(challenge.id, { state: 'paid', receipt })
+        return { status: 200 as const, order: this.publicOrder(await this.authorizedOrder(current.id, input.accessToken)), receipt }
+      })
     },
     requestRefund: async (input: { orderId: string; accessToken: string; reason?: string }) => {
       const order = await this.authorizedOrder(input.orderId, input.accessToken)
@@ -956,22 +972,117 @@ export class Payvora {
   }
 
   private async finishOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string): Promise<void> {
-    await withLock(`order:${orderId}`, async () => {
-      const store = await this.use()
-      const order = await store.getOrder(orderId)
-      if (!order || order.paymentStatus === 'paid') return
-      const attempts = await store.listAttempts(orderId)
-      const attempt =
-        (attemptId ? attempts.find((item) => item.id === attemptId) : undefined) ??
-        attempts.find((item) => item.channel === channel && item.state !== 'expired') ??
-        attempts[attempts.length - 1]
-      if (attempt) await store.updateAttempt(attempt.id, { state: 'paid', paymentIntentId: paymentIntentId ?? undefined })
-      await store.updateOrder(orderId, { paymentStatus: 'paid', orderStatus: 'paid' })
-      const outboxId = await store.insertOutbox(orderId, 'ORDER_PAID', { orderId, channel })
-      await store.publishOutbox(outboxId)
-      await store.insertPayment({ orderId, type: `order_${channel}`, amountCents: order.totalMinor, currency: order.currency, providerObjectId: paymentIntentId })
-      await this.fulfill(orderId)
-    })
+    await withLock(`order:${orderId}`, () => this.applyOrderPayment(orderId, paymentIntentId, channel, attemptId))
+  }
+
+  private async applyOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string): Promise<void> {
+    const store = await this.use()
+    const order = await store.getOrder(orderId)
+    if (!order || order.paymentStatus === 'paid') return
+    const attempts = await store.listAttempts(orderId)
+    const attempt =
+      (attemptId ? attempts.find((item) => item.id === attemptId) : undefined) ??
+      attempts.find((item) => item.channel === channel && item.state !== 'expired' && item.state !== 'failed') ??
+      attempts[attempts.length - 1]
+    if (attempt) await store.updateAttempt(attempt.id, { state: 'paid', paymentIntentId: paymentIntentId ?? undefined })
+    await store.updateOrder(orderId, { paymentStatus: 'paid', orderStatus: 'paid' })
+    const outboxId = await store.insertOutbox(orderId, 'ORDER_PAID', { orderId, channel })
+    await store.publishOutbox(outboxId)
+    await store.insertPayment({ orderId, type: `order_${channel}`, amountCents: order.totalMinor, currency: order.currency, providerObjectId: paymentIntentId })
+    await this.fulfill(orderId)
+  }
+
+  private async settleMachineCharge(orderId: string, attempt: { id: string }, intent: { id: string; status: string }, channel: string): Promise<void> {
+    const store = await this.use()
+    if (intent.status === 'succeeded') {
+      await store.updateAttempt(attempt.id, { state: 'paid', paymentIntentId: intent.id })
+      await this.applyOrderPayment(orderId, intent.id, channel, attempt.id)
+      return
+    }
+    if (intent.status === 'requires_action' || intent.status === 'processing') {
+      await store.updateAttempt(attempt.id, { state: 'processing', paymentIntentId: intent.id })
+      throw new PayvoraError('PAYMENT_PENDING', { status: intent.status })
+    }
+    await store.updateAttempt(attempt.id, { state: 'failed', paymentIntentId: intent.id })
+    throw new PayvoraError('TOKEN_INVALID', { status: intent.status })
+  }
+
+  private challengeExpired(challenge: { state: string; expiresAt: string }): boolean {
+    return challenge.state === 'expired' || Date.parse(challenge.expiresAt) <= this.config.now().getTime()
+  }
+
+  private async paidMpp(order: any, challengeId?: string) {
+    const store = await this.use()
+    const challenge = challengeId ? await store.getChallenge(challengeId) : await store.latestChallenge(order.id)
+    if (challengeId && (!challenge || challenge.orderId !== order.id)) throw new PayvoraError('CHALLENGE_NOT_FOUND')
+    const receipt = challenge?.orderId === order.id ? await this.rememberMppReceipt(store, order.id, challenge) : undefined
+    return { status: 200 as const, order: this.publicOrder(order), receipt }
+  }
+
+  private async rememberMppReceipt(store: PayvoraStore, orderId: string, challenge: { id: string; attemptId?: string; amount: number; currency: string; receipt?: { challengeId: string; paymentIntentId: string; amountMinor: number; currency: string } | null }) {
+    if (challenge.receipt) return challenge.receipt
+    const attempts = await store.listAttempts(orderId)
+    const paid = attempts.find((attempt) => attempt.paymentIntentId && (attempt.id === challenge.attemptId || attempt.channel === 'mpp'))
+    if (!paid?.paymentIntentId) return null
+    const receipt = { challengeId: challenge.id, paymentIntentId: paid.paymentIntentId, amountMinor: challenge.amount, currency: challenge.currency }
+    await store.updateChallenge(challenge.id, { state: 'paid', receipt })
+    return receipt
+  }
+
+  private async confirmMachineCharge(attempt: { id?: string; paymentIntentId?: string | null }, input: { token: string; amount: number; currency: string; idempotencyKey: string; metadata: Record<string, string> }, orderId?: string) {
+    try {
+      return await this.requireStripe().confirmSptPayment(input)
+    } catch (error) {
+      if (isPayvoraError(error) && (error.code === 'TOKEN_INVALID' || error.code === 'TOKEN_EXPIRED' || error.code === 'SPT_AMOUNT_EXCEEDED')) {
+        if (orderId) await this.releaseUnusedAttempt(orderId, attempt)
+        else await this.failAttemptIfNoCharge(attempt)
+      }
+      throw error
+    }
+  }
+
+  private async failAttemptIfNoCharge(attempt: { id?: string; paymentIntentId?: string | null }): Promise<void> {
+    if (!attempt.id || attempt.paymentIntentId) return
+    await (await this.use()).updateAttempt(attempt.id, { state: 'failed' })
+  }
+
+  private async releaseUnusedAttempt(orderId: string, attempt: { id?: string; paymentIntentId?: string | null }): Promise<void> {
+    if (!attempt.id || attempt.paymentIntentId) return
+    const store = await this.use()
+    const open = await store.findOpenChallenge(orderId)
+    if (open && !this.challengeExpired(open)) return
+    await store.updateAttempt(attempt.id, { state: 'failed' })
+  }
+
+  private async resolveMppChallenge(store: PayvoraStore, order: { id: string; totalMinor: number; currency: string; paymentStatus: string }, input: { paymentCredential?: string; challengeId?: string }) {
+    if (input.challengeId) {
+      const found = await store.getChallenge(input.challengeId)
+      if (!found || found.orderId !== order.id) throw new PayvoraError('CHALLENGE_NOT_FOUND')
+      if (this.challengeExpired(found)) {
+        if (found.state !== 'expired') await store.updateChallenge(found.id, { state: 'expired' })
+        if (input.paymentCredential) throw new PayvoraError('TOKEN_EXPIRED')
+        return this.mintMppChallenge(store, order)
+      }
+      return found
+    }
+    const open = await store.findOpenChallenge(order.id)
+    if (open && !this.challengeExpired(open)) return open
+    if (open && open.state !== 'expired') await store.updateChallenge(open.id, { state: 'expired' })
+    return this.mintMppChallenge(store, order)
+  }
+
+  private async mintMppChallenge(store: PayvoraStore, order: { id: string; totalMinor: number; currency: string; paymentStatus: string }) {
+    const open = await store.findOpenChallenge(order.id)
+    if (open && !this.challengeExpired(open)) return open
+    if (open) await store.updateChallenge(open.id, { state: 'expired' })
+    const attempt = await this.reserveAttempt(order, 'mpp', `mpp:${order.id}`)
+    const id = createId('ch')
+    const expiresAt = new Date(this.config.now().getTime() + 10 * 60 * 1000).toISOString()
+    const binding = sha256(`${id}:${order.id}:${order.totalMinor}:${order.currency}`)
+    await store.insertChallenge({ id, orderId: order.id, attemptId: attempt.id, bindingDigest: binding, amount: order.totalMinor, currency: order.currency, expiresAt, state: 'open' })
+    const created = await store.getChallenge(id)
+    if (!created) throw new PayvoraError('CHALLENGE_NOT_FOUND')
+    return created
   }
 
   private async fulfill(orderId: string): Promise<void> {
@@ -1054,9 +1165,9 @@ export class Payvora {
       channels: (['checkout', 'spt', 'mpp'] as PaymentChannel[]).map((channel) => ({
         id: channel,
         supportedBySdk: true,
-        configured: this.channelEnabled(channel) && (channel === 'checkout' || Boolean(this.config.stripe.businessProfileId)),
+        configured: this.channelEnabled(channel) && (channel !== 'mpp' || Boolean(this.config.stripe.businessProfileId)),
         verifiedInTest: this.config.verifiedChannels.includes(channel),
-        enabledLive: this.config.liveAuthorized && this.config.stripe.mode === 'live' && this.channelEnabled(channel),
+        enabledLive: this.config.liveAuthorized && this.config.stripe.mode === 'live' && this.channelEnabled(channel) && (channel !== 'mpp' || Boolean(this.config.stripe.businessProfileId)),
       })),
     }),
     merchantLlms: async () => {

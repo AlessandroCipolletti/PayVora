@@ -16,7 +16,7 @@ Call `payvora.migrate()` or `payvora migrate` once per deploy. Importing the pac
 
 Pass the merchant's secret key and webhook signing secret. Use `mode: 'fake'` in tests and local demos. Use `mode: 'test'` with `sk_test_` keys for Stripe test mode. Live mode throws `LIVE_MODE_NOT_AUTHORIZED` until `liveAuthorized: true` or `PAYVORA_LIVE_AUTHORIZED=true`.
 
-Channels default to Checkout. Add `spt` and `mpp` only after the Stripe account has a business profile id (`profile_...`, not `acct_...`).
+Channels default to Checkout. Add `spt` when the host wants direct shared payment tokens. Add `mpp` only after the Stripe account has a business profile id (`profile_...`, not `acct_...`).
 
 Mount `POST /internal/webhooks/stripe` with the raw request body. The HTTP adapter reads `stripe-signature` and verifies it before any credit grant.
 
@@ -89,12 +89,14 @@ Admin list routes (`/v1/admin/accounts`, `/payments`, `/audit`, `/discounts`) su
 
 `orders.create` returns an access token once. The same idempotency key does not return the token again. A reused key with a different quote returns `IDEMPOTENCY_CONFLICT`.
 
-Pay with Checkout. The session URL stored on the attempt is the URL Stripe returned. The same idempotency key, or another key while that attempt is still fresh, returns that URL and does not open a second session. `payvora reconcile --apply` expires attempts still open after 15 minutes and expires the Stripe Checkout Session, so that URL can no longer be paid. A new idempotency key can then start another Checkout session. A paid order ignores further Checkout calls.
+Pay with Checkout. The session URL stored on the attempt is the URL Stripe returned. The same idempotency key, or another key while that attempt is still fresh, returns that URL and does not open a second session. `payvora reconcile --apply` expires an `attempting` Checkout attempt with no PaymentIntent after 15 minutes and expires the Stripe Checkout Session, so that URL can no longer be paid. A new idempotency key can then start another Checkout session. A paid order ignores further Checkout calls.
 
 `ORDER_PAID` is published when payment is recorded. Sync fulfillment then succeeds or fails. Async fulfillment stays queued until the host calls `fulfillment.runOnce` in a process that registered the handler. The guest result is available only after fulfillment succeeds. See [Guest orders](../guides/guest-orders.md).
 
-`payvora/buyer` is an HTTP client for that merchant API. `payvora/mcp` exposes read and checkout tools. It does not accept card numbers or shared payment tokens as tool arguments. `pay_order` returns a Checkout URL.
+`payvora/buyer` is an HTTP client for that merchant API, including `paySpt` and `payMpp`. `payvora/mcp` exposes read and checkout tools. It does not accept card numbers, shared payment tokens, or Payment credentials as tool arguments. `pay_order` returns a Checkout URL.
+
+Direct SPT confirms one PaymentIntent under the order lock. A pending outcome stays on that attempt until a retry succeeds or fails. MPP returns HTTP 402 and `WWW-Authenticate: Payment` until the buyer sends `Authorization: Payment`. One open challenge is reused. An expired challenge is replaced on the next request that has no credential. See [Direct SPT](../guides/direct-spt.md) and [MPP](../guides/mpp.md).
 
 ## 7. Checks
 
-`payvora doctor --json` reports migration, Stripe config, webhook secret, and the live-mode gate. `payvora init --json` prints a plan and writes nothing. `payvora init --apply` writes example files only when they are absent. `payvora reconcile --apply` applies downgrades whose period has ended, expires Checkout attempts older than 15 minutes, and expires those Stripe Checkout Sessions.
+`payvora doctor --json` reports migration, Stripe config, webhook secret, and the live-mode gate. `payvora init --json` prints a plan and writes nothing. `payvora init --apply` writes example files only when they are absent. `payvora reconcile --apply` applies downgrades whose period has ended, expires `attempting` payment attempts older than 15 minutes that have no PaymentIntent, and expires those Stripe Checkout Sessions. Attempts already in `processing` are reported and left in place.

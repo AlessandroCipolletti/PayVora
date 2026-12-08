@@ -8,8 +8,12 @@ Enable the `mpp` channel and set a Stripe business profile id.
 WWW-Authenticate: Payment method="stripe", intent="charge", amount="500", currency="usd", profile="profile_...", challenge="ch_..."
 ```
 
-The buyer obtains a scoped shared payment token from their wallet and retries with `Authorization: Payment <credential>`. Payvora confirms one PaymentIntent for that challenge. A replay returns the same receipt and does not create another charge.
+The buyer obtains a scoped shared payment token from their wallet and retries with `Authorization: Payment <credential>`. Send the order access token in `x-order-access-token` (or `accessToken` in the JSON body). Payvora confirms one PaymentIntent for that challenge, using idempotency key `mpp:{challengeId}`. A replay returns the same receipt and does not create another charge.
 
-An open Checkout attempt on the same order returns `CHANNEL_CONFLICT` until that attempt is paid, or until `payvora reconcile --apply` expires it after 15 minutes. Discovery reports `enabledLive: false` until the host turns on live authorization.
+An explicit `challengeId` must belong to the order, or the response is `CHALLENGE_NOT_FOUND`. That rejection does not leave an open attempt when the order has no challenge yet. Two requests without a credential share one open challenge. After the challenge expires, a request without a credential mints a new 402. A credential for an expired challenge returns `TOKEN_EXPIRED`. FakeStripe rejects a credential whose challenge, amount, currency, or business profile does not match the order. The amount must be exact. The open challenge stays in place after that rejection. RealStripe does not perform that binding check. A paid replay returns the stored receipt. If the receipt row was missed after a successful charge, the replay writes it from the PaymentIntent already on the attempt and does not charge again.
 
-This is the Stripe fiat charge shape used by Payvora. It is not a crypto MPP session.
+A pending confirm returns `PAYMENT_PENDING`. Retry the same challenge. `payvora reconcile --apply` does not expire a `processing` attempt that already has a PaymentIntent.
+
+An open Checkout or SPT attempt on the same order returns `CHANNEL_CONFLICT`. Reconcile expires a Checkout attempt that is still `attempting` and has no PaymentIntent after 15 minutes, and expires that Stripe Checkout Session. Discovery reports MPP `configured` only when the channel is on and a business profile id is set. `enabledLive` stays false until live mode, the channel, the profile, and `PAYVORA_LIVE_AUTHORIZED=true` all agree.
+
+This is the Stripe fiat charge shape used by Payvora. It is not a crypto MPP session. MCP does not accept the payment credential.

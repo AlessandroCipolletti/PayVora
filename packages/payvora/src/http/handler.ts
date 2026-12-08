@@ -66,22 +66,14 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
 
   const orderPay = match(path, '/v1/orders/:orderId/pay/:channel')
   if (method === 'POST' && orderPay) {
-    const accessToken = bearer(request)
     const idempotencyKey = request.headers.get('idempotency-key') ?? body.idempotencyKey ?? `pay:${orderPay.orderId}:${orderPay.channel}`
+    if (orderPay.channel === 'mpp') return payMpp(payvora, request, orderPay.orderId, body)
+    const accessToken = bearer(request)
     if (orderPay.channel === 'checkout') {
       return json(await payvora.orders.payCheckout({ orderId: orderPay.orderId, accessToken, successUrl: body.successUrl, cancelUrl: body.cancelUrl, idempotencyKey }), 201, undefined, true)
     }
     if (orderPay.channel === 'spt') {
       return json(await payvora.orders.paySpt({ orderId: orderPay.orderId, accessToken, sharedPaymentToken: body.shared_payment_token ?? body.sharedPaymentToken, idempotencyKey }), 200, undefined, true)
-    }
-    if (orderPay.channel === 'mpp') {
-      const credential = paymentCredential(request) ?? body.paymentCredential
-      const result = await payvora.orders.payMpp({ orderId: orderPay.orderId, accessToken, paymentCredential: credential, challengeId: body.challengeId })
-      if (result.status === 402) {
-        const header = `Payment method="stripe", intent="charge", amount="${result.amountMinor}", currency="${result.currency}", profile="${result.profileId}", challenge="${result.challengeId}"`
-        return json(result, 402, undefined, true, { 'www-authenticate': header })
-      }
-      return json(result, result.status, undefined, true)
     }
   }
   const orderResult = match(path, '/v1/orders/:orderId/result')
@@ -169,16 +161,23 @@ async function requireOwner(options: PayvoraHandlerOptions, request: Request, bo
   return principal
 }
 
+async function payMpp(payvora: Payvora, request: Request, orderId: string, body: any): Promise<Response> {
+  const header = request.headers.get('authorization') ?? ''
+  const credential = header.toLowerCase().startsWith('payment ') ? header.slice(8).trim() : body.paymentCredential
+  const accessToken = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : (request.headers.get('x-order-access-token') ?? body.accessToken)
+  if (!accessToken) throw new PayvoraError('UNAUTHORIZED')
+  const result = await payvora.orders.payMpp({ orderId, accessToken, paymentCredential: credential, challengeId: body.challengeId })
+  if (result.status === 402) {
+    const authenticate = `Payment method="stripe", intent="charge", amount="${result.amountMinor}", currency="${result.currency}", profile="${result.profileId}", challenge="${result.challengeId}"`
+    return json(result, 402, undefined, true, { 'www-authenticate': authenticate })
+  }
+  return json(result, result.status, undefined, true)
+}
+
 function bearer(request: Request): string {
   const header = request.headers.get('authorization') ?? ''
   if (!header.toLowerCase().startsWith('bearer ')) throw new PayvoraError('UNAUTHORIZED')
   return header.slice(7).trim()
-}
-
-function paymentCredential(request: Request): string | undefined {
-  const header = request.headers.get('authorization') ?? ''
-  if (header.toLowerCase().startsWith('payment ')) return header.slice(8).trim()
-  return undefined
 }
 
 function publicOrder(order: any) {
