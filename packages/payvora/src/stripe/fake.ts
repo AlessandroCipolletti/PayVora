@@ -135,6 +135,13 @@ export class FakeStripe implements StripePort {
     return { id, url: session.url }
   }
 
+  async expireCheckoutSession(sessionId: string): Promise<void> {
+    const session = this.sessions.get(sessionId)
+    if (!session) throw new PayvoraError('STRIPE_ERROR', { sessionId }, 'Checkout session not found')
+    if (session.status === 'complete') throw new PayvoraError('STRIPE_ERROR', { sessionId }, 'Checkout session is complete')
+    session.status = 'expired'
+  }
+
   private discountFor(subtotal: number, promotionCodeId?: string): number {
     if (!promotionCodeId) return 0
     const promo = this.promotionCodes.get(promotionCodeId)
@@ -277,6 +284,7 @@ export class FakeStripe implements StripePort {
   completeCheckout(sessionId: string): StripeEvent {
     const session = this.sessions.get(sessionId)
     if (!session) throw new PayvoraError('STRIPE_ERROR', { sessionId }, 'Checkout session not found')
+    if (session.status === 'expired') throw new PayvoraError('STRIPE_ERROR', { sessionId }, 'Checkout session expired')
     session.status = 'complete'
     if (session.mode === 'subscription' && !session.subscriptionId) {
       const price = this.prices.get(session.priceId)!

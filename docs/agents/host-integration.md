@@ -85,10 +85,16 @@ Admin list routes (`/v1/admin/accounts`, `/payments`, `/audit`, `/discounts`) su
 
 ## 6. Guest and agent buyers
 
-`registerService` publishes a paid capability. `quotes.create` freezes the price. `orders.create` returns an access token once. Later retries with the same idempotency key do not return the token again. Pay with Checkout, SPT, or MPP. Fulfillment runs only after a succeeded payment.
+`registerService` publishes a paid capability. `quotes.create` freezes `amountTotalMinor` for the quote TTL (`quoteTtlSeconds`, default 15 minutes). A later price change does not change an existing quote. Expired quotes return `QUOTE_EXPIRED`. A second order for the same quote returns `QUOTE_CONSUMED`.
+
+`orders.create` returns an access token once. The same idempotency key does not return the token again. A reused key with a different quote returns `IDEMPOTENCY_CONFLICT`.
+
+Pay with Checkout. The session URL stored on the attempt is the URL Stripe returned. The same idempotency key, or another key while that attempt is still fresh, returns that URL and does not open a second session. `payvora reconcile --apply` expires attempts still open after 15 minutes and expires the Stripe Checkout Session, so that URL can no longer be paid. A new idempotency key can then start another Checkout session. A paid order ignores further Checkout calls.
+
+`ORDER_PAID` is published when payment is recorded. Sync fulfillment then succeeds or fails. Async fulfillment stays queued until the host calls `fulfillment.runOnce` in a process that registered the handler. The guest result is available only after fulfillment succeeds. See [Guest orders](../guides/guest-orders.md).
 
 `payvora/buyer` is an HTTP client for that merchant API. `payvora/mcp` exposes read and checkout tools. It does not accept card numbers or shared payment tokens as tool arguments. `pay_order` returns a Checkout URL.
 
 ## 7. Checks
 
-`payvora doctor --json` reports migration, Stripe config, webhook secret, and the live-mode gate. `payvora init --json` prints a plan and writes nothing. `payvora init --apply` writes example files only when they are absent. `payvora reconcile --apply` applies downgrades whose period has ended.
+`payvora doctor --json` reports migration, Stripe config, webhook secret, and the live-mode gate. `payvora init --json` prints a plan and writes nothing. `payvora init --apply` writes example files only when they are absent. `payvora reconcile --apply` applies downgrades whose period has ended, expires Checkout attempts older than 15 minutes, and expires those Stripe Checkout Sessions.

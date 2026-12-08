@@ -103,6 +103,10 @@ export class RealStripe implements StripePort {
     return { id: session.id, url: session.url }
   }
 
+  async expireCheckoutSession(sessionId: string): Promise<void> {
+    await this.request('POST', `/checkout/sessions/${sessionId}/expire`)
+  }
+
   async createPortalSession(input: { customerId: string; returnUrl: string }): Promise<{ url: string }> {
     const session = await this.request('POST', '/billing_portal/sessions', { customer: input.customerId, return_url: input.returnUrl })
     return { url: session.url }

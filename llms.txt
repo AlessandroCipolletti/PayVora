@@ -7,6 +7,7 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Configuration](docs/configuration.md)
 - [Limitations](docs/limitations.md)
 - [Checkout](docs/guides/checkout.md)
+- [Guest orders](docs/guides/guest-orders.md)
 - [Credits](docs/guides/credits.md)
 - [Machine payments](docs/guides/mpp.md)
 - [Shared payment tokens](docs/guides/direct-spt.md)

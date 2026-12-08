@@ -243,8 +243,8 @@ test('phase 2 discounts, schedules, and admin http', async () => {
   const openapiBody = await openapi.json()
   assert.ok(openapiBody.paths['/v1/admin/discounts'].get)
   assert.ok(openapiBody.paths['/v1/admin/discounts'].post)
-  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 2/2')
-  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 2)
+  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 3/3')
+  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 3)
   void expired
   void capped
   await payvora.close()
@@ -252,13 +252,14 @@ test('phase 2 discounts, schedules, and admin http', async () => {
 
 test('guest quote, checkout fulfillment, conflict, and buyer', async () => {
   const { payvora, stripe } = await createTestPayvora()
+  let echoes = 0
   await payvora.registerService({
     id: 'echo',
     version: '1.0',
     description: 'Echo a prompt',
     inputSchema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string', maxLength: 100 } }, additionalProperties: false },
     pricing: { type: 'fixed', amountMinor: 500, currency: 'usd' },
-    fulfillment: { mode: 'sync', handler: async (input) => ({ echo: input.prompt }) },
+    fulfillment: { mode: 'sync', handler: async (input) => { echoes += 1; return { echo: input.prompt } } },
   })
   await payvora.registerService({
     id: 'later',
@@ -277,22 +278,35 @@ test('guest quote, checkout fulfillment, conflict, and buyer', async () => {
   assert.equal(replay.accessToken, undefined)
   assert.equal(replay.orderId, order.orderId)
   const pay = await payvora.orders.payCheckout({ orderId: order.orderId, accessToken: order.accessToken!, ...urls, idempotencyKey: 'pay-1' })
+  const payAgain = await payvora.orders.payCheckout({ orderId: order.orderId, accessToken: order.accessToken!, ...urls, idempotencyKey: 'pay-1-other' })
+  assert.equal(payAgain.sessionId, pay.sessionId)
+  assert.equal(payAgain.url, pay.url)
+  assert.equal(pay.url, stripe.sessions.get(pay.sessionId)?.url)
   await assert.rejects(() => payvora.orders.payMpp({ orderId: order.orderId, accessToken: order.accessToken! }), (error: PayvoraError) => error.code === 'CHANNEL_CONFLICT')
   await payvora.webhooks.handleEvent(stripe.completeCheckout(pay.sessionId))
   await payvora.webhooks.handleEvent(stripe.completeCheckout(pay.sessionId))
+  assert.equal(echoes, 1)
   const got = await payvora.orders.get({ orderId: order.orderId, accessToken: order.accessToken! })
   assert.equal(got.paymentStatus, 'paid')
   assert.equal(got.fulfillmentStatus, 'succeeded')
+  assert.equal(got.orderStatus, 'fulfilled')
   assert.deepEqual(got.result, { echo: 'hi' })
+  assert.equal((await payvora.store.listPendingOutbox()).length, 0)
+  const ignored = await payvora.orders.payCheckout({ orderId: order.orderId, accessToken: order.accessToken!, ...urls, idempotencyKey: 'pay-after' })
+  assert.equal(ignored.alreadyPaid, true)
   await assert.rejects(() => payvora.orders.get({ orderId: order.orderId, accessToken: 'wrong' }), (error: PayvoraError) => error.code === 'ORDER_NOT_FOUND')
 
   const asyncQuote = await payvora.quotes.create({ serviceId: 'later', input: { prompt: 'job' } })
   const asyncOrder = await payvora.orders.create({ quoteId: asyncQuote.id, idempotencyKey: 'ord-async' })
   const asyncPay = await payvora.orders.payCheckout({ orderId: asyncOrder.orderId, accessToken: asyncOrder.accessToken!, ...urls, idempotencyKey: 'pay-async' })
   await payvora.webhooks.handleEvent(stripe.completeCheckout(asyncPay.sessionId))
-  assert.equal((await payvora.orders.get({ orderId: asyncOrder.orderId, accessToken: asyncOrder.accessToken! })).fulfillmentStatus, 'queued')
+  const queued = await payvora.orders.get({ orderId: asyncOrder.orderId, accessToken: asyncOrder.accessToken! })
+  assert.equal(queued.fulfillmentStatus, 'queued')
+  assert.equal(queued.orderStatus, 'paid')
   await payvora.fulfillment.runOnce()
-  assert.equal((await payvora.orders.get({ orderId: asyncOrder.orderId, accessToken: asyncOrder.accessToken! })).fulfillmentStatus, 'succeeded')
+  const finished = await payvora.orders.get({ orderId: asyncOrder.orderId, accessToken: asyncOrder.accessToken! })
+  assert.equal(finished.fulfillmentStatus, 'succeeded')
+  assert.equal(finished.orderStatus, 'fulfilled')
 
   const handler = createPayvoraHandler({ payvora, authenticate: async () => ({ accountId: 'ws_http', isOwner: true }) })
   const buyer = createBuyer({
@@ -305,6 +319,185 @@ test('guest quote, checkout fulfillment, conflict, and buyer', async () => {
   const capabilities = await buyer.paymentCapabilities()
   assert.equal(capabilities.body.channels.find((channel: { id: string }) => channel.id === 'mpp').enabledLive, false)
   await payvora.close()
+})
+
+test('guest quotes freeze, expire, and checkout can be replaced', async () => {
+  let now = new Date('2026-06-01T00:00:00.000Z')
+  const { payvora, stripe } = await createTestPayvora({ now: () => now })
+  const originalCheckout = stripe.createCheckoutSession.bind(stripe)
+  stripe.createCheckoutSession = async (input) => {
+    const created = await originalCheckout(input)
+    if (input.mode !== 'payment') return created
+    const url = `https://checkout.stripe.com/c/pay/${created.id}`
+    const session = stripe.sessions.get(created.id)
+    if (session) session.url = url
+    return { id: created.id, url }
+  }
+  let amount = 2500
+  await payvora.registerService({
+    id: 'metered',
+    version: '1.0',
+    description: 'Metered units',
+    inputSchema: { type: 'object', required: ['units'], properties: { units: { type: 'integer' } }, additionalProperties: false },
+    pricing: { type: 'dynamic', currency: 'usd', quote: async () => ({ amountMinor: amount }) },
+    fulfillment: { mode: 'sync', handler: async (input) => ({ units: input.units }) },
+  })
+  await payvora.registerService({
+    id: 'bad-quote',
+    version: '1.0',
+    description: 'Rejects quotes',
+    inputSchema: { type: 'object', additionalProperties: true },
+    pricing: { type: 'dynamic', currency: 'usd', quote: async () => { throw new Error('quote boom') } },
+    fulfillment: { mode: 'sync', handler: async () => ({ ok: true }) },
+  })
+  await payvora.registerService({
+    id: 'breaks',
+    version: '1.0',
+    description: 'Fails fulfillment',
+    inputSchema: { type: 'object', additionalProperties: true },
+    pricing: { type: 'fixed', amountMinor: 100, currency: 'usd' },
+    fulfillment: { mode: 'sync', handler: async () => { throw new Error('nope') } },
+  })
+  let asyncCalls = 0
+  await payvora.registerService({
+    id: 'later',
+    version: '1.0',
+    description: 'Async work',
+    inputSchema: { type: 'object', additionalProperties: true },
+    pricing: { type: 'fixed', amountMinor: 100, currency: 'usd' },
+    fulfillment: { mode: 'async', handler: async () => { asyncCalls += 1; return { ok: true } } },
+  })
+
+  const frozen = await payvora.quotes.create({ serviceId: 'metered', input: { units: 3 } })
+  assert.equal(frozen.amountTotalMinor, 2500)
+  amount = 9000
+  const frozenOrder = await payvora.orders.create({ quoteId: frozen.id, idempotencyKey: 'frozen' })
+  assert.equal(frozenOrder.totalMinor, 2500)
+  await assert.rejects(() => payvora.quotes.create({ serviceId: 'bad-quote', input: {} }), (error: PayvoraError) => error instanceof PayvoraError && error.code === 'INVALID_INPUT')
+
+  const consumedQuote = await payvora.quotes.create({ serviceId: 'metered', input: { units: 1 } })
+  const otherQuote = await payvora.quotes.create({ serviceId: 'metered', input: { units: 2 } })
+  const expiring = await payvora.quotes.create({ serviceId: 'metered', input: { units: 4 } })
+  await payvora.orders.create({ quoteId: consumedQuote.id, idempotencyKey: 'consume-1' })
+  await assert.rejects(() => payvora.orders.create({ quoteId: consumedQuote.id, idempotencyKey: 'consume-2' }), (error: PayvoraError) => error.code === 'QUOTE_CONSUMED')
+  await assert.rejects(() => payvora.orders.create({ quoteId: otherQuote.id, idempotencyKey: 'frozen' }), (error: PayvoraError) => error.code === 'IDEMPOTENCY_CONFLICT')
+  now = new Date(now.getTime() + 16 * 60 * 1000)
+  await assert.rejects(() => payvora.orders.create({ quoteId: expiring.id, idempotencyKey: 'too-late' }), (error: PayvoraError) => error.code === 'QUOTE_EXPIRED')
+
+  const handler = createPayvoraHandler({ payvora })
+  const quoted = await handler(new Request('http://merchant.test/v1/quotes', { method: 'POST', body: JSON.stringify({ serviceId: 'metered', input: { units: 8 } }) }))
+  assert.equal(quoted.status, 201)
+  const quoteBody = await quoted.json()
+  const created = await handler(new Request('http://merchant.test/v1/orders', { method: 'POST', headers: { 'idempotency-key': 'http-ord' }, body: JSON.stringify({ quoteId: quoteBody.id }) }))
+  assert.equal(created.status, 201)
+  const orderBody = await created.json()
+  const replayed = await handler(new Request('http://merchant.test/v1/orders', { method: 'POST', headers: { 'idempotency-key': 'http-ord' }, body: JSON.stringify({ quoteId: quoteBody.id }) }))
+  const replayedBody = await replayed.json()
+  assert.equal(replayedBody.accessToken, undefined)
+  const paid = await handler(new Request(`http://merchant.test/v1/orders/${orderBody.orderId}/pay/checkout`, { method: 'POST', headers: { authorization: `Bearer ${orderBody.accessToken}`, 'idempotency-key': 'http-pay' }, body: JSON.stringify(urls) }))
+  assert.equal(paid.status, 201)
+  const payBody = await paid.json()
+  assert.equal(payBody.url, stripe.sessions.get(payBody.sessionId)?.url)
+  const early = await handler(new Request(`http://merchant.test/v1/orders/${orderBody.orderId}/result`, { headers: { authorization: `Bearer ${orderBody.accessToken}` } }))
+  assert.equal(early.status, 409)
+  assert.equal((await early.json()).code, 'RESULT_NOT_READY')
+  await payvora.webhooks.handleEvent(stripe.completeCheckout(payBody.sessionId))
+  const result = await handler(new Request(`http://merchant.test/v1/orders/${orderBody.orderId}/result`, { headers: { authorization: `Bearer ${orderBody.accessToken}` } }))
+  assert.equal(result.status, 200)
+  assert.deepEqual((await result.json()).result, { units: 8 })
+  const wrong = await handler(new Request(`http://merchant.test/v1/orders/${orderBody.orderId}`, { headers: { authorization: 'Bearer wrong' } }))
+  assert.equal(wrong.status, 404)
+  assert.equal((await wrong.json()).code, 'ORDER_NOT_FOUND')
+
+  const failQuote = await payvora.quotes.create({ serviceId: 'breaks', input: {} })
+  const failOrder = await payvora.orders.create({ quoteId: failQuote.id, idempotencyKey: 'fail-ord' })
+  const failPay = await payvora.orders.payCheckout({ orderId: failOrder.orderId, accessToken: failOrder.accessToken!, ...urls, idempotencyKey: 'fail-pay' })
+  await payvora.webhooks.handleEvent(stripe.completeCheckout(failPay.sessionId))
+  const failed = await payvora.orders.get({ orderId: failOrder.orderId, accessToken: failOrder.accessToken! })
+  assert.equal(failed.paymentStatus, 'paid')
+  assert.equal(failed.fulfillmentStatus, 'failed')
+  assert.equal(failed.orderStatus, 'failed')
+  assert.equal(failed.result, null)
+  const published = await payvora.store.db.get<{ kind: string; published_at: string | null }>('SELECT kind, published_at FROM payvora_outbox WHERE aggregate_id=?', [failOrder.orderId])
+  assert.equal(published?.kind, 'ORDER_PAID')
+  assert.ok(published?.published_at)
+  const hidden = await handler(new Request(`http://merchant.test/v1/orders/${failOrder.orderId}`, { headers: { authorization: `Bearer ${failOrder.accessToken}` } }))
+  assert.equal((await hidden.json()).result, null)
+  const hiddenResult = await handler(new Request(`http://merchant.test/v1/orders/${failOrder.orderId}/result`, { headers: { authorization: `Bearer ${failOrder.accessToken}` } }))
+  assert.equal(hiddenResult.status, 409)
+
+  const staleQuote = await payvora.quotes.create({ serviceId: 'metered', input: { units: 1 } })
+  const staleOrder = await payvora.orders.create({ quoteId: staleQuote.id, idempotencyKey: 'stale-replace' })
+  const stalePay = await payvora.orders.payCheckout({ orderId: staleOrder.orderId, accessToken: staleOrder.accessToken!, ...urls, idempotencyKey: 'stale-key' })
+  const sameSession = await payvora.orders.payCheckout({ orderId: staleOrder.orderId, accessToken: staleOrder.accessToken!, ...urls, idempotencyKey: 'stale-key-2' })
+  assert.equal(sameSession.sessionId, stalePay.sessionId)
+  assert.equal(stalePay.url, `https://checkout.stripe.com/c/pay/${stalePay.sessionId}`)
+  assert.equal(sameSession.url, stalePay.url)
+  const staleAt = new Date(now.getTime() - 20 * 60 * 1000).toISOString()
+  await payvora.store.db.run('UPDATE payvora_payment_attempts SET updated_at=? WHERE order_id=?', [staleAt, staleOrder.orderId])
+  const dry = await payvora.reconcile({ dryRun: true })
+  assert.ok(dry.findings.some((finding) => finding.code === 'STALE_ATTEMPT'))
+  assert.equal(dry.expiredAttempts.length, 0)
+  assert.equal(stripe.sessions.get(stalePay.sessionId)?.status, 'open')
+  const applied = await payvora.reconcile({ dryRun: false })
+  assert.ok(applied.expiredAttempts.length >= 1)
+  assert.equal((await payvora.store.listAttempts(staleOrder.orderId))[0]?.state, 'expired')
+  assert.equal(stripe.sessions.get(stalePay.sessionId)?.status, 'expired')
+  assert.throws(() => stripe.completeCheckout(stalePay.sessionId))
+  const stillSame = await payvora.orders.payCheckout({ orderId: staleOrder.orderId, accessToken: staleOrder.accessToken!, ...urls, idempotencyKey: 'stale-key' })
+  assert.equal(stillSame.sessionId, stalePay.sessionId)
+  const replaced = await payvora.orders.payCheckout({ orderId: staleOrder.orderId, accessToken: staleOrder.accessToken!, ...urls, idempotencyKey: 'stale-key-3' })
+  assert.notEqual(replaced.sessionId, stalePay.sessionId)
+  assert.equal(replaced.url, `https://checkout.stripe.com/c/pay/${replaced.sessionId}`)
+  await payvora.webhooks.handleEvent(stripe.completeCheckout(replaced.sessionId))
+  const replacedPaid = await payvora.orders.get({ orderId: staleOrder.orderId, accessToken: staleOrder.accessToken! })
+  assert.equal(replacedPaid.paymentStatus, 'paid')
+  assert.equal(replacedPaid.orderStatus, 'fulfilled')
+
+  const waitingQuote = await payvora.quotes.create({ serviceId: 'later', input: {} })
+  const waiting = await payvora.orders.create({ quoteId: waitingQuote.id, idempotencyKey: 'wait-ord' })
+  await payvora.store.insertJob(waiting.orderId)
+  assert.equal((await payvora.fulfillment.runOnce()).processed, false)
+  assert.equal(asyncCalls, 0)
+  const waitingPay = await payvora.orders.payCheckout({ orderId: waiting.orderId, accessToken: waiting.accessToken!, ...urls, idempotencyKey: 'wait-pay' })
+  await payvora.webhooks.handleEvent(stripe.completeCheckout(waitingPay.sessionId))
+  assert.equal((await payvora.fulfillment.runOnce()).status, 'succeeded')
+  assert.equal(asyncCalls, 1)
+
+  await payvora.store.insertJob('ord_claim_a')
+  await payvora.store.insertJob('ord_claim_b')
+  const claimed = await Promise.all([payvora.store.claimJob(), payvora.store.claimJob(), payvora.store.claimJob()])
+  const ids = claimed.filter((job) => job).map((job) => job.id as string)
+  assert.equal(new Set(ids).size, 2)
+  assert.equal(ids.length, 2)
+
+  await payvora.close()
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'payvora-orders-'))
+  const databaseUrl = `sqlite:${dir}/orders.sqlite`
+  const primary = await createTestPayvora({ databaseUrl })
+  await primary.payvora.registerService({
+    id: 'later',
+    version: '1.0',
+    description: 'Async work',
+    inputSchema: { type: 'object', additionalProperties: true },
+    pricing: { type: 'fixed', amountMinor: 100, currency: 'usd' },
+    fulfillment: { mode: 'async', handler: async () => ({ ok: true }) },
+  })
+  const missingQuote = await primary.payvora.quotes.create({ serviceId: 'later', input: {} })
+  const missingOrder = await primary.payvora.orders.create({ quoteId: missingQuote.id, idempotencyKey: 'missing-handler' })
+  const missingPay = await primary.payvora.orders.payCheckout({ orderId: missingOrder.orderId, accessToken: missingOrder.accessToken!, ...urls, idempotencyKey: 'missing-pay' })
+  await primary.payvora.webhooks.handleEvent(primary.stripe.completeCheckout(missingPay.sessionId))
+  await primary.payvora.close()
+  const worker = await createTestPayvora({ databaseUrl })
+  const missed = await worker.payvora.fulfillment.runOnce()
+  assert.equal(missed.status, 'failed')
+  const job = await worker.payvora.store.db.get<{ last_error: string }>('SELECT last_error FROM payvora_jobs WHERE order_id=?', [missingOrder.orderId])
+  assert.equal(job?.last_error, 'HANDLER_NOT_REGISTERED')
+  const missedOrder = await worker.payvora.store.getOrder(missingOrder.orderId)
+  assert.equal(missedOrder?.fulfillmentStatus, 'failed')
+  assert.equal(missedOrder?.result, null)
+  await worker.payvora.close()
 })
 
 test('SPT and MPP charge once', async () => {

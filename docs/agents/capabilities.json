@@ -61,6 +61,7 @@
     "guestQuoteOrder": "tested",
     "checkoutFulfillment": "tested",
     "asyncFulfillment": "tested",
+    "staleCheckoutRetry": "tested",
     "sptPayment": "tested",
     "mppChallenge": "tested",
     "doctor": "tested",
@@ -77,5 +78,5 @@
     "payerWalletIssuance": "unsupported",
     "cryptoPayments": "unsupported"
   },
-  "notes": "Live Stripe network calls and live MPP eligibility are not claimed. FakeStripe plus a mocked Stripe HTTP client are what the tests run. MySQL is supported via optional mysql2; live MySQL round-trips run when PAYVORA_MYSQL_URL is set."
+  "notes": "Live Stripe network calls and live MPP eligibility are not claimed. FakeStripe plus a mocked Stripe HTTP client are what the tests run. MySQL is supported via optional mysql2; live MySQL round-trips run when PAYVORA_MYSQL_URL is set. reconcile --apply expires Checkout attempts older than 15 minutes and expires the Stripe Checkout Session so a new idempotency key can open another session."
 }

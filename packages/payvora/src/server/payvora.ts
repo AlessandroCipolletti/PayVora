@@ -1,5 +1,5 @@
 import { configFromEnv, redactConfig, resolveConfig, type PayvoraConfigInput, type ResolvedConfig, type PaymentChannel } from '../config.js'
-import { PayvoraError } from '../errors.js'
+import { isPayvoraError, PayvoraError } from '../errors.js'
 import { canonicalJson, createId, createSecret, nowIso, sha256, safeEqual } from '../ids.js'
 import { openDriver } from '../storage/driver.js'
 import { PayvoraStore, type AccountRow, type LedgerRow, type PlanRow } from '../storage/store.js'
@@ -21,7 +21,7 @@ export interface PayvoraDeps {
   stripe?: StripePort
 }
 
-export const REQUIRED_SCHEMA_VERSION = 2
+export const REQUIRED_SCHEMA_VERSION = 3
 
 const locks = new Map<string, Promise<unknown>>()
 
@@ -805,7 +805,13 @@ export class Payvora {
         subtotal = handler.pricing.amountMinor
         currency = handler.pricing.currency
       } else {
-        const quoted = await handler.pricing.quote(input.input)
+        let quoted: { amountMinor: number; taxMinor?: number }
+        try {
+          quoted = await handler.pricing.quote(input.input)
+        } catch (error) {
+          if (isPayvoraError(error)) throw error
+          throw new PayvoraError('INVALID_INPUT', {}, error instanceof Error ? error.message : 'Quote failed')
+        }
         subtotal = quoted.amountMinor
         tax = quoted.taxMinor ?? 0
         currency = handler.pricing.currency
@@ -836,12 +842,19 @@ export class Payvora {
       if (Date.parse(quote.expiresAt) <= this.config.now().getTime()) throw new PayvoraError('QUOTE_EXPIRED')
       const id = createId('ord')
       const accessToken = createSecret('oat')
+      const response = { orderId: id, paymentStatus: 'unpaid' as const, fulfillmentStatus: 'not_started' as const, totalMinor: quote.total, currency: quote.currency, accessTokenReturned: false }
       await store.transaction(async () => {
-        await store.insertOrder({ id, quoteId: quote.id, accessTokenHash: sha256(accessToken), idempotencyKey: input.idempotencyKey, total: quote.total, currency: quote.currency })
-        await store.consumeQuote(quote.id, id)
+        const current = await store.getQuote(input.quoteId)
+        if (!current) throw new PayvoraError('QUOTE_NOT_FOUND')
+        if (current.consumedByOrderId) throw new PayvoraError('QUOTE_CONSUMED')
+        if (Date.parse(current.expiresAt) <= this.config.now().getTime()) throw new PayvoraError('QUOTE_EXPIRED')
+        response.totalMinor = current.total
+        response.currency = current.currency
+        const consumed = await store.consumeQuote(current.id, id)
+        if (!consumed) throw new PayvoraError('QUOTE_CONSUMED')
+        await store.insertOrder({ id, quoteId: current.id, accessTokenHash: sha256(accessToken), idempotencyKey: input.idempotencyKey, total: current.total, currency: current.currency })
+        await store.putIdempotency('order', input.idempotencyKey, digest, 201, response)
       })
-      const response = { orderId: id, paymentStatus: 'unpaid', fulfillmentStatus: 'not_started', totalMinor: quote.total, currency: quote.currency, accessTokenReturned: false }
-      await store.putIdempotency('order', input.idempotencyKey, digest, 201, response)
       return { ...response, accessToken, accessTokenReturned: true }
     },
     get: async (input: { orderId: string; accessToken: string }) => this.authorizedOrder(input.orderId, input.accessToken),
@@ -850,7 +863,7 @@ export class Payvora {
       const order = await this.authorizedOrder(input.orderId, input.accessToken)
       if (order.paymentStatus === 'paid') return { alreadyPaid: true, orderId: order.id }
       const attempt = await this.reserveAttempt(order, 'checkout', input.idempotencyKey)
-      if (attempt.checkoutSessionId) return { sessionId: attempt.checkoutSessionId, url: `https://checkout.stripe.test/c/${attempt.checkoutSessionId}`, orderId: order.id }
+      if (attempt.checkoutSessionId) return { sessionId: attempt.checkoutSessionId, url: attempt.checkoutUrl, orderId: order.id }
       const customer = await this.requireStripe().createCustomer({ accountId: `order:${order.id}` })
       const oneTime = await this.ensureOrderPrice(order)
       const session = await this.requireStripe().createCheckoutSession({
@@ -862,7 +875,7 @@ export class Payvora {
         metadata: { kind: 'order', orderId: order.id, attemptId: attempt.id },
         idempotencyKey: input.idempotencyKey,
       })
-      await (await this.use()).updateAttempt(attempt.id, { checkoutSessionId: session.id })
+      await (await this.use()).updateAttempt(attempt.id, { checkoutSessionId: session.id, checkoutUrl: session.url })
       return { sessionId: session.id, url: session.url, orderId: order.id }
     },
     paySpt: async (input: { orderId: string; accessToken: string; sharedPaymentToken: string; idempotencyKey: string }) => {
@@ -939,20 +952,26 @@ export class Payvora {
   }
 
   private async markOrderPaid(session: Record<string, any>): Promise<void> {
-    await this.finishOrderPayment(session.metadata.orderId, session.payment_intent, 'checkout')
+    await this.finishOrderPayment(session.metadata.orderId, session.payment_intent, 'checkout', session.metadata.attemptId)
   }
 
-  private async finishOrderPayment(orderId: string, paymentIntentId: string | null, channel: string): Promise<void> {
-    const store = await this.use()
-    const order = await store.getOrder(orderId)
-    if (!order || order.paymentStatus === 'paid') return
-    const attempts = await store.listAttempts(orderId)
-    const attempt = attempts.find((item) => item.channel === channel) ?? attempts[attempts.length - 1]
-    if (attempt) await store.updateAttempt(attempt.id, { state: 'paid', paymentIntentId: paymentIntentId ?? undefined })
-    await store.updateOrder(orderId, { paymentStatus: 'paid' })
-    await store.insertOutbox(orderId, 'ORDER_PAID', { orderId, channel })
-    await store.insertPayment({ orderId, type: `order_${channel}`, amountCents: order.totalMinor, currency: order.currency, providerObjectId: paymentIntentId })
-    await this.fulfill(orderId)
+  private async finishOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string): Promise<void> {
+    await withLock(`order:${orderId}`, async () => {
+      const store = await this.use()
+      const order = await store.getOrder(orderId)
+      if (!order || order.paymentStatus === 'paid') return
+      const attempts = await store.listAttempts(orderId)
+      const attempt =
+        (attemptId ? attempts.find((item) => item.id === attemptId) : undefined) ??
+        attempts.find((item) => item.channel === channel && item.state !== 'expired') ??
+        attempts[attempts.length - 1]
+      if (attempt) await store.updateAttempt(attempt.id, { state: 'paid', paymentIntentId: paymentIntentId ?? undefined })
+      await store.updateOrder(orderId, { paymentStatus: 'paid', orderStatus: 'paid' })
+      const outboxId = await store.insertOutbox(orderId, 'ORDER_PAID', { orderId, channel })
+      await store.publishOutbox(outboxId)
+      await store.insertPayment({ orderId, type: `order_${channel}`, amountCents: order.totalMinor, currency: order.currency, providerObjectId: paymentIntentId })
+      await this.fulfill(orderId)
+    })
   }
 
   private async fulfill(orderId: string): Promise<void> {
@@ -962,8 +981,8 @@ export class Payvora {
     const quote = await store.getQuote(order.quoteId)
     const service = quote ? await store.getService(quote.serviceId) : null
     const handler = quote ? this.handlers.get(quote.serviceId) : undefined
-    if (!service || !handler) {
-      await store.updateOrder(orderId, { fulfillmentStatus: 'failed' })
+    if (!quote || !service || !handler) {
+      await store.updateOrder(orderId, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
       return
     }
     if (service.fulfillmentMode === 'async') {
@@ -974,11 +993,9 @@ export class Payvora {
     await store.updateOrder(orderId, { fulfillmentStatus: 'running' })
     try {
       const result = await handler.fulfillment.handler(quote.input, { orderId })
-      await store.updateOrder(orderId, { fulfillmentStatus: 'succeeded', result })
-      const pending = await store.listPendingOutbox()
-      for (const event of pending.filter((item) => item.aggregateId === orderId)) await store.publishOutbox(event.id)
-    } catch (error) {
-      await store.updateOrder(orderId, { fulfillmentStatus: 'failed', result: { error: error instanceof Error ? error.message : 'failed' } })
+      await store.updateOrder(orderId, { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result })
+    } catch {
+      await store.updateOrder(orderId, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
     }
   }
 
@@ -992,19 +1009,21 @@ export class Payvora {
       const handler = quote ? this.handlers.get(quote.serviceId) : undefined
       if (!order || !quote || !handler) {
         await store.updateJob(job.id, 'failed', 'HANDLER_NOT_REGISTERED')
-        if (order) await store.updateOrder(order.id, { fulfillmentStatus: 'failed' })
+        if (order) await store.updateOrder(order.id, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
         return { processed: true, status: 'failed' }
+      }
+      if (order.paymentStatus !== 'paid') {
+        await store.updateJob(job.id, 'queued')
+        return { processed: false }
       }
       try {
         const result = await handler.fulfillment.handler(quote.input, { orderId: order.id })
-        await store.updateOrder(order.id, { fulfillmentStatus: 'succeeded', result })
+        await store.updateOrder(order.id, { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result })
         await store.updateJob(job.id, 'succeeded')
-        const pending = await store.listPendingOutbox()
-        for (const event of pending.filter((item) => item.aggregateId === order.id)) await store.publishOutbox(event.id)
         return { processed: true, status: 'succeeded', orderId: order.id }
-      } catch (error) {
-        await store.updateJob(job.id, 'failed', error instanceof Error ? error.message : 'failed')
-        await store.updateOrder(order.id, { fulfillmentStatus: 'failed' })
+      } catch {
+        await store.updateJob(job.id, 'failed', 'failed')
+        await store.updateOrder(order.id, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
         return { processed: true, status: 'failed', orderId: order.id }
       }
     },
@@ -1068,7 +1087,7 @@ export class Payvora {
     return { ok: checks.every((check) => check.ok), checks }
   }
 
-  async reconcile(input: { dryRun: boolean } = { dryRun: true }): Promise<{ dryRun: boolean; findings: Array<{ code: string; detail: string }>; appliedDowngrades: string[] }> {
+  async reconcile(input: { dryRun: boolean } = { dryRun: true }): Promise<{ dryRun: boolean; findings: Array<{ code: string; detail: string }>; appliedDowngrades: string[]; expiredAttempts: string[] }> {
     const store = await this.use()
     const cutoff = new Date(this.config.now().getTime() - 15 * 60 * 1000).toISOString()
     const stale = await store.countStaleAttempts(cutoff)
@@ -1079,11 +1098,23 @@ export class Payvora {
       ...outbox.map((row) => ({ code: 'UNPUBLISHED_OUTBOX', detail: `${row.id} ${row.kind}` })),
       ...due.map((account) => ({ code: 'DUE_DOWNGRADE', detail: `${account.accountId} -> ${account.pendingDowngradePlanId}` })),
     ]
-    if (!input.dryRun && due.length) {
-      const applied = await this.subscriptions.applyDueDowngrades()
-      return { dryRun: false, findings, appliedDowngrades: applied.applied }
+    const expiredAttempts = input.dryRun ? [] : await store.expireStaleAttempts(cutoff)
+    if (!input.dryRun) await this.expireStripeSessions(stale, expiredAttempts)
+    const appliedDowngrades = !input.dryRun && due.length ? (await this.subscriptions.applyDueDowngrades()).applied : []
+    return { dryRun: input.dryRun, findings, appliedDowngrades, expiredAttempts }
+  }
+
+  private async expireStripeSessions(stale: Array<{ id: string; channel?: string; checkout_session_id?: string | null }>, expiredIds: string[]): Promise<void> {
+    if (!this.stripe) return
+    const expired = new Set(expiredIds)
+    for (const row of stale) {
+      if (!expired.has(row.id) || row.channel !== 'checkout' || !row.checkout_session_id) continue
+      try {
+        await this.stripe.expireCheckoutSession(row.checkout_session_id)
+      } catch {
+        // The Checkout Session may already be complete or expired at Stripe.
+      }
     }
-    return { dryRun: input.dryRun, findings, appliedDowngrades: [] as string[] }
   }
 
   private async billingView(accountId: string) {

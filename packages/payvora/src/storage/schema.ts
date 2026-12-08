@@ -212,6 +212,7 @@ CREATE TABLE IF NOT EXISTS payvora_payment_attempts (
   currency TEXT NOT NULL,
   stripe_payment_intent_id TEXT,
   checkout_session_id TEXT,
+  checkout_url TEXT,
   idempotency_key TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL

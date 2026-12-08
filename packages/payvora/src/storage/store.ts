@@ -302,6 +302,11 @@ export class PayvoraStore {
     if (version < 2) {
       await this.addColumn('payvora_accounts', 'stripe_schedule_id', this.db.dialect === 'mysql' ? 'VARCHAR(64)' : 'TEXT')
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [2, this.iso()])
+      version = 2
+    }
+    if (version < 3) {
+      await this.addColumn('payvora_payment_attempts', 'checkout_url', 'TEXT')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [3, this.iso()])
     }
     this.migrated = true
   }
@@ -798,8 +803,9 @@ export class PayvoraStore {
     }
   }
 
-  async consumeQuote(quoteId: string, orderId: string): Promise<void> {
-    await this.db.run('UPDATE payvora_quotes SET consumed_by_order_id=? WHERE id=?', [orderId, quoteId])
+  async consumeQuote(quoteId: string, orderId: string): Promise<boolean> {
+    const updated = await this.db.run('UPDATE payvora_quotes SET consumed_by_order_id=? WHERE id=? AND consumed_by_order_id IS NULL', [orderId, quoteId])
+    return updated.changes === 1
   }
 
   async insertOrder(input: any): Promise<void> {
@@ -852,10 +858,10 @@ export class PayvoraStore {
     return rows.map(mapAttempt)
   }
 
-  async updateAttempt(id: string, patch: { state?: string; paymentIntentId?: string; checkoutSessionId?: string }): Promise<void> {
+  async updateAttempt(id: string, patch: { state?: string; paymentIntentId?: string; checkoutSessionId?: string; checkoutUrl?: string }): Promise<void> {
     await this.db.run(
-      `UPDATE payvora_payment_attempts SET state=COALESCE(?, state), stripe_payment_intent_id=COALESCE(?, stripe_payment_intent_id), checkout_session_id=COALESCE(?, checkout_session_id), updated_at=? WHERE id=?`,
-      [patch.state ?? null, patch.paymentIntentId ?? null, patch.checkoutSessionId ?? null, this.iso(), id],
+      `UPDATE payvora_payment_attempts SET state=COALESCE(?, state), stripe_payment_intent_id=COALESCE(?, stripe_payment_intent_id), checkout_session_id=COALESCE(?, checkout_session_id), checkout_url=COALESCE(?, checkout_url), updated_at=? WHERE id=?`,
+      [patch.state ?? null, patch.paymentIntentId ?? null, patch.checkoutSessionId ?? null, patch.checkoutUrl ?? null, this.iso(), id],
     )
   }
 
@@ -892,8 +898,10 @@ export class PayvoraStore {
     await this.db.run('UPDATE payvora_challenges SET state=COALESCE(?, state), receipt_json=COALESCE(?, receipt_json) WHERE id=?', [patch.state ?? null, patch.receipt ? JSON.stringify(patch.receipt) : null, id])
   }
 
-  async insertOutbox(aggregateId: string, kind: string, payload: unknown): Promise<void> {
-    await this.db.run('INSERT INTO payvora_outbox (id, aggregate_id, kind, payload_json, created_at) VALUES (?, ?, ?, ?, ?)', [createId('out'), aggregateId, kind, JSON.stringify(payload), this.iso()])
+  async insertOutbox(aggregateId: string, kind: string, payload: unknown): Promise<string> {
+    const id = createId('out')
+    await this.db.run('INSERT INTO payvora_outbox (id, aggregate_id, kind, payload_json, created_at) VALUES (?, ?, ?, ?, ?)', [id, aggregateId, kind, JSON.stringify(payload), this.iso()])
+    return id
   }
 
   async listPendingOutbox(): Promise<any[]> {
@@ -915,7 +923,8 @@ export class PayvoraStore {
   async claimJob(): Promise<any | null> {
     const row = await this.db.get<any>(`SELECT * FROM payvora_jobs WHERE status='queued' ORDER BY created_at LIMIT 1`)
     if (!row) return null
-    await this.db.run(`UPDATE payvora_jobs SET status='running', attempts=attempts+1, updated_at=? WHERE id=?`, [this.iso(), row.id])
+    const updated = await this.db.run(`UPDATE payvora_jobs SET status='running', attempts=attempts+1, updated_at=? WHERE id=? AND status='queued'`, [this.iso(), row.id])
+    if (updated.changes !== 1) return this.claimJob()
     return { id: row.id, orderId: row.order_id, status: 'running', attempts: Number(row.attempts) + 1 }
   }
 
@@ -925,9 +934,22 @@ export class PayvoraStore {
 
   async countStaleAttempts(olderThanIso: string): Promise<any[]> {
     return this.db.all(
-      `SELECT id, order_id, channel, state, updated_at FROM payvora_payment_attempts WHERE state IN ('attempting', 'processing') AND updated_at <= ?`,
+      `SELECT id, order_id, channel, state, updated_at, checkout_session_id FROM payvora_payment_attempts WHERE state IN ('attempting', 'processing') AND updated_at <= ?`,
       [olderThanIso],
     )
+  }
+
+  async expireStaleAttempts(olderThanIso: string): Promise<string[]> {
+    const stale = await this.countStaleAttempts(olderThanIso)
+    const expired: string[] = []
+    for (const row of stale) {
+      const updated = await this.db.run(
+        `UPDATE payvora_payment_attempts SET state='expired', updated_at=? WHERE id=? AND state IN ('attempting', 'processing')`,
+        [this.iso(), row.id],
+      )
+      if (updated.changes === 1) expired.push(row.id)
+    }
+    return expired
   }
 
   async close(): Promise<void> {
@@ -995,6 +1017,7 @@ function mapAttempt(row: any) {
     currency: row.currency,
     paymentIntentId: row.stripe_payment_intent_id,
     checkoutSessionId: row.checkout_session_id,
+    checkoutUrl: row.checkout_url,
     idempotencyKey: row.idempotency_key,
     updatedAt: row.updated_at,
     createdAt: row.created_at,

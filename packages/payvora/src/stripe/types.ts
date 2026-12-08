@@ -65,6 +65,7 @@ export interface StripePort {
     promotionCodeId?: string
     idempotencyKey: string
   }): Promise<CheckoutSessionResult>
+  expireCheckoutSession(sessionId: string): Promise<void>
   createPortalSession(input: { customerId: string; returnUrl: string }): Promise<{ url: string }>
   retrieveSubscription(subscriptionId: string): Promise<StripeSubscription>
   updateSubscription(input: {
