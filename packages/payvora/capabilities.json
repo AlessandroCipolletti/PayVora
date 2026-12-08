@@ -40,6 +40,7 @@
   ],
   "features": {
     "sqliteMetadata": "tested",
+    "mysqlMetadata": "supported",
     "planCatalog": "tested",
     "oneTimePrices": "tested",
     "creditPackages": "tested",
@@ -68,6 +69,7 @@
     "defineService": "tested",
     "cliEntrypoint": "tested",
     "postgresPlaceholderSql": "tested",
+    "mysqlSchemaSql": "tested",
     "reconcileDryRun": "tested",
     "mcpReadTools": "tested",
     "liveStripeNetwork": "unsupported",
@@ -75,5 +77,5 @@
     "payerWalletIssuance": "unsupported",
     "cryptoPayments": "unsupported"
   },
-  "notes": "Live Stripe network calls and live MPP eligibility are not claimed. FakeStripe plus a mocked Stripe HTTP client are what the tests run."
+  "notes": "Live Stripe network calls and live MPP eligibility are not claimed. FakeStripe plus a mocked Stripe HTTP client are what the tests run. MySQL is supported via optional mysql2; live MySQL round-trips run when PAYVORA_MYSQL_URL is set."
 }

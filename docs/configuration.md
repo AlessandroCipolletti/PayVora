@@ -4,7 +4,7 @@ Pass options to `createPayvora` or use environment variables via `configFromEnv`
 
 | Variable | Role |
 | --- | --- |
-| `PAYVORA_DATABASE_URL` | Host database. `sqlite:` or `postgres:` / `postgresql:` |
+| `PAYVORA_DATABASE_URL` | Host database. `sqlite:`, `postgres:` / `postgresql:`, or `mysql:` / `mariadb:` |
 | `PAYVORA_STRIPE_SECRET_KEY` | Merchant Stripe secret |
 | `PAYVORA_STRIPE_WEBHOOK_SECRET` | Signing secret for `stripe-signature` |
 | `PAYVORA_STRIPE_MODE` | `fake`, `test`, or `live` |
@@ -16,6 +16,6 @@ Pass options to `createPayvora` or use environment variables via `configFromEnv`
 
 `redactConfig` / `payvora.redactedConfig()` omit secret values.
 
-Postgres needs the optional dependency `pg`. If it is missing, opening a postgres URL throws `STORAGE_DRIVER_MISSING`.
+Postgres needs the optional dependency `pg`. MySQL/MariaDB needs `mysql2`. If the matching driver is missing, opening that URL throws `STORAGE_DRIVER_MISSING`.
 
 `quoteTtlSeconds` defaults to 900. Order access tokens are stored as SHA-256 hashes.

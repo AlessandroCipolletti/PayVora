@@ -12,7 +12,8 @@ import { createTestPayvora, signStripeHeader } from '../dist/testing/index.js'
 import { doctorCommand, infoCommand, initCommand, migrateCommand, migrateStatusCommand, reconcileCommand } from '../dist/cli/commands.js'
 import { main as cliMain } from '../dist/cli/main.js'
 import { createPayvora, defineService } from '../dist/server/index.js'
-import { toPg } from '../dist/storage/driver.js'
+import { isMysqlUrl, mysqlConnectionUrl, toPg } from '../dist/storage/driver.js'
+import { schemaSql } from '../dist/storage/schema.js'
 import { PayvoraError } from '../dist/errors.js'
 
 const urls = { successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel' }
@@ -404,6 +405,30 @@ test('http owner routes, bad webhook, live gate, manifest, cli, mcp', async () =
   assert.equal(stripe.sessions.size > 0, true)
 
   assert.equal(toPg('SELECT * FROM payvora_plans WHERE id=? AND slug=?'), 'SELECT * FROM payvora_plans WHERE id=$1 AND slug=$2')
+  assert.equal(isMysqlUrl('mysql://user:pass@127.0.0.1:3306/payvora'), true)
+  assert.equal(isMysqlUrl('mariadb://user:pass@127.0.0.1:3306/payvora'), true)
+  assert.equal(mysqlConnectionUrl('mariadb://user:pass@127.0.0.1:3306/payvora'), 'mysql://user:pass@127.0.0.1:3306/payvora')
+  const mysqlSchema = schemaSql('mysql')
+  assert.match(mysqlSchema, /CREATE INDEX idx_payvora_ledger_account/)
+  assert.doesNotMatch(mysqlSchema, /CREATE INDEX IF NOT EXISTS/)
+  assert.match(mysqlSchema, /`interval` VARCHAR\(16\)/)
+  assert.match(mysqlSchema, /DEFAULT \('usd'\)/)
+  assert.match(schemaSql('postgres'), /"interval" TEXT NOT NULL/)
+  if (process.env.PAYVORA_MYSQL_URL) {
+    const mysql = createPayvora({ storage: { databaseUrl: process.env.PAYVORA_MYSQL_URL }, stripe: { mode: 'fake', channels: ['checkout'] } })
+    await mysql.migrate()
+    const plan = await mysql.catalog.upsertPlan({
+      slug: `mysql-${Date.now()}`,
+      name: 'MySQL',
+      creditsPerPeriod: 100,
+      displayOrder: 1,
+      fullMonthlyListAmountCents: 1000,
+      discountedMonthlyAmountCents: 900,
+      annualDisplayMonthlyAmountCents: 800,
+    })
+    assert.ok(plan.id)
+    await mysql.close()
+  }
   const defined = defineService({
     id: 'defined',
     version: '1.0',

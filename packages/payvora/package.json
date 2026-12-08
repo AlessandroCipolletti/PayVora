@@ -93,6 +93,7 @@
     "test": "tsc -p tsconfig.json && node --experimental-strip-types --test --test-reporter=spec test/**/*.test.ts"
   },
   "optionalDependencies": {
+    "mysql2": "^3.15.3",
     "pg": "^8.16.3"
   },
   "devDependencies": {

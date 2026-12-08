@@ -1,4 +1,6 @@
-export const SCHEMA_SQL = `
+export type SchemaDialect = 'sqlite' | 'postgres' | 'mysql'
+
+const BASE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS payvora_schema_migrations (
   version INTEGER PRIMARY KEY,
   applied_at TEXT NOT NULL
@@ -247,3 +249,35 @@ CREATE INDEX IF NOT EXISTS idx_payvora_ledger_account ON payvora_credit_ledger(a
 CREATE INDEX IF NOT EXISTS idx_payvora_attempts_order ON payvora_payment_attempts(order_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_payments_account ON payvora_payment_logs(account_id);
 `
+
+/** @deprecated Prefer schemaSql(dialect). Kept for callers that assume SQLite/Postgres DDL. */
+export const SCHEMA_SQL = BASE_SCHEMA_SQL
+
+export function schemaSql(dialect: SchemaDialect = 'sqlite'): string {
+  if (dialect === 'sqlite') return BASE_SCHEMA_SQL
+  if (dialect === 'postgres') {
+    return BASE_SCHEMA_SQL
+      .replace(/\binterval TEXT NOT NULL\b/g, '"interval" TEXT NOT NULL')
+      .replace(/UNIQUE\(plan_id, currency, interval\)/g, 'UNIQUE(plan_id, currency, "interval")')
+  }
+  return BASE_SCHEMA_SQL
+    .replace(/CREATE INDEX IF NOT EXISTS/g, 'CREATE INDEX')
+    .replace(/DEFAULT '([^']*)'/g, "DEFAULT ('$1')")
+    .replace(/\bid TEXT PRIMARY KEY\b/g, 'id VARCHAR(64) PRIMARY KEY')
+    .replace(/\baccount_id TEXT PRIMARY KEY\b/g, 'account_id VARCHAR(128) PRIMARY KEY')
+    .replace(/\bevent_id TEXT PRIMARY KEY\b/g, 'event_id VARCHAR(191) PRIMARY KEY')
+    .replace(/\bslug TEXT NOT NULL UNIQUE\b/g, 'slug VARCHAR(191) NOT NULL UNIQUE')
+    .replace(/\bcode TEXT NOT NULL UNIQUE\b/g, 'code VARCHAR(191) NOT NULL UNIQUE')
+    .replace(/\bidempotency_key TEXT NOT NULL UNIQUE\b/g, 'idempotency_key VARCHAR(191) NOT NULL UNIQUE')
+    .replace(/\bstripe_checkout_session_id TEXT NOT NULL UNIQUE\b/g, 'stripe_checkout_session_id VARCHAR(191) NOT NULL UNIQUE')
+    .replace(/\bquote_id TEXT NOT NULL UNIQUE\b/g, 'quote_id VARCHAR(64) NOT NULL UNIQUE')
+    .replace(/\border_id TEXT NOT NULL UNIQUE\b/g, 'order_id VARCHAR(64) NOT NULL UNIQUE')
+    .replace(/\bscope TEXT NOT NULL\b/g, 'scope VARCHAR(64) NOT NULL')
+    .replace(/\bkey TEXT NOT NULL\b/g, 'key VARCHAR(191) NOT NULL')
+    .replace(/\bplan_id TEXT NOT NULL\b/g, 'plan_id VARCHAR(64) NOT NULL')
+    .replace(/\bcurrency TEXT NOT NULL\b/g, 'currency VARCHAR(16) NOT NULL')
+    .replace(/\binterval TEXT NOT NULL\b/g, '`interval` VARCHAR(16) NOT NULL')
+    .replace(/UNIQUE\(plan_id, currency, interval\)/g, 'UNIQUE(plan_id, currency, `interval`)')
+    .replace(/\baccount_id TEXT NOT NULL\b/g, 'account_id VARCHAR(128) NOT NULL')
+    .replace(/\bdiscount_code_id TEXT NOT NULL\b/g, 'discount_code_id VARCHAR(64) NOT NULL')
+}

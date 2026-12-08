@@ -13,12 +13,12 @@ export const ERRORS = {
   UNSUPPORTED_DATABASE: {
     httpStatus: 400,
     retryable: false,
-    message: 'Unsupported database URL. Use sqlite: or postgres: schemes.',
+    message: 'Unsupported database URL. Use sqlite:, postgres:/postgresql:, or mysql:/mariadb: schemes.',
   },
   STORAGE_DRIVER_MISSING: {
     httpStatus: 500,
     retryable: false,
-    message: 'PostgreSQL driver pg is not installed.',
+    message: 'Required database driver is not installed (pg or mysql2).',
   },
   INVALID_AMOUNT: { httpStatus: 422, retryable: false, message: 'Amount must be a positive safe integer.' },
   INVALID_INPUT: { httpStatus: 422, retryable: false, message: 'Input failed validation.' },

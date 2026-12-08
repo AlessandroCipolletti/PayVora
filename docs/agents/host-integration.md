@@ -8,6 +8,7 @@ Set `PAYVORA_DATABASE_URL` to the host database, or pass `storage.databaseUrl` t
 
 - `sqlite:./payvora.sqlite` or `sqlite::memory:` for tests
 - `postgres://` or `postgresql://` when the optional `pg` package is installed
+- `mysql://` or `mariadb://` when the optional `mysql2` package is installed
 
 Call `payvora.migrate()` or `payvora migrate` once per deploy. Importing the package does not change schema. Tables are prefixed `payvora_`. Keep host tables separate and store only Payvora ids (`plan.id`, `orderId`) on host rows.
 

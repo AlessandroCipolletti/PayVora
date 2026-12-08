@@ -7,7 +7,7 @@ import { Payvora, REQUIRED_SCHEMA_VERSION } from '../server/payvora.js'
 export const PACKAGE_VERSION = '0.1.0'
 
 const TOPICS: Record<string, string> = {
-  configuration: 'Set PAYVORA_DATABASE_URL to sqlite:./payvora.sqlite or a postgres URL. Set PAYVORA_STRIPE_SECRET_KEY and PAYVORA_STRIPE_WEBHOOK_SECRET. Fake mode: PAYVORA_STRIPE_MODE=fake. Run payvora migrate before serving traffic. Do not put secrets in client bundles.',
+  configuration: 'Set PAYVORA_DATABASE_URL to sqlite:./payvora.sqlite, a postgres URL, or mysql:/mariadb: (optional mysql2). Set PAYVORA_STRIPE_SECRET_KEY and PAYVORA_STRIPE_WEBHOOK_SECRET. Fake mode: PAYVORA_STRIPE_MODE=fake. Run payvora migrate before serving traffic. Do not put secrets in client bundles.',
   checkout: 'Sync a plan, then call checkout.createSubscription or POST /v1/checkout/subscription. Treat the browser return URL as untrusted. Credits are granted from the signed webhook checkout.session.completed.',
   mpp: 'MPP is a Stripe charge challenge on POST /v1/orders/{id}/pay/mpp. A missing credential returns 402 and WWW-Authenticate. Retry with Authorization: Payment. Live enablement requires a Stripe business profile and PAYVORA_LIVE_AUTHORIZED=true. Crypto modes are not supported.',
   spt: 'POST /v1/orders/{id}/pay/spt with a merchant-scoped shared payment token. Payvora does not collect card numbers. The token is not returned in MCP tool descriptions.',

@@ -1,7 +1,7 @@
 import { PayvoraError } from '../errors.js'
 
 export interface SqlDriver {
-  dialect: 'sqlite' | 'postgres'
+  dialect: 'sqlite' | 'postgres' | 'mysql'
   exec(sql: string): Promise<void>
   get<T>(sql: string, params?: unknown[]): Promise<T | undefined>
   all<T>(sql: string, params?: unknown[]): Promise<T[]>
@@ -23,6 +23,57 @@ export function sqlitePath(databaseUrl: string): string {
 
 export function isSqliteUrl(databaseUrl: string): boolean {
   return databaseUrl === ':memory:' || databaseUrl.startsWith('sqlite:') || databaseUrl.startsWith('file:') || databaseUrl.endsWith('.sqlite')
+}
+
+export function isMysqlUrl(databaseUrl: string): boolean {
+  return databaseUrl.startsWith('mysql://') || databaseUrl.startsWith('mariadb://')
+}
+
+export function isPostgresUrl(databaseUrl: string): boolean {
+  return databaseUrl.startsWith('postgres://') || databaseUrl.startsWith('postgresql://')
+}
+
+export function mysqlConnectionUrl(databaseUrl: string): string {
+  return databaseUrl.replace(/^mariadb:/i, 'mysql:')
+}
+
+function splitStatements(sql: string): string[] {
+  const parts: string[] = []
+  let quote = false
+  let start = 0
+  for (let cursor = 0; cursor < sql.length; cursor += 1) {
+    const char = sql[cursor]
+    if (char === "'") {
+      if (quote && sql[cursor + 1] === "'") {
+        cursor += 1
+        continue
+      }
+      quote = !quote
+    }
+    if (char === ';' && !quote) {
+      const statement = sql.slice(start, cursor).trim()
+      if (statement) parts.push(statement)
+      start = cursor + 1
+    }
+  }
+  const tail = sql.slice(start).trim()
+  if (tail) parts.push(tail)
+  return parts
+}
+
+function normalizeRow<T extends Record<string, unknown>>(row: T): T {
+  const output: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(row)) {
+    if (typeof value === 'bigint') output[key] = Number(value)
+    else if (value instanceof Date) output[key] = value.toISOString()
+    else output[key] = value
+  }
+  return output as T
+}
+
+function isIgnorableDdlError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /duplicate|already exists/i.test(message)
 }
 
 class SqliteDriver implements SqlDriver {
@@ -87,7 +138,7 @@ export function toPg(sql: string): string {
 class PostgresDriver implements SqlDriver {
   dialect = 'postgres' as const
   private depth = 0
-  private current: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }> ; release?: () => void } | null = null
+  private current: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>; release?: () => void } | null = null
   private readonly pool: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>; connect: () => Promise<any>; end: () => Promise<void> }
 
   constructor(pool: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>; connect: () => Promise<any>; end: () => Promise<void> }) {
@@ -101,8 +152,7 @@ class PostgresDriver implements SqlDriver {
   }
 
   async exec(sql: string): Promise<void> {
-    const statements = sql.split(';').map((part) => part.trim()).filter(Boolean)
-    for (const statement of statements) await this.query(statement)
+    for (const statement of splitStatements(sql)) await this.query(statement)
   }
 
   async get<T>(sql: string, params?: unknown[]): Promise<T | undefined> {
@@ -152,19 +202,112 @@ class PostgresDriver implements SqlDriver {
   }
 }
 
+class MysqlDriver implements SqlDriver {
+  dialect = 'mysql' as const
+  private chain: Promise<unknown> = Promise.resolve()
+  private inTx = false
+  private readonly connection: {
+    query: (sql: string, params?: unknown[]) => Promise<[any, any]>
+    end: () => Promise<void>
+  }
+
+  constructor(connection: { query: (sql: string, params?: unknown[]) => Promise<[any, any]>; end: () => Promise<void> }) {
+    this.connection = connection
+  }
+
+  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.inTx) return fn()
+    const run = this.chain.then(fn, fn)
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  private async queryRows(sql: string, params: unknown[] = []): Promise<any[]> {
+    const [rows] = await this.connection.query(sql, clean(params))
+    if (!Array.isArray(rows)) return []
+    return rows.map((row) => normalizeRow(row as Record<string, unknown>))
+  }
+
+  async exec(sql: string): Promise<void> {
+    await this.enqueue(async () => {
+      for (const statement of splitStatements(sql)) {
+        try {
+          await this.connection.query(statement)
+        } catch (error) {
+          if (!isIgnorableDdlError(error)) throw error
+        }
+      }
+    })
+  }
+
+  async get<T>(sql: string, params: unknown[] = []): Promise<T | undefined> {
+    const rows = await this.enqueue(() => this.queryRows(sql, params))
+    return rows[0] as T | undefined
+  }
+
+  async all<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+    return (await this.enqueue(() => this.queryRows(sql, params))) as T[]
+  }
+
+  async run(sql: string, params: unknown[] = []): Promise<{ changes: number }> {
+    return this.enqueue(async () => {
+      const [result] = await this.connection.query(sql, clean(params))
+      const changes = result && typeof result === 'object' && 'affectedRows' in result ? Number((result as { affectedRows: number }).affectedRows ?? 0) : 0
+      return { changes }
+    })
+  }
+
+  async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      this.inTx = true
+      try {
+        await this.connection.query('BEGIN')
+        const result = await fn()
+        await this.connection.query('COMMIT')
+        return result
+      } catch (error) {
+        try {
+          await this.connection.query('ROLLBACK')
+        } catch {
+          // Prefer the original error.
+        }
+        throw error
+      } finally {
+        this.inTx = false
+      }
+    })
+  }
+
+  async close(): Promise<void> {
+    await this.connection.end()
+  }
+}
+
+async function loadOptional(moduleName: string): Promise<any> {
+  try {
+    const importer = new Function('moduleName', 'return import(moduleName)') as (name: string) => Promise<any>
+    return await importer(moduleName)
+  } catch {
+    throw new PayvoraError('STORAGE_DRIVER_MISSING', { module: moduleName })
+  }
+}
+
 export async function openDriver(databaseUrl: string): Promise<SqlDriver> {
   if (isSqliteUrl(databaseUrl)) {
     const sqlite = await import('node:sqlite')
     return new SqliteDriver(new sqlite.DatabaseSync(sqlitePath(databaseUrl)))
   }
-  if (databaseUrl.startsWith('postgres://') || databaseUrl.startsWith('postgresql://')) {
-    try {
-      const importer = new Function('moduleName', 'return import(moduleName)') as (name: string) => Promise<{ Pool: new (config: { connectionString: string }) => any }>
-      const pg = await importer('pg')
-      return new PostgresDriver(new pg.Pool({ connectionString: databaseUrl }))
-    } catch {
-      throw new PayvoraError('STORAGE_DRIVER_MISSING')
-    }
+  if (isPostgresUrl(databaseUrl)) {
+    const pg = await loadOptional('pg')
+    return new PostgresDriver(new pg.Pool({ connectionString: databaseUrl }))
+  }
+  if (isMysqlUrl(databaseUrl)) {
+    const mysql = await loadOptional('mysql2/promise')
+    const connection = await mysql.createConnection(mysqlConnectionUrl(databaseUrl))
+    return new MysqlDriver(connection)
   }
   throw new PayvoraError('UNSUPPORTED_DATABASE', { databaseUrl: 'redacted' })
 }

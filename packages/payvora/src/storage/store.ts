@@ -1,5 +1,5 @@
 import { createId, nowIso } from '../ids.js'
-import { SCHEMA_SQL } from './schema.js'
+import { schemaSql } from './schema.js'
 import type { SqlDriver } from './driver.js'
 
 export interface PlanRow {
@@ -285,15 +285,22 @@ export class PayvoraStore {
     }
   }
 
+  private quoteIdent(name: string): string {
+    if (name !== 'interval') return name
+    if (this.db.dialect === 'mysql') return '`interval`'
+    if (this.db.dialect === 'postgres') return '"interval"'
+    return name
+  }
+
   async migrate(): Promise<void> {
-    await this.db.exec(SCHEMA_SQL)
+    await this.db.exec(schemaSql(this.db.dialect))
     let version = await this.schemaVersion()
     if (version < 1) {
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [1, this.iso()])
       version = 1
     }
     if (version < 2) {
-      await this.addColumn('payvora_accounts', 'stripe_schedule_id', 'TEXT')
+      await this.addColumn('payvora_accounts', 'stripe_schedule_id', this.db.dialect === 'mysql' ? 'VARCHAR(64)' : 'TEXT')
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [2, this.iso()])
     }
     this.migrated = true
@@ -336,11 +343,12 @@ export class PayvoraStore {
   }
 
   private async upsertPriceRow(planId: string, currency: string, interval: string, promotional: number, list: number): Promise<void> {
-    const existing = await this.db.get<any>('SELECT * FROM payvora_plan_prices WHERE plan_id=? AND currency=? AND interval=?', [planId, currency, interval])
+    const intervalCol = this.quoteIdent('interval')
+    const existing = await this.db.get<any>(`SELECT * FROM payvora_plan_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
     const ts = this.iso()
     if (!existing) {
       await this.db.run(
-        `INSERT INTO payvora_plan_prices (id, plan_id, currency, interval, promotional_amount_cents, list_amount_cents, active, created_at, updated_at)
+        `INSERT INTO payvora_plan_prices (id, plan_id, currency, ${intervalCol}, promotional_amount_cents, list_amount_cents, active, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
         [createId('prc'), planId, currency, interval, promotional, list, ts, ts],
       )
@@ -389,7 +397,7 @@ export class PayvoraStore {
   }
 
   async listPrices(planId: string): Promise<PriceRow[]> {
-    const rows = await this.db.all<any>('SELECT * FROM payvora_plan_prices WHERE plan_id=? ORDER BY interval', [planId])
+    const rows = await this.db.all<any>(`SELECT * FROM payvora_plan_prices WHERE plan_id=? ORDER BY ${this.quoteIdent('interval')}`, [planId])
     return rows.map(mapPrice)
   }
 
