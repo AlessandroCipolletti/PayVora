@@ -80,6 +80,8 @@ export interface StripePort {
   createCoupon(input: { percentOff?: number; amountOffCents?: number; currency?: string; duration: 'once' }): Promise<{ id: string }>
   createPromotionCode(input: { couponId: string; code: string }): Promise<{ id: string; code: string }>
   deactivatePromotionCode(promotionCodeId: string): Promise<void>
+  createSubscriptionSchedule(input: { subscriptionId: string; currentPriceId: string; nextPriceId: string; currentPeriodEnd: number }): Promise<{ id: string }>
+  releaseSubscriptionSchedule(scheduleId: string): Promise<void>
   verifySpt(token: string): Promise<SptRecord>
   confirmSptPayment(input: { token: string; amount: number; currency: string; idempotencyKey: string; metadata: Record<string, string> }): Promise<PaymentIntentResult>
   refundPayment(input: { paymentIntentId: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }>

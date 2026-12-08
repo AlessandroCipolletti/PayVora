@@ -20,6 +20,7 @@ interface FakeSession {
   metadata: Record<string, string>
   subscriptionMetadata: Record<string, string>
   promotionCodeId?: string
+  paymentMethodCollection?: 'always'
   amountSubtotal: number
   amountTotal: number
   currency: string
@@ -50,6 +51,7 @@ export class FakeStripe implements StripePort {
   readonly spt = new Map<string, SptRecord>()
   readonly paymentIntents = new Map<string, PaymentIntentResult & { metadata: Record<string, string>; idempotencyKey: string }>()
   readonly refunds: Array<{ id: string; paymentIntentId: string; amount: number }> = []
+  readonly schedules = new Map<string, { id: string; subscriptionId: string; currentPriceId: string; nextPriceId: string; currentPeriodEnd: number; status: 'active' | 'released' }>()
   offSessionResult: 'paid' | 'failed' = 'paid'
   private renewalCount = 0
 
@@ -123,6 +125,7 @@ export class FakeStripe implements StripePort {
       metadata: { ...input.metadata, idempotencyKey: input.idempotencyKey },
       subscriptionMetadata: input.subscriptionMetadata ?? input.metadata,
       promotionCodeId: input.promotionCodeId,
+      paymentMethodCollection: input.mode === 'subscription' ? 'always' : undefined,
       amountSubtotal,
       amountTotal: Math.max(0, amountSubtotal - discount),
       currency: price.currency,
@@ -217,6 +220,22 @@ export class FakeStripe implements StripePort {
   async deactivatePromotionCode(promotionCodeId: string): Promise<void> {
     const promo = this.promotionCodes.get(promotionCodeId)
     if (promo) promo.active = false
+  }
+
+  async createSubscriptionSchedule(input: { subscriptionId: string; currentPriceId: string; nextPriceId: string; currentPeriodEnd: number }): Promise<{ id: string }> {
+    if (!this.subscriptions.has(input.subscriptionId)) throw new PayvoraError('STRIPE_ERROR', { subscriptionId: input.subscriptionId }, 'Subscription not found')
+    for (const schedule of this.schedules.values()) {
+      if (schedule.subscriptionId === input.subscriptionId && schedule.status === 'active') schedule.status = 'released'
+    }
+    const id = createId('sched')
+    this.schedules.set(id, { id, ...input, status: 'active' })
+    return { id }
+  }
+
+  async releaseSubscriptionSchedule(scheduleId: string): Promise<void> {
+    const schedule = this.schedules.get(scheduleId)
+    if (!schedule || schedule.status !== 'active') throw new PayvoraError('STRIPE_ERROR', { scheduleId }, 'Subscription schedule is not active')
+    schedule.status = 'released'
   }
 
   async verifySpt(token: string): Promise<SptRecord> {

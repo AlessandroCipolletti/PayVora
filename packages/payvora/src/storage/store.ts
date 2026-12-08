@@ -74,7 +74,20 @@ export interface AccountRow {
   autoPurchaseExtraCredits: boolean
   pendingDowngradePlanId: string | null
   pendingDowngradeInterval: string | null
+  stripeScheduleId: string | null
   userId: string | null
+}
+
+export interface ListQuery {
+  q?: string
+  cursor?: string
+  limit?: number
+  accountId?: string
+}
+
+export interface Page<T> {
+  items: T[]
+  nextCursor: string | null
 }
 
 export interface LedgerRow {
@@ -87,6 +100,47 @@ export interface LedgerRow {
   reason: string | null
   metadata: Record<string, unknown> | null
   createdAt: string
+}
+
+function page<T>(rows: any[], limit: number, map: (row: any) => T, idOf: (row: any) => string): Page<T> {
+  const slice = rows.slice(0, limit)
+  const last = slice.at(-1)
+  const next = rows.length > limit && last ? encodeCursor(last.created_at, idOf(last)) : null
+  return { items: slice.map(map), nextCursor: next }
+}
+
+function mapPayment(row: any) {
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    orderId: row.order_id,
+    type: row.type,
+    amountCents: Number(row.amount_cents),
+    currency: row.currency,
+    providerObjectId: row.provider_object_id,
+    metadata: row.metadata_json ? JSON.parse(row.metadata_json) : null,
+    createdAt: row.created_at,
+  }
+}
+
+function mapRedemption(row: any) {
+  return {
+    id: row.id,
+    discountCodeId: row.discount_code_id,
+    accountId: row.account_id,
+    userId: row.user_id,
+    context: row.context,
+    stripeCheckoutSessionId: row.stripe_checkout_session_id,
+    subtotalCents: Number(row.subtotal_cents),
+    discountAmountCents: Number(row.discount_amount_cents),
+    amountPaidCents: Number(row.amount_paid_cents),
+    currency: row.currency,
+    createdAt: row.created_at,
+  }
+}
+
+function mapAudit(row: any) {
+  return { id: row.id, accountId: row.account_id, actorType: row.actor_type, action: row.action, payload: JSON.parse(row.payload_json), createdAt: row.created_at }
 }
 
 function bit(value: unknown): boolean {
@@ -174,8 +228,34 @@ function mapAccount(row: any): AccountRow {
     autoPurchaseExtraCredits: bit(row.auto_purchase_extra_credits),
     pendingDowngradePlanId: row.pending_downgrade_plan_id,
     pendingDowngradeInterval: row.pending_downgrade_interval,
+    stripeScheduleId: row.stripe_schedule_id ?? null,
     userId: row.user_id,
   }
+}
+
+function clampLimit(limit?: number): number {
+  if (!Number.isInteger(limit) || !limit || limit < 1) return 50
+  return Math.min(limit, 100)
+}
+
+function decodeCursor(cursor?: string): { createdAt: string; id: string } | null {
+  if (!cursor) return null
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as { createdAt?: string; id?: string }
+    if (parsed.createdAt && parsed.id) return { createdAt: parsed.createdAt, id: parsed.id }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function encodeCursor(createdAt: string, id: string): string {
+  return Buffer.from(JSON.stringify({ createdAt, id })).toString('base64url')
+}
+
+function likeTerm(q?: string): string | null {
+  const term = q?.trim()
+  return term ? `%${term}%` : null
 }
 
 export class PayvoraStore {
@@ -207,11 +287,25 @@ export class PayvoraStore {
 
   async migrate(): Promise<void> {
     await this.db.exec(SCHEMA_SQL)
-    const version = await this.schemaVersion()
+    let version = await this.schemaVersion()
     if (version < 1) {
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [1, this.iso()])
+      version = 1
+    }
+    if (version < 2) {
+      await this.addColumn('payvora_accounts', 'stripe_schedule_id', 'TEXT')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [2, this.iso()])
     }
     this.migrated = true
+  }
+
+  private async addColumn(table: string, column: string, type: string): Promise<void> {
+    try {
+      await this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (!/duplicate column|already exists/i.test(message)) throw error
+    }
   }
 
   async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'createdAt' | 'updatedAt'> & { id?: string }): Promise<PlanRow> {
@@ -405,6 +499,7 @@ export class PayvoraStore {
       autoPurchaseExtraCredits: 'auto_purchase_extra_credits',
       pendingDowngradePlanId: 'pending_downgrade_plan_id',
       pendingDowngradeInterval: 'pending_downgrade_interval',
+      stripeScheduleId: 'stripe_schedule_id',
       userId: 'user_id',
     }
     const sets: string[] = []
@@ -423,9 +518,19 @@ export class PayvoraStore {
     await this.db.run(`UPDATE payvora_accounts SET ${sets.join(', ')} WHERE account_id=?`, values)
   }
 
-  async listAccounts(limit = 50): Promise<AccountRow[]> {
-    const rows = await this.db.all<any>('SELECT * FROM payvora_accounts ORDER BY created_at DESC LIMIT ?', [limit])
-    return rows.map(mapAccount)
+  async listAccounts(query: ListQuery = {}): Promise<Page<AccountRow>> {
+    const limit = clampLimit(query.limit)
+    const cursor = decodeCursor(query.cursor)
+    const q = likeTerm(query.q)
+    const rows = await this.db.all<any>(
+      `SELECT * FROM payvora_accounts
+       WHERE (? IS NULL OR account_id LIKE ? OR COALESCE(user_id, '') LIKE ?)
+         AND (? IS NULL OR created_at < ? OR (created_at = ? AND account_id < ?))
+       ORDER BY created_at DESC, account_id DESC
+       LIMIT ?`,
+      [q, q, q, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+    )
+    return page(rows, limit, mapAccount, (row) => row.accountId)
   }
 
   async listAccountsDueDowngrade(nowIsoValue: string): Promise<AccountRow[]> {
@@ -469,11 +574,32 @@ export class PayvoraStore {
     )
   }
 
-  async listPayments(accountId?: string, limit = 50): Promise<any[]> {
-    const rows = accountId
-      ? await this.db.all<any>('SELECT * FROM payvora_payment_logs WHERE account_id=? ORDER BY created_at DESC LIMIT ?', [accountId, limit])
-      : await this.db.all<any>('SELECT * FROM payvora_payment_logs ORDER BY created_at DESC LIMIT ?', [limit])
-    return rows.map((row) => ({ ...row, metadata: row.metadata_json ? JSON.parse(row.metadata_json) : null }))
+  async listPayments(query: ListQuery = {}): Promise<Page<any>> {
+    const limit = clampLimit(query.limit)
+    const cursor = decodeCursor(query.cursor)
+    const q = likeTerm(query.q)
+    const rows = await this.db.all<any>(
+      `SELECT * FROM payvora_payment_logs
+       WHERE (? IS NULL OR account_id = ?)
+         AND (? IS NULL OR account_id LIKE ? OR type LIKE ? OR COALESCE(provider_object_id, '') LIKE ?)
+         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
+       ORDER BY created_at DESC, id DESC
+       LIMIT ?`,
+      [
+        query.accountId ?? null,
+        query.accountId ?? null,
+        q,
+        q,
+        q,
+        q,
+        cursor?.createdAt ?? null,
+        cursor?.createdAt ?? null,
+        cursor?.createdAt ?? null,
+        cursor?.id ?? null,
+        limit + 1,
+      ],
+    )
+    return page(rows, limit, mapPayment, (row) => row.id)
   }
 
   async audit(input: { accountId?: string | null; actorType?: string; action: string; payload?: Record<string, unknown> }): Promise<void> {
@@ -483,11 +609,31 @@ export class PayvoraStore {
     )
   }
 
-  async listAudit(accountId?: string, limit = 50): Promise<any[]> {
-    const rows = accountId
-      ? await this.db.all<any>('SELECT * FROM payvora_audit_logs WHERE account_id=? ORDER BY created_at DESC LIMIT ?', [accountId, limit])
-      : await this.db.all<any>('SELECT * FROM payvora_audit_logs ORDER BY created_at DESC LIMIT ?', [limit])
-    return rows.map((row) => ({ id: row.id, accountId: row.account_id, actorType: row.actor_type, action: row.action, payload: JSON.parse(row.payload_json), createdAt: row.created_at }))
+  async listAudit(query: ListQuery = {}): Promise<Page<any>> {
+    const limit = clampLimit(query.limit)
+    const cursor = decodeCursor(query.cursor)
+    const q = likeTerm(query.q)
+    const rows = await this.db.all<any>(
+      `SELECT * FROM payvora_audit_logs
+       WHERE (? IS NULL OR account_id = ?)
+         AND (? IS NULL OR action LIKE ? OR COALESCE(account_id, '') LIKE ?)
+         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
+       ORDER BY created_at DESC, id DESC
+       LIMIT ?`,
+      [
+        query.accountId ?? null,
+        query.accountId ?? null,
+        q,
+        q,
+        q,
+        cursor?.createdAt ?? null,
+        cursor?.createdAt ?? null,
+        cursor?.createdAt ?? null,
+        cursor?.id ?? null,
+        limit + 1,
+      ],
+    )
+    return page(rows, limit, mapAudit, (row) => row.id)
   }
 
   async beginWebhook(eventId: string, eventType: string, payload: unknown): Promise<boolean> {
@@ -558,8 +704,25 @@ export class PayvoraStore {
     )
   }
 
-  async listRedemptions(discountId: string): Promise<any[]> {
-    return this.db.all('SELECT * FROM payvora_discount_redemptions WHERE discount_code_id=? ORDER BY created_at DESC', [discountId])
+  async redemptionBySession(sessionId: string): Promise<boolean> {
+    const row = await this.db.get('SELECT id FROM payvora_discount_redemptions WHERE stripe_checkout_session_id=?', [sessionId])
+    return Boolean(row)
+  }
+
+  async listRedemptions(discountId: string, query: ListQuery = {}): Promise<Page<any>> {
+    const limit = clampLimit(query.limit)
+    const cursor = decodeCursor(query.cursor)
+    const q = likeTerm(query.q)
+    const rows = await this.db.all<any>(
+      `SELECT * FROM payvora_discount_redemptions
+       WHERE discount_code_id=?
+         AND (? IS NULL OR account_id LIKE ? OR COALESCE(user_id, '') LIKE ? OR context LIKE ?)
+         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
+       ORDER BY created_at DESC, id DESC
+       LIMIT ?`,
+      [discountId, q, q, q, q, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+    )
+    return page(rows, limit, mapRedemption, (row) => row.id)
   }
 
   async getIdempotency(scope: string, key: string): Promise<any | null> {

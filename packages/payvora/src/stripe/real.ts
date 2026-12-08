@@ -172,6 +172,23 @@ export class RealStripe implements StripePort {
     await this.request('POST', `/promotion_codes/${promotionCodeId}`, { active: false })
   }
 
+  async createSubscriptionSchedule(input: { subscriptionId: string; currentPriceId: string; nextPriceId: string; currentPeriodEnd: number }): Promise<{ id: string }> {
+    const created = await this.request('POST', '/subscription_schedules', { from_subscription: input.subscriptionId })
+    const start = created.current_phase?.start_date ?? created.phases?.[0]?.start_date
+    const updated = await this.request('POST', `/subscription_schedules/${created.id}`, {
+      end_behavior: 'release',
+      phases: [
+        { items: [{ price: input.currentPriceId, quantity: 1 }], start_date: start, end_date: input.currentPeriodEnd },
+        { items: [{ price: input.nextPriceId, quantity: 1 }] },
+      ],
+    })
+    return { id: updated.id }
+  }
+
+  async releaseSubscriptionSchedule(scheduleId: string): Promise<void> {
+    await this.request('POST', `/subscription_schedules/${scheduleId}/release`, {})
+  }
+
   async verifySpt(token: string): Promise<SptRecord> {
     return { token, amountCap: Number.MAX_SAFE_INTEGER, currency: 'unknown', profileId: 'stripe', expiresAt: null, used: false }
   }

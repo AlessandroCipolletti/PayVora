@@ -97,6 +97,8 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
   const order = match(path, '/v1/orders/:orderId')
   if (method === 'GET' && order) return json(publicOrder(await payvora.orders.get({ orderId: order.orderId, accessToken: bearer(request) })), 200, undefined, true)
 
+  if (path.startsWith('/v1/admin')) return adminRoute(options, request, path, body)
+
   const principal = await requireOwner(options, request, body.accountId)
   const account = match(path, '/v1/accounts/:accountId')
   if (method === 'GET' && account) {
@@ -119,6 +121,43 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
   if (method === 'POST' && path === '/v1/subscriptions/change') return json(await payvora.subscriptions.change({ ...body, accountId: principal.accountId }))
   if (method === 'POST' && path === '/v1/subscriptions/cancel-scheduled-downgrade') return json(await payvora.subscriptions.cancelScheduledDowngrade(principal.accountId!))
   throw new PayvoraError('INVALID_INPUT', { path, method }, 'Route not found')
+}
+
+async function adminRoute(options: PayvoraHandlerOptions, request: Request, path: string, body: any): Promise<Response> {
+  await requireAdmin(options, request)
+  const { payvora } = options
+  const method = request.method.toUpperCase()
+  const page = pageQuery(request)
+  if (method === 'GET' && path === '/v1/admin/discounts') return json(await payvora.discounts.list())
+  if (method === 'POST' && path === '/v1/admin/discounts') return json(await payvora.discounts.upsert(body), 201)
+  const sync = match(path, '/v1/admin/discounts/:discountId/sync')
+  if (method === 'POST' && sync) return json(await payvora.discounts.sync(sync.discountId))
+  const deactivate = match(path, '/v1/admin/discounts/:discountId/deactivate')
+  if (method === 'POST' && deactivate) return json(await payvora.discounts.deactivate(deactivate.discountId))
+  const redemptions = match(path, '/v1/admin/discounts/:discountId/redemptions')
+  if (method === 'GET' && redemptions) return json(await payvora.discounts.listRedemptions(redemptions.discountId, page))
+  if (method === 'GET' && path === '/v1/admin/accounts') return json(await payvora.admin.listAccounts(page))
+  if (method === 'GET' && path === '/v1/admin/payments') return json(await payvora.admin.listPayments({ ...page, accountId: new URL(request.url).searchParams.get('accountId') ?? undefined }))
+  if (method === 'GET' && path === '/v1/admin/audit') return json(await payvora.admin.listAudit({ ...page, accountId: new URL(request.url).searchParams.get('accountId') ?? undefined }))
+  if (method === 'POST' && path === '/v1/admin/credits/grant') return json(await payvora.admin.grantCredits(body))
+  throw new PayvoraError('INVALID_INPUT', { path, method }, 'Route not found')
+}
+
+function pageQuery(request: Request): { q?: string; cursor?: string; limit?: number } {
+  const params = new URL(request.url).searchParams
+  const limit = params.get('limit')
+  return {
+    q: params.get('q') ?? undefined,
+    cursor: params.get('cursor') ?? undefined,
+    limit: limit ? Number(limit) : undefined,
+  }
+}
+
+async function requireAdmin(options: PayvoraHandlerOptions, request: Request): Promise<AuthenticatedPrincipal> {
+  if (!options.authenticate) throw new PayvoraError('UNAUTHORIZED')
+  const principal = await options.authenticate(request)
+  if (!principal?.isAdmin) throw new PayvoraError('ADMIN_REQUIRED')
+  return principal
 }
 
 async function requireOwner(options: PayvoraHandlerOptions, request: Request, bodyAccountId?: string): Promise<AuthenticatedPrincipal> {

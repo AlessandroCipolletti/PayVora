@@ -72,12 +72,22 @@ A plan stores three USD cent amounts, matching a common catalog shape:
 
 `creditsPerPeriod` is the monthly credit grant. Yearly checkout grants `creditsPerPeriod * 12`.
 
-## 5. Guest and agent buyers
+## 5. Discounts, portal, and subscription changes
+
+Admin calls (`isAdmin`) manage discount codes: upsert, sync to a Stripe coupon and promotion code, deactivate, and list redemptions. Public `POST /v1/discounts/validate` checks a code before Checkout. Subscription Checkout always asks Stripe to collect a payment method, including a 100% first invoice.
+
+Owners open the Customer Portal with `POST /v1/portal`. `subscriptions.change` upgrades immediately (no proration, cycle restarts, full credit grant on the paid invoice) or schedules a downgrade with a Stripe subscription schedule. Entitlements stay on the current plan until the period ends. `payvora reconcile --apply` applies due downgrades. Cancel with `subscriptions.cancelScheduledDowngrade` when one is pending. If the account has no Stripe subscription, `change` returns a Checkout URL instead.
+
+`GET /v1/accounts/:id` includes `pendingDowngradePlanId` and `pendingDowngradePlanName`.
+
+Admin list routes (`/v1/admin/accounts`, `/payments`, `/audit`, `/discounts`) support `q`, `cursor`, and `limit`. `POST /v1/admin/credits/grant` adds credits and writes an audit row.
+
+## 6. Guest and agent buyers
 
 `registerService` publishes a paid capability. `quotes.create` freezes the price. `orders.create` returns an access token once. Later retries with the same idempotency key do not return the token again. Pay with Checkout, SPT, or MPP. Fulfillment runs only after a succeeded payment.
 
 `payvora/buyer` is an HTTP client for that merchant API. `payvora/mcp` exposes read and checkout tools. It does not accept card numbers or shared payment tokens as tool arguments. `pay_order` returns a Checkout URL.
 
-## 6. Checks
+## 7. Checks
 
-`payvora doctor --json` reports migration, Stripe config, webhook secret, and the live-mode gate. `payvora init --json` prints a plan and writes nothing. `payvora init --apply` writes example files only when they are absent.
+`payvora doctor --json` reports migration, Stripe config, webhook secret, and the live-mode gate. `payvora init --json` prints a plan and writes nothing. `payvora init --apply` writes example files only when they are absent. `payvora reconcile --apply` applies downgrades whose period has ended.

@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS payvora_accounts (
   auto_purchase_extra_credits INTEGER NOT NULL DEFAULT 1,
   pending_downgrade_plan_id TEXT,
   pending_downgrade_interval TEXT,
+  stripe_schedule_id TEXT,
   user_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL

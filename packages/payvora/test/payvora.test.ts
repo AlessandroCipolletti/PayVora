@@ -23,6 +23,7 @@ async function starterFixture() {
     slug: 'starter',
     name: 'Starter',
     creditsPerPeriod: 1000,
+    displayOrder: 1,
     fullMonthlyListAmountCents: 3900,
     discountedMonthlyAmountCents: 2900,
     annualDisplayMonthlyAmountCents: 1900,
@@ -86,15 +87,21 @@ test('credit packs, one-time prices, cancel lock, and subscription lifecycle', a
   await payvora.webhooks.handleEvent(stripe.completeCheckout(onceSession.id))
   assert.equal((await payvora.accounts.get('ws_2'))?.creditsBalance, 1125)
 
-  const pro = await payvora.catalog.upsertPlan({ slug: 'pro', name: 'Pro', creditsPerPeriod: 5000, fullMonthlyListAmountCents: 9900, discountedMonthlyAmountCents: 9900, annualDisplayMonthlyAmountCents: 7900 })
+  const pro = await payvora.catalog.upsertPlan({ slug: 'pro', name: 'Pro', creditsPerPeriod: 5000, displayOrder: 5, fullMonthlyListAmountCents: 9900, discountedMonthlyAmountCents: 9900, annualDisplayMonthlyAmountCents: 7900 })
   await payvora.catalog.syncPlan(pro.id)
   const upgraded = await payvora.subscriptions.change({ accountId: 'ws_2', planId: pro.id, billingInterval: 'month', intent: 'upgrade' })
   assert.equal(upgraded.kind, 'applied')
   assert.equal((await payvora.accounts.get('ws_2'))?.planId, pro.id)
   assert.equal((await payvora.accounts.get('ws_2'))?.creditsBalance, 6125)
 
+  await assert.rejects(
+    () => payvora.subscriptions.change({ accountId: 'ws_2', planId: plan.id, billingInterval: 'month', intent: 'upgrade' }),
+    (error: PayvoraError) => error.code === 'INVALID_SUBSCRIPTION_CHANGE',
+  )
   const scheduled = await payvora.subscriptions.change({ accountId: 'ws_2', planId: plan.id, billingInterval: 'month', intent: 'downgrade' })
   assert.equal(scheduled.account?.pendingDowngradePlanId, plan.id)
+  assert.equal(scheduled.account?.pendingDowngradePlanName, 'Starter')
+  assert.equal(stripe.schedules.size, 1)
   assert.equal((await payvora.accounts.get('ws_2'))?.planId, pro.id)
   const subId = (await payvora.accounts.get('ws_2'))!.stripeSubscriptionId!
   await payvora.webhooks.handleEvent(stripe.emitSubscriptionUpdated(subId, { current_period_end: 10 }))
@@ -108,7 +115,7 @@ test('credit packs, one-time prices, cancel lock, and subscription lifecycle', a
   const portal = await payvora.portal.createSession({ accountId: 'ws_2', returnUrl: 'https://app.test/billing' })
   assert.ok(portal.url.includes('billing.stripe.test'))
   const payments = await payvora.admin.listPayments('ws_2')
-  assert.ok(payments.length >= 2)
+  assert.ok(payments.items.length >= 2)
   await payvora.close()
 })
 
@@ -117,9 +124,128 @@ test('discount codes are single use and sync to Stripe', async () => {
   const discount = await payvora.discounts.upsert({ code: 'SAVE100', kind: 'percent', percentOff: 100, usageMode: 'single_global' })
   await payvora.discounts.sync(discount.id)
   const session = await payvora.checkout.createSubscription({ accountId: 'ws_d', planId: plan.id, billingInterval: 'month', userId: 'user_d', promotionCode: 'SAVE100', ...urls })
-  await payvora.webhooks.handleEvent(stripe.completeCheckout(session.id))
+  const completed = stripe.completeCheckout(session.id)
+  assert.equal(stripe.sessions.get(session.id)?.paymentMethodCollection, 'always')
+  await payvora.webhooks.handleEvent(completed)
+  await payvora.webhooks.handleEvent({ ...completed, id: `${completed.id}_replay` })
   assert.equal((await payvora.accounts.get('ws_d'))?.creditsBalance, 1000)
+  assert.equal((await payvora.discounts.listRedemptions(discount.id)).items.length, 1)
+  const paid = (await payvora.admin.listPayments('ws_d')).items[0]
+  assert.equal(paid.metadata.promotionCode, 'SAVE100')
   await assert.rejects(() => payvora.discounts.validate({ code: 'SAVE100', context: 'subscription', planId: plan.id, userId: 'other' }), (error: PayvoraError) => error.code === 'DISCOUNT_ALREADY_USED')
+  await payvora.close()
+})
+
+test('phase 2 discounts, schedules, and admin http', async () => {
+  const { payvora, stripe, plan } = await starterFixture()
+  const pro = await payvora.catalog.upsertPlan({ slug: 'pro', name: 'Pro', creditsPerPeriod: 4000, displayOrder: 8, fullMonthlyListAmountCents: 8000, discountedMonthlyAmountCents: 8000, annualDisplayMonthlyAmountCents: 6000 })
+  await payvora.catalog.syncPlan(pro.id)
+
+  const fixed = await payvora.discounts.upsert({ code: 'FIVE', kind: 'fixed_amount', amountOffCents: 500, currency: 'usd', usageMode: 'once_per_user', appliesToSubscription: false, appliesToCreditPackage: true })
+  await payvora.discounts.sync(fixed.id)
+  await assert.rejects(() => payvora.discounts.validate({ code: 'FIVE', context: 'subscription', planId: plan.id }), (error: PayvoraError) => error.code === 'DISCOUNT_CODE_NOT_APPLICABLE')
+  await assert.rejects(() => payvora.discounts.validate({ code: 'FIVE', context: 'credit_package' }), (error: PayvoraError) => error.code === 'INVALID_INPUT')
+  const scoped = await payvora.discounts.validate({ code: 'FIVE', context: 'credit_package', userId: 'u1' })
+  assert.equal(scoped.amountOffCents, 500)
+  const pack = await payvora.catalog.upsertCreditPackage({ slug: 'pack-five', name: 'Pack', creditsAmount: 50, amountCents: 900 })
+  await payvora.catalog.syncCreditPackage(pack.id)
+  const sub = await payvora.checkout.createSubscription({ accountId: 'ws_once', planId: plan.id, billingInterval: 'month', userId: 'u1', ...urls })
+  await payvora.webhooks.handleEvent(stripe.completeCheckout(sub.id))
+  const packSession = await payvora.checkout.createCreditPackage({ accountId: 'ws_once', packageId: pack.id, promotionCode: 'FIVE', ...urls })
+  await payvora.webhooks.handleEvent(stripe.completeCheckout(packSession.id))
+  await assert.rejects(() => payvora.discounts.validate({ code: 'FIVE', context: 'credit_package', userId: 'u1' }), (error: PayvoraError) => error.code === 'DISCOUNT_ALREADY_USED')
+  await payvora.discounts.validate({ code: 'FIVE', context: 'credit_package', userId: 'u2' })
+
+  const expired = await payvora.discounts.upsert({ code: 'OLD', kind: 'percent', percentOff: 10, usageMode: 'single_global', expiresAt: '2000-01-01T00:00:00.000Z' })
+  await assert.rejects(() => payvora.discounts.validate({ code: 'OLD', context: 'subscription', planId: plan.id }), (error: PayvoraError) => error.code === 'DISCOUNT_EXPIRED')
+  const capped = await payvora.discounts.upsert({ code: 'ONCE', kind: 'percent', percentOff: 15, usageMode: 'single_global', maxRedemptions: 0 })
+  await assert.rejects(() => payvora.discounts.validate({ code: 'ONCE', context: 'subscription', planId: plan.id }), (error: PayvoraError) => error.code === 'DISCOUNT_ALREADY_USED')
+  const restricted = await payvora.discounts.upsert({ code: 'PROONLY', kind: 'percent', percentOff: 20, usageMode: 'single_global', restrictedPlanId: pro.id })
+  await payvora.discounts.sync(restricted.id)
+  await assert.rejects(() => payvora.discounts.validate({ code: 'PROONLY', context: 'subscription', planId: plan.id }), (error: PayvoraError) => error.code === 'DISCOUNT_CODE_NOT_APPLICABLE')
+  await payvora.discounts.validate({ code: 'PROONLY', context: 'subscription', planId: pro.id })
+  await payvora.discounts.deactivate(restricted.id)
+  await assert.rejects(() => payvora.discounts.validate({ code: 'PROONLY', context: 'subscription', planId: pro.id }), (error: PayvoraError) => error.code === 'DISCOUNT_INACTIVE')
+  const promoId = (await payvora.discounts.list()).find((item) => item.code === 'PROONLY')?.stripePromotionCodeId
+  assert.equal(stripe.promotionCodes.get(promoId ?? '')?.active, false)
+
+  const checkout = await payvora.subscriptions.change({ accountId: 'guest_ws', planId: plan.id, billingInterval: 'month', intent: 'upgrade', ...urls })
+  assert.equal(checkout.kind, 'checkout')
+  assert.ok(checkout.url.includes('checkout.stripe.test'))
+
+  const session = await payvora.checkout.createSubscription({ accountId: 'ws_admin', planId: pro.id, billingInterval: 'month', userId: 'admin_user', ...urls })
+  await payvora.webhooks.handleEvent(stripe.completeCheckout(session.id))
+  const subId = (await payvora.accounts.get('ws_admin'))!.stripeSubscriptionId!
+  const scheduled = await payvora.subscriptions.change({ accountId: 'ws_admin', planId: plan.id, billingInterval: 'month', intent: 'downgrade' })
+  assert.equal(scheduled.kind, 'scheduled')
+  assert.equal((await payvora.accounts.get('ws_admin'))?.planId, pro.id)
+  await payvora.subscriptions.cancelScheduledDowngrade('ws_admin')
+  assert.equal((await payvora.accounts.get('ws_admin'))?.pendingDowngradePlanId, null)
+  assert.equal([...stripe.schedules.values()].some((item) => item.status === 'released'), true)
+  await assert.rejects(() => payvora.subscriptions.cancelScheduledDowngrade('ws_admin'), (error: PayvoraError) => error.code === 'NO_SCHEDULED_DOWNGRADE')
+
+  await payvora.subscriptions.change({ accountId: 'ws_admin', planId: plan.id, billingInterval: 'month', intent: 'downgrade' })
+  await payvora.webhooks.handleEvent(stripe.emitSubscriptionUpdated(subId, { current_period_end: 10 }))
+  const reconciled = await payvora.reconcile({ dryRun: false })
+  assert.ok(reconciled.appliedDowngrades.includes('ws_admin'))
+  assert.equal((await payvora.accounts.get('ws_admin'))?.planId, plan.id)
+
+  await payvora.webhooks.handleEvent({ id: 'evt_fail', type: 'invoice.payment_failed', data: { object: { id: 'in_fail', metadata: { accountId: 'ws_admin' } } } })
+  const failedAudit = await payvora.admin.listAudit({ accountId: 'ws_admin', q: 'invoice_payment_failed' })
+  assert.equal(failedAudit.items.length, 1)
+  const granted = await payvora.admin.grantCredits({ accountId: 'ws_admin', amount: 25, reason: 'goodwill', idempotencyKey: 'grant-1' })
+  assert.equal(granted.replayed, false)
+  const audit = await payvora.admin.listAudit({ accountId: 'ws_admin', q: 'admin_credit_grant' })
+  assert.equal(audit.items.length, 1)
+  assert.ok((await payvora.admin.listAudit({ accountId: 'ws_admin', q: 'downgrade' })).items.length >= 1)
+  const accounts = await payvora.admin.listAccounts({ q: 'ws_admin', limit: 1 })
+  assert.equal(accounts.items[0]?.accountId, 'ws_admin')
+  assert.equal(accounts.nextCursor, null)
+  const pageOne = await payvora.admin.listAudit({ accountId: 'ws_admin', limit: 1 })
+  assert.equal(pageOne.items.length, 1)
+  assert.ok(pageOne.nextCursor)
+  const pageTwo = await payvora.admin.listAudit({ accountId: 'ws_admin', limit: 1, cursor: pageOne.nextCursor! })
+  assert.equal(pageTwo.items.length, 1)
+  assert.notEqual(pageTwo.items[0]?.id, pageOne.items[0]?.id)
+  const payments = await payvora.admin.listPayments({ accountId: 'ws_admin', limit: 1 })
+  assert.ok(payments.items[0]?.accountId)
+  assert.ok(payments.items[0]?.createdAt)
+
+  const handler = createPayvoraHandler({
+    payvora,
+    authenticate: async (request) => (request.headers.get('x-admin') === '1' ? { isAdmin: true } : { accountId: 'ws_admin', isOwner: true }),
+  })
+  const denied = await handler(new Request('http://merchant.test/v1/admin/discounts'))
+  assert.equal(denied.status, 403)
+  const listed = await handler(new Request('http://merchant.test/v1/admin/discounts', { headers: { 'x-admin': '1' } }))
+  assert.equal(listed.status, 200)
+  const created = await handler(new Request('http://merchant.test/v1/admin/discounts', { method: 'POST', headers: { 'x-admin': '1' }, body: JSON.stringify({ code: 'HTTP10', kind: 'percent', percentOff: 10, usageMode: 'single_global' }) }))
+  assert.equal(created.status, 201)
+  const createdBody = await created.json()
+  const synced = await handler(new Request(`http://merchant.test/v1/admin/discounts/${createdBody.id}/sync`, { method: 'POST', headers: { 'x-admin': '1' } }))
+  assert.equal(synced.status, 200)
+  const deactivated = await handler(new Request(`http://merchant.test/v1/admin/discounts/${createdBody.id}/deactivate`, { method: 'POST', headers: { 'x-admin': '1' } }))
+  assert.equal(deactivated.status, 200)
+  const redemptions = await handler(new Request(`http://merchant.test/v1/admin/discounts/${fixed.id}/redemptions`, { headers: { 'x-admin': '1' } }))
+  assert.equal(redemptions.status, 200)
+  const redemptionBody = await redemptions.json()
+  assert.ok(redemptionBody.items[0]?.discountCodeId)
+  const adminAccounts = await handler(new Request('http://merchant.test/v1/admin/accounts?q=ws_admin', { headers: { 'x-admin': '1' } }))
+  assert.equal(adminAccounts.status, 200)
+  const adminPayments = await handler(new Request('http://merchant.test/v1/admin/payments?accountId=ws_admin', { headers: { 'x-admin': '1' } }))
+  assert.equal(adminPayments.status, 200)
+  const adminAudit = await handler(new Request('http://merchant.test/v1/admin/audit?accountId=ws_admin&q=admin_credit_grant', { headers: { 'x-admin': '1' } }))
+  assert.equal(adminAudit.status, 200)
+  const grant = await handler(new Request('http://merchant.test/v1/admin/credits/grant', { method: 'POST', headers: { 'x-admin': '1' }, body: JSON.stringify({ accountId: 'ws_admin', amount: 5, reason: 'http', idempotencyKey: 'grant-http' }) }))
+  assert.equal(grant.status, 200)
+  const openapi = await handler(new Request('http://merchant.test/openapi.json'))
+  const openapiBody = await openapi.json()
+  assert.ok(openapiBody.paths['/v1/admin/discounts'].get)
+  assert.ok(openapiBody.paths['/v1/admin/discounts'].post)
+  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 2/2')
+  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 2)
+  void expired
+  void capped
   await payvora.close()
 })
 

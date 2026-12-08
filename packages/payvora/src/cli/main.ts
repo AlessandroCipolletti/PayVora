@@ -30,7 +30,7 @@ export async function main(argv: string[]): Promise<number> {
       )
     }
     if (command === 'docs') return print(docsCommand(option(args, '--topic') ?? 'configuration'), 0, flag(args, '--json'))
-    if (command === 'reconcile') return print(await reconcileCommand(), 0, json)
+    if (command === 'reconcile') return print(await reconcileCommand(process.env, { apply: flag(args, '--apply') }), 0, json)
     if (command === 'manifest') return print((await import('../manifest/index.js')).readManifest(), 0, true)
     if (command === '--help' || command === 'help') {
       console.log(

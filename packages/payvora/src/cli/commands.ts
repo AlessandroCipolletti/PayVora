@@ -2,7 +2,7 @@ import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { configFromEnv, redactConfig, resolveConfig } from '../config.js'
 import { readManifest } from '../manifest/index.js'
-import { Payvora } from '../server/payvora.js'
+import { Payvora, REQUIRED_SCHEMA_VERSION } from '../server/payvora.js'
 
 export const PACKAGE_VERSION = '0.1.0'
 
@@ -12,6 +12,9 @@ const TOPICS: Record<string, string> = {
   mpp: 'MPP is a Stripe charge challenge on POST /v1/orders/{id}/pay/mpp. A missing credential returns 402 and WWW-Authenticate. Retry with Authorization: Payment. Live enablement requires a Stripe business profile and PAYVORA_LIVE_AUTHORIZED=true. Crypto modes are not supported.',
   spt: 'POST /v1/orders/{id}/pay/spt with a merchant-scoped shared payment token. Payvora does not collect card numbers. The token is not returned in MCP tool descriptions.',
   credits: 'Plans include creditsPerPeriod. tryDebit spends them. tryDebitWithAutoTopUp buys whole top-up packs when the plan has a synced top-up price and the subscription is renewing.',
+  discounts: 'Admin upsert/sync/deactivate discount codes. Validate before Checkout. once_per_user requires userId. Subscription Checkout always collects a payment method. Redemptions are idempotent per Stripe checkout session.',
+  subscriptions: 'Owner portal creates a Stripe Customer Portal session. subscriptions.change upgrades immediately or schedules a downgrade with a Stripe subscription schedule. Without a subscription it returns Checkout. Reconcile --apply lands due downgrades.',
+  admin: 'Admin HTTP under /v1/admin requires isAdmin. List accounts, payments, audit, and discount redemptions with q/cursor/limit. POST /v1/admin/credits/grant writes an audit row.',
   limitations: 'Payvora does not create Stripe accounts, hold funds, or issue payer wallets. Feature gates and paywall UI stay in the host app. Live MPP/SPT eligibility is a Stripe account property, not an SDK guarantee.',
 }
 
@@ -43,7 +46,7 @@ export async function migrateStatusCommand(env: NodeJS.ProcessEnv = process.env)
   try {
     await payvora.readyPromise()
     const version = await payvora.store.schemaVersion()
-    return { version, migrated: version >= 1, requiredVersion: 1 }
+    return { version, migrated: version >= REQUIRED_SCHEMA_VERSION, requiredVersion: REQUIRED_SCHEMA_VERSION }
   } finally {
     await payvora.close()
   }
@@ -82,11 +85,11 @@ export function docsCommand(topic: string) {
   return { ok: true, topic, markdown: body }
 }
 
-export async function reconcileCommand(env: NodeJS.ProcessEnv = process.env) {
+export async function reconcileCommand(env: NodeJS.ProcessEnv = process.env, options: { apply?: boolean } = {}) {
   const config = resolveConfig(configFromEnv(env))
   const payvora = new Payvora({ storage: { databaseUrl: config.databaseUrl }, stripe: config.stripe, now: config.now })
   try {
-    return { ...(await payvora.reconcile({ dryRun: true })), config: redactConfig(config) }
+    return { ...(await payvora.reconcile({ dryRun: !options.apply })), config: redactConfig(config) }
   } finally {
     await payvora.close()
   }

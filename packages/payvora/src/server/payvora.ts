@@ -21,6 +21,8 @@ export interface PayvoraDeps {
   stripe?: StripePort
 }
 
+export const REQUIRED_SCHEMA_VERSION = 2
+
 const locks = new Map<string, Promise<unknown>>()
 
 async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -86,7 +88,7 @@ export class Payvora {
     const store = this.store
     if (!store.migrated) {
       const version = await store.schemaVersion()
-      if (version < 1) throw new PayvoraError('MIGRATION_REQUIRED')
+      if (version < REQUIRED_SCHEMA_VERSION) throw new PayvoraError('MIGRATION_REQUIRED')
       store.migrated = true
     }
     return store
@@ -267,7 +269,7 @@ export class Payvora {
 
   accounts = {
     ensure: async (accountId: string, userId?: string) => (await this.use()).ensureAccount(accountId, userId),
-    get: async (accountId: string) => (await this.use()).getAccount(accountId),
+    get: async (accountId: string) => this.billingView(accountId),
     updateSettings: async (input: { accountId: string; autoPurchaseExtraCredits: boolean }) => {
       const store = await this.use()
       const account = await store.getAccount(input.accountId)
@@ -318,6 +320,7 @@ export class Payvora {
           metadata: { invoiceId: paid.invoiceId, packs },
         })
         await store.insertPayment({ accountId: account.accountId, type: 'auto_top_up', amountCents: paid.amountCents, currency: plan.currency, providerObjectId: paid.invoiceId, metadata: { packs } })
+        await store.audit({ accountId: account.accountId, action: 'auto_top_up_granted', payload: { packs, invoiceId: paid.invoiceId } })
         return this.mutateCredits({ ...input, direction: 'debit', kind: 'debit' })
       })
     },
@@ -353,7 +356,7 @@ export class Payvora {
       const customerId = await this.ensureCustomer(account)
       const stripe = this.requireStripe()
       const idempotencyKey = input.idempotencyKey ?? createId('idem')
-      const metadata = { kind: 'subscription', accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval, userId: input.userId ?? '', discountCodeId: discount?.id ?? '' }
+      const metadata = { kind: 'subscription', accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval, userId: input.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '' }
       const session = await stripe.createCheckoutSession({
         mode: 'subscription',
         customerId,
@@ -380,7 +383,7 @@ export class Payvora {
         priceId: pack.stripePriceId,
         successUrl: input.successUrl,
         cancelUrl: input.cancelUrl,
-        metadata: { kind: 'credit_package', accountId: account.accountId, packageId: pack.id, discountCodeId: discount?.id ?? '' },
+        metadata: { kind: 'credit_package', accountId: account.accountId, packageId: pack.id, userId: account.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '' },
         promotionCodeId: discount?.stripePromotionCodeId ?? undefined,
         idempotencyKey: input.idempotencyKey ?? createId('idem'),
       })
@@ -430,8 +433,12 @@ export class Payvora {
       const store = await this.use()
       const fresh = await store.beginWebhook(event.id, event.type, event)
       if (!fresh) return { duplicate: true }
+      await store.audit({ accountId: event.data.object?.metadata?.accountId ?? null, action: 'webhook_received', payload: { eventId: event.id, type: event.type } })
       if (event.type === 'checkout.session.completed') await this.onCheckoutCompleted(event.data.object)
       if (event.type === 'invoice.paid') await this.onInvoicePaid(event.data.object)
+      if (event.type === 'invoice.payment_failed') {
+        await store.audit({ accountId: event.data.object?.metadata?.accountId ?? null, action: 'invoice_payment_failed', payload: { invoiceId: event.data.object?.id ?? null } })
+      }
       if (event.type === 'customer.subscription.updated') await this.onSubscriptionUpdated(event.data.object)
       if (event.type === 'customer.subscription.deleted') await this.onSubscriptionDeleted(event.data.object, event.id)
       await store.finishWebhook(event.id)
@@ -469,12 +476,14 @@ export class Payvora {
       cancelAtPeriodEnd: false,
       pendingDowngradePlanId: null,
       pendingDowngradeInterval: null,
+      stripeScheduleId: null,
     })
+    await store.audit({ accountId, action: 'checkout_completed', payload: { sessionId: session.id, planId: plan.id, billingInterval: interval } })
     const credits = interval === 'year' ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
     if (credits > 0) {
       await this.credits.grant({ accountId, amount: credits, reason: 'subscription_checkout', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval } })
     }
-    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription, metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), discountCodeId: session.metadata.discountCodeId || null } })
+    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription, metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null } })
     await this.recordRedemption(session, 'subscription_initial')
   }
 
@@ -490,7 +499,8 @@ export class Payvora {
       return
     }
     await this.credits.grant({ accountId: account.accountId, amount: pack.creditsAmount, reason: 'credit_package', idempotencyKey: `pack:${session.id}`, kind: 'grant' })
-    await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: Number(session.amount_total ?? pack.amountCents), currency: session.currency ?? pack.currency, providerObjectId: session.payment_intent, metadata: { packageId: pack.id } })
+    await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: Number(session.amount_total ?? pack.amountCents), currency: session.currency ?? pack.currency, providerObjectId: session.payment_intent, metadata: { packageId: pack.id, discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)) } })
+    await store.audit({ accountId: account.accountId, action: 'credit_package_purchased', payload: { sessionId: session.id, packageId: pack.id } })
     await this.recordRedemption(session, 'credit_package')
   }
 
@@ -507,7 +517,7 @@ export class Payvora {
   private async recordRedemption(session: Record<string, any>, context: string): Promise<void> {
     if (!session.metadata?.discountCodeId) return
     const store = await this.use()
-    const existing = await store.redemptionCount(session.metadata.discountCodeId)
+    if (await store.redemptionBySession(session.id)) return
     try {
       await store.insertRedemption({
         discountCodeId: session.metadata.discountCodeId,
@@ -523,7 +533,6 @@ export class Payvora {
     } catch {
       return
     }
-    void existing
   }
 
   private async onInvoicePaid(invoice: Record<string, any>): Promise<void> {
@@ -549,6 +558,7 @@ export class Payvora {
       await this.credits.grant({ accountId, amount: credits, reason: reason === 'subscription_cycle' ? 'subscription_renewal' : 'subscription_upgrade', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { billingReason: reason } })
     }
     await (await this.use()).insertPayment({ accountId, type: reason === 'subscription_cycle' ? 'renewal' : 'upgrade', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, metadata: { billingInterval: interval } })
+    await (await this.use()).audit({ accountId, action: 'invoice_paid', payload: { invoiceId: invoice.id, billingReason: reason } })
   }
 
   private async onSubscriptionUpdated(subscription: Record<string, any>): Promise<void> {
@@ -577,7 +587,7 @@ export class Payvora {
     if (account.creditsBalance > 0) {
       await this.mutateCredits({ accountId, amount: account.creditsBalance, reason: 'subscription_ended', idempotencyKey: `sub-end:${subscription.id}:${eventId}`, direction: 'debit', kind: 'expire' })
     }
-    await store.updateAccount(accountId, { status: 'canceled', stripeSubscriptionId: null, planId: null, billingInterval: null, cancelAtPeriodEnd: false, pendingDowngradePlanId: null, pendingDowngradeInterval: null, creditsBalance: 0 })
+    await store.updateAccount(accountId, { status: 'canceled', stripeSubscriptionId: null, planId: null, billingInterval: null, cancelAtPeriodEnd: false, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null, creditsBalance: 0 })
     await store.audit({ accountId, action: 'subscription_ended_credits_zeroed', payload: { subscriptionId: subscription.id } })
   }
 
@@ -619,11 +629,14 @@ export class Payvora {
       if (input.context === 'credit_package' && !discount.appliesToCreditPackage) throw new PayvoraError('DISCOUNT_CODE_NOT_APPLICABLE')
       if (input.context === 'subscription' && discount.restrictedPlanId && discount.restrictedPlanId !== input.planId) throw new PayvoraError('DISCOUNT_CODE_NOT_APPLICABLE')
       if (discount.usageMode === 'single_global' && (await store.redemptionCount(discount.id)) > 0) throw new PayvoraError('DISCOUNT_ALREADY_USED')
-      if (discount.usageMode === 'once_per_user' && input.userId && (await store.redemptionCount(discount.id, input.userId)) > 0) throw new PayvoraError('DISCOUNT_ALREADY_USED')
-      if (discount.maxRedemptions && (await store.redemptionCount(discount.id)) >= discount.maxRedemptions) throw new PayvoraError('DISCOUNT_ALREADY_USED')
+      if (discount.usageMode === 'once_per_user') {
+        if (!input.userId) throw new PayvoraError('INVALID_INPUT', { field: 'userId' }, 'once_per_user discounts require userId')
+        if ((await store.redemptionCount(discount.id, input.userId)) > 0) throw new PayvoraError('DISCOUNT_ALREADY_USED')
+      }
+      if (discount.maxRedemptions != null && (await store.redemptionCount(discount.id)) >= discount.maxRedemptions) throw new PayvoraError('DISCOUNT_ALREADY_USED')
       return discount
     },
-    listRedemptions: async (discountId: string) => (await this.use()).listRedemptions(discountId),
+    listRedemptions: async (discountId: string, query?: { q?: string; cursor?: string; limit?: number }) => (await this.use()).listRedemptions(discountId, query),
   }
 
   portal = {
@@ -635,21 +648,55 @@ export class Payvora {
   }
 
   subscriptions = {
-    change: async (input: { accountId: string; planId: string; billingInterval: 'month' | 'year'; intent: 'upgrade' | 'downgrade' }) => {
+    change: async (input: { accountId: string; planId: string; billingInterval: 'month' | 'year'; intent: 'upgrade' | 'downgrade'; successUrl?: string; cancelUrl?: string; userId?: string }) => {
       const store = await this.use()
       const account = await store.getAccount(input.accountId)
-      if (!account?.stripeSubscriptionId) throw new PayvoraError('ACCOUNT_NOT_FOUND', {}, 'No active subscription')
       const plan = await store.getPlan(input.planId)
-      if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
-      if (input.intent === 'downgrade') {
-        await store.updateAccount(account.accountId, { pendingDowngradePlanId: plan.id, pendingDowngradeInterval: input.billingInterval })
-        await store.audit({ accountId: account.accountId, action: 'downgrade_scheduled', payload: { planId: plan.id, interval: input.billingInterval } })
-        return { kind: 'scheduled' as const, account: await store.getAccount(account.accountId) }
+      if (!plan || !plan.isActive) throw new PayvoraError('PLAN_NOT_FOUND')
+      if (!account?.stripeSubscriptionId) {
+        if (!input.successUrl || !input.cancelUrl) throw new PayvoraError('INVALID_INPUT', { field: 'successUrl' })
+        const session = await this.checkout.createSubscription({
+          accountId: input.accountId,
+          planId: plan.id,
+          billingInterval: input.billingInterval,
+          successUrl: input.successUrl,
+          cancelUrl: input.cancelUrl,
+          userId: input.userId,
+        })
+        return { kind: 'checkout' as const, url: session.url, id: session.id }
       }
-      const prices = await store.listPrices(plan.id)
-      const price = prices.find((item) => item.interval === input.billingInterval && item.stripePriceId)
+      const current = account.planId ? await store.getPlan(account.planId) : null
+      if (current) {
+        const higher = plan.displayOrder > current.displayOrder
+        const lower = plan.displayOrder < current.displayOrder
+        if (input.intent === 'upgrade' && !higher) throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', { displayOrder: plan.displayOrder, current: current.displayOrder })
+        if (input.intent === 'downgrade' && !lower) throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', { displayOrder: plan.displayOrder, current: current.displayOrder })
+      }
+      const stripe = this.requireStripe()
+      if (input.intent === 'downgrade') {
+        const currentPrices = current ? await store.listPrices(current.id) : []
+        const currentPrice = currentPrices.find((item) => item.interval === (account.billingInterval ?? input.billingInterval) && item.stripePriceId)
+        const nextPrice = (await store.listPrices(plan.id)).find((item) => item.interval === input.billingInterval && item.stripePriceId)
+        if (!currentPrice?.stripePriceId || !nextPrice?.stripePriceId) throw new PayvoraError('PRICE_NOT_FOUND')
+        const subscription = await stripe.retrieveSubscription(account.stripeSubscriptionId)
+        if (account.stripeScheduleId) await stripe.releaseSubscriptionSchedule(account.stripeScheduleId)
+        const schedule = await stripe.createSubscriptionSchedule({
+          subscriptionId: account.stripeSubscriptionId,
+          currentPriceId: currentPrice.stripePriceId,
+          nextPriceId: nextPrice.stripePriceId,
+          currentPeriodEnd: subscription.current_period_end,
+        })
+        await store.updateAccount(account.accountId, { pendingDowngradePlanId: plan.id, pendingDowngradeInterval: input.billingInterval, stripeScheduleId: schedule.id })
+        await store.audit({ accountId: account.accountId, action: 'downgrade_scheduled', payload: { planId: plan.id, planName: plan.name, interval: input.billingInterval, scheduleId: schedule.id } })
+        return { kind: 'scheduled' as const, account: await this.billingView(account.accountId) }
+      }
+      if (account.stripeScheduleId) {
+        await stripe.releaseSubscriptionSchedule(account.stripeScheduleId)
+        await store.updateAccount(account.accountId, { pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
+      }
+      const price = (await store.listPrices(plan.id)).find((item) => item.interval === input.billingInterval && item.stripePriceId)
       if (!price?.stripePriceId) throw new PayvoraError('PRICE_NOT_FOUND')
-      const updated = await this.requireStripe().updateSubscription({
+      const updated = await stripe.updateSubscription({
         subscriptionId: account.stripeSubscriptionId,
         priceId: price.stripePriceId,
         billingCycleAnchor: 'now',
@@ -658,12 +705,16 @@ export class Payvora {
         creditGrant: 'full',
       })
       if (updated.invoiceEvent) await this.webhooks.handleEvent(updated.invoiceEvent)
-      return { kind: 'applied' as const, account: await store.getAccount(account.accountId) }
+      return { kind: 'applied' as const, account: await this.billingView(account.accountId) }
     },
     cancelScheduledDowngrade: async (accountId: string) => {
       const store = await this.use()
-      await store.updateAccount(accountId, { pendingDowngradePlanId: null, pendingDowngradeInterval: null })
-      return store.getAccount(accountId)
+      const account = await store.getAccount(accountId)
+      if (!account?.pendingDowngradePlanId && !account?.stripeScheduleId) throw new PayvoraError('NO_SCHEDULED_DOWNGRADE')
+      if (account.stripeScheduleId) await this.requireStripe().releaseSubscriptionSchedule(account.stripeScheduleId)
+      await store.updateAccount(accountId, { pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
+      await store.audit({ accountId, action: 'downgrade_canceled', payload: {} })
+      return this.billingView(accountId)
     },
     applyDueDowngrades: async () => {
       const store = await this.use()
@@ -684,7 +735,15 @@ export class Payvora {
             creditGrant: 'none',
           })
         }
-        await store.updateAccount(account.accountId, { planId: plan.id, billingInterval: interval, pendingDowngradePlanId: null, pendingDowngradeInterval: null })
+        if (account.stripeScheduleId) {
+          try {
+            await this.requireStripe().releaseSubscriptionSchedule(account.stripeScheduleId)
+          } catch {
+            // Schedule may already have released at period end.
+          }
+        }
+        await store.updateAccount(account.accountId, { planId: plan.id, billingInterval: interval, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
+        await store.audit({ accountId: account.accountId, action: 'downgrade_applied', payload: { planId: plan.id } })
         applied.push(account.accountId)
       }
       return { applied }
@@ -692,10 +751,22 @@ export class Payvora {
   }
 
   admin = {
-    listAccounts: async (limit = 50) => (await this.use()).listAccounts(limit),
-    listPayments: async (accountId?: string) => (await this.use()).listPayments(accountId),
-    listAudit: async (accountId?: string) => (await this.use()).listAudit(accountId),
-    grantCredits: async (input: { accountId: string; amount: number; reason: string; idempotencyKey: string }) => this.credits.grant({ ...input, kind: 'admin_grant' }),
+    listAccounts: async (query?: { q?: string; cursor?: string; limit?: number }) => (await this.use()).listAccounts(query),
+    listPayments: async (accountIdOrQuery?: string | { accountId?: string; q?: string; cursor?: string; limit?: number }) => {
+      const query = typeof accountIdOrQuery === 'string' ? { accountId: accountIdOrQuery } : accountIdOrQuery
+      return (await this.use()).listPayments(query)
+    },
+    listAudit: async (accountIdOrQuery?: string | { accountId?: string; q?: string; cursor?: string; limit?: number }) => {
+      const query = typeof accountIdOrQuery === 'string' ? { accountId: accountIdOrQuery } : accountIdOrQuery
+      return (await this.use()).listAudit(query)
+    },
+    grantCredits: async (input: { accountId: string; amount: number; reason: string; idempotencyKey: string }) => {
+      const result = await this.credits.grant({ ...input, kind: 'admin_grant' })
+      if (!result.replayed) {
+        await (await this.use()).audit({ accountId: input.accountId, actorType: 'admin', action: 'admin_credit_grant', payload: { amount: input.amount, reason: input.reason, idempotencyKey: input.idempotencyKey } })
+      }
+      return result
+    },
   }
 
   async registerService(definition: ServiceDefinition): Promise<void> {
@@ -978,34 +1049,49 @@ export class Payvora {
       lines.push('', 'Use GET /v1/services, POST /v1/quotes, and POST /v1/orders.')
       return lines.join('\n')
     },
-    openapi: () => ({
-      openapi: '3.1.0',
-      info: { title: 'Payvora merchant API', version: '0.1.0' },
-      paths: Object.fromEntries(HTTP_ROUTES.map((route) => [`${route.method} ${route.path}`, { get: undefined, summary: route.summary }])),
-    }),
+    openapi: () => buildOpenApi(),
   }
 
   async doctor(): Promise<{ ok: boolean; checks: Array<{ id: string; ok: boolean; code?: string; detail?: string }> }> {
     await this.ready
     const checks: Array<{ id: string; ok: boolean; code?: string; detail?: string }> = []
     const version = await this.store.schemaVersion()
-    checks.push({ id: 'migrations', ok: version >= 1, code: version >= 1 ? undefined : 'MIGRATION_REQUIRED', detail: `version ${version}` })
+    checks.push({
+      id: 'migrations',
+      ok: version >= REQUIRED_SCHEMA_VERSION,
+      code: version >= REQUIRED_SCHEMA_VERSION ? undefined : 'MIGRATION_REQUIRED',
+      detail: `version ${version}/${REQUIRED_SCHEMA_VERSION}`,
+    })
     checks.push({ id: 'stripe', ok: this.config.stripe.mode === 'fake' || Boolean(this.config.stripe.secretKey), code: this.stripe ? undefined : 'STRIPE_NOT_CONFIGURED' })
     checks.push({ id: 'webhook_secret', ok: this.config.stripe.mode === 'fake' || Boolean(this.config.stripe.webhookSecret), code: this.config.stripe.webhookSecret ? undefined : 'WEBHOOK_SECRET_MISSING' })
     checks.push({ id: 'live_gate', ok: this.config.stripe.mode !== 'live' || this.config.liveAuthorized, code: this.config.stripe.mode === 'live' && !this.config.liveAuthorized ? 'LIVE_MODE_NOT_AUTHORIZED' : undefined })
     return { ok: checks.every((check) => check.ok), checks }
   }
 
-  async reconcile(input: { dryRun: boolean } = { dryRun: true }): Promise<{ dryRun: boolean; findings: Array<{ code: string; detail: string }> }> {
+  async reconcile(input: { dryRun: boolean } = { dryRun: true }): Promise<{ dryRun: boolean; findings: Array<{ code: string; detail: string }>; appliedDowngrades: string[] }> {
     const store = await this.use()
     const cutoff = new Date(this.config.now().getTime() - 15 * 60 * 1000).toISOString()
     const stale = await store.countStaleAttempts(cutoff)
     const outbox = await store.listPendingOutbox()
+    const due = await store.listAccountsDueDowngrade(nowIso(this.config.now()))
     const findings = [
       ...stale.map((row: any) => ({ code: 'STALE_ATTEMPT', detail: `${row.id} ${row.channel} since ${row.updated_at}` })),
       ...outbox.map((row) => ({ code: 'UNPUBLISHED_OUTBOX', detail: `${row.id} ${row.kind}` })),
+      ...due.map((account) => ({ code: 'DUE_DOWNGRADE', detail: `${account.accountId} -> ${account.pendingDowngradePlanId}` })),
     ]
-    return { dryRun: input.dryRun, findings }
+    if (!input.dryRun && due.length) {
+      const applied = await this.subscriptions.applyDueDowngrades()
+      return { dryRun: false, findings, appliedDowngrades: applied.applied }
+    }
+    return { dryRun: input.dryRun, findings, appliedDowngrades: [] as string[] }
+  }
+
+  private async billingView(accountId: string) {
+    const store = await this.use()
+    const account = await store.getAccount(accountId)
+    if (!account) return null
+    const pending = account.pendingDowngradePlanId ? await store.getPlan(account.pendingDowngradePlanId) : null
+    return { ...account, pendingDowngradePlanName: pending?.name ?? null }
   }
 
   static async fromEnv(env: NodeJS.ProcessEnv = process.env, deps?: PayvoraDeps): Promise<Payvora> {
@@ -1058,6 +1144,22 @@ function validateInput(schema: Record<string, any>, input: Record<string, unknow
   }
 }
 
+function buildOpenApi() {
+  const paths: Record<string, Record<string, unknown>> = {}
+  for (const route of HTTP_ROUTES) {
+    const method = route.method.toLowerCase()
+    const entry = paths[route.path] ?? {}
+    entry[method] = {
+      summary: route.summary,
+      operationId: `${method}${route.path.replace(/[^\w]+/g, '_')}`,
+      tags: [route.auth],
+      responses: { '200': { description: route.summary } },
+    }
+    paths[route.path] = entry
+  }
+  return { openapi: '3.1.0', info: { title: 'Payvora merchant API', version: '0.1.0' }, paths }
+}
+
 export const HTTP_ROUTES = [
   { method: 'GET', path: '/health', auth: 'public', summary: 'Readiness' },
   { method: 'GET', path: '/v1/plans', auth: 'public', summary: 'Public plan catalog' },
@@ -1074,6 +1176,15 @@ export const HTTP_ROUTES = [
   { method: 'POST', path: '/v1/discounts/validate', auth: 'public', summary: 'Validate a discount code' },
   { method: 'POST', path: '/v1/subscriptions/change', auth: 'owner', summary: 'Upgrade or schedule downgrade' },
   { method: 'POST', path: '/v1/subscriptions/cancel-scheduled-downgrade', auth: 'owner', summary: 'Cancel scheduled downgrade' },
+  { method: 'GET', path: '/v1/admin/discounts', auth: 'admin', summary: 'List discount codes' },
+  { method: 'POST', path: '/v1/admin/discounts', auth: 'admin', summary: 'Create or update a discount code' },
+  { method: 'POST', path: '/v1/admin/discounts/{discountId}/sync', auth: 'admin', summary: 'Sync a discount code to Stripe' },
+  { method: 'POST', path: '/v1/admin/discounts/{discountId}/deactivate', auth: 'admin', summary: 'Deactivate a discount code' },
+  { method: 'GET', path: '/v1/admin/discounts/{discountId}/redemptions', auth: 'admin', summary: 'List discount redemptions' },
+  { method: 'GET', path: '/v1/admin/accounts', auth: 'admin', summary: 'Search billing accounts' },
+  { method: 'GET', path: '/v1/admin/payments', auth: 'admin', summary: 'Search payment logs' },
+  { method: 'GET', path: '/v1/admin/audit', auth: 'admin', summary: 'Search audit logs' },
+  { method: 'POST', path: '/v1/admin/credits/grant', auth: 'admin', summary: 'Grant credits' },
   { method: 'POST', path: '/internal/webhooks/stripe', auth: 'webhook', summary: 'Stripe webhooks' },
   { method: 'GET', path: '/v1/services', auth: 'public', summary: 'Paid service catalog' },
   { method: 'GET', path: '/v1/services/{serviceId}', auth: 'public', summary: 'Service description' },
