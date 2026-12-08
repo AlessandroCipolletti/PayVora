@@ -17,6 +17,8 @@ const examples = [
   ['examples/buyer-http/run.ts'],
   ['examples/mcp-checkout/run.ts'],
   ['examples/owner-billing/run.ts'],
+  ['examples/nestjs/main.ts', '--check'],
+  ['examples/next-app-router/server.ts', '--check'],
 ]
 for (const args of examples) {
   const result = spawnSync(process.execPath, ['--experimental-strip-types', ...args], { cwd: root, stdio: 'inherit' })

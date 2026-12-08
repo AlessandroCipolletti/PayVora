@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Host recipes
+
+Nest and Next examples mount the HTTP adapter, keep the webhook body raw, and seed the starter catalog so a plan, a credit package, and a one-time price are listed immediately. `payvora init --recipe nest|next|node` writes that surface. `payvora worker run --register` loads service handlers before it claims async fulfillment jobs. `inspectProject`, `planIntegration`, `validateIntegration`, and `getDiagnostics` wrap the same CLI checks.
+
 ### M2M catalog
 
 Plans, credit packages, and one-time offers have a price per currency. `catalog.syncAll` creates a Stripe price for each one. Guests can quote a one-time catalog price and keep the access token for repeat downloads. Account credit packages and the first subscription period can be paid with Checkout, a shared payment token, or MPP. Renewals stay on Stripe invoices. Unpaid orders can be canceled. Receipts and amount-capped refunds are available, including an admin refund. A processing account purchase is settled by its PaymentIntent webhook or by reconcile, after the credits are granted, and a repeated settle does not write a second payment log. One-time Checkout grants the credits configured for the charged currency. Schema version 5.

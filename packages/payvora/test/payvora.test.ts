@@ -10,10 +10,10 @@ import { createBuyer } from '../dist/buyer/index.js'
 import { createMcpServer } from '../dist/mcp/index.js'
 import { readManifest } from '../dist/manifest/index.js'
 import { createTestPayvora, signStripeHeader } from '../dist/testing/index.js'
-import { buyCommand, catalogCommand, configValidateCommand, discoveryExportCommand, doctorCommand, docsCommand, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, reconcileCommand, scenarioCommand } from '../dist/cli/commands.js'
+import { buyCommand, catalogCommand, configValidateCommand, discoveryExportCommand, doctorCommand, docsCommand, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, reconcileCommand, scenarioCommand, workerCommand } from '../dist/cli/commands.js'
 import { SCENARIOS } from '../dist/cli/scenarios.js'
 import { main as cliMain } from '../dist/cli/main.js'
-import { HTTP_ROUTES, createPayvora, defineService, seedStarterCatalog } from '../dist/server/index.js'
+import { HTTP_ROUTES, createPayvora, defineService, getDiagnostics, inspectProject, planIntegration, seedStarterCatalog, validateIntegration } from '../dist/server/index.js'
 import { isMysqlUrl, mysqlConnectionUrl, toPg } from '../dist/storage/driver.js'
 import { schemaSql } from '../dist/storage/schema.js'
 import { PayvoraError } from '../dist/errors.js'
@@ -921,6 +921,59 @@ test('phase 5 agent surfaces', async () => {
   assert.equal('wrote' in skipped && skipped.wrote.includes('payvora.host.example.ts'), false)
   await initCommand({ cwd: fixture, apply: true, force: true })
   assert.match(readFileSync(path.join(fixture, 'payvora.host.example.ts'), 'utf8'), /authenticate/)
+  writeFileSync(path.join(fixture, 'package.json'), JSON.stringify({ dependencies: { '@nestjs/common': '10.0.0', next: '15.0.0' } }))
+  assert.equal((await inspectCommand(fixture)).framework, 'nest')
+  assert.equal((await inspectProject(fixture)).framework, 'nest')
+  const planned = await planIntegration({ cwd: fixture, recipe: 'next' })
+  assert.equal(planned.dryRun, true)
+  assert.equal(planned.recipe, 'next')
+  await initCommand({ cwd: fixture, apply: true, force: true, recipe: 'next' })
+  assert.match(readFileSync(path.join(fixture, 'payvora.host.example.ts'), 'utf8'), /App Router/)
+  assert.match(readFileSync(path.join(fixture, 'payvora.host.example.ts'), 'utf8'), /seedStarterCatalog/)
+  const workerDir = mkdtempSync(path.join(tmpdir(), 'payvora-worker-'))
+  const workerEnv = { PAYVORA_DATABASE_URL: `sqlite:${workerDir}/payvora.sqlite`, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
+  await migrateCommand(workerEnv)
+  assert.equal(validateIntegration(workerEnv).ok, true)
+  assert.equal((await getDiagnostics(workerEnv)).ok, true)
+  const refused = await workerCommand(workerEnv, { once: true })
+  if (!('code' in refused)) throw new Error('worker claimed a job without handlers')
+  assert.equal(refused.code, 'INVALID_INPUT')
+  const { payvora: host, stripe: hostStripe } = await createTestPayvora({ databaseUrl: workerEnv.PAYVORA_DATABASE_URL })
+  await host.registerService({
+    id: 'later',
+    version: '1.0',
+    description: 'Async echo',
+    inputSchema: { type: 'object', additionalProperties: true },
+    pricing: { type: 'fixed', amountMinor: 700, currency: 'usd' },
+    fulfillment: { mode: 'async', handler: async (input) => ({ later: input.prompt }) },
+  })
+  const workerQuote = await host.quotes.create({ serviceId: 'later', input: { prompt: 'job' } })
+  const workerOrder = await host.orders.create({ quoteId: workerQuote.id, idempotencyKey: 'worker-order' })
+  const workerPay = await host.orders.payCheckout({ orderId: workerOrder.orderId, accessToken: workerOrder.accessToken!, ...urls, idempotencyKey: 'worker-pay' })
+  await host.webhooks.handleEvent(hostStripe.completeCheckout(workerPay.sessionId))
+  assert.equal((await host.orders.get({ orderId: workerOrder.orderId, accessToken: workerOrder.accessToken! })).fulfillmentStatus, 'queued')
+  await host.close()
+  const registerPath = path.join(workerDir, 'register.mjs')
+  writeFileSync(registerPath, `export default async function register(payvora) {
+  await payvora.registerService({
+    id: 'later',
+    version: '1.0',
+    description: 'Async echo',
+    inputSchema: { type: 'object', additionalProperties: true },
+    pricing: { type: 'fixed', amountMinor: 700, currency: 'usd' },
+    fulfillment: { mode: 'async', handler: async (input) => ({ later: input.prompt }) },
+  })
+}
+`)
+  const ran = await workerCommand(workerEnv, { once: true, register: registerPath })
+  if (!('status' in ran)) throw new Error('worker did not fulfill the queued order')
+  assert.equal(ran.status, 'succeeded')
+  const { payvora: after } = await createTestPayvora({ databaseUrl: workerEnv.PAYVORA_DATABASE_URL })
+  const finished = await after.orders.get({ orderId: workerOrder.orderId, accessToken: workerOrder.accessToken! })
+  assert.equal(finished.fulfillmentStatus, 'succeeded')
+  assert.deepEqual(finished.result, { later: 'job' })
+  await after.close()
+  rmSync(workerDir, { recursive: true, force: true })
   rmSync(fixture, { recursive: true, force: true })
 
   const docs = docsCommand('buyer')
@@ -1040,6 +1093,11 @@ test('phase 5 agent surfaces', async () => {
   assert.equal(mcpResult.result.ok, true)
   const openapi = guest.discovery.openapi() as { paths: Record<string, unknown> }
   for (const route of HTTP_ROUTES) assert.ok(openapi.paths[route.path], route.path)
+  const staticSpec = JSON.parse(readFileSync(path.join(root, 'schemas/openapi.json'), 'utf8')) as { paths: Record<string, unknown> }
+  for (const route of HTTP_ROUTES) assert.ok(staticSpec.paths[route.path], route.path)
+  for (const file of ['diagnostics.schema.json', 'integration-plan.schema.json', 'cli-output.schema.json', 'service.schema.json']) {
+    assert.equal(JSON.parse(readFileSync(path.join(root, 'schemas', file), 'utf8')).type, 'object')
+  }
   await guest.close()
 
   const child = spawn(process.execPath, ['dist/cli/main.js', 'mcp'], {

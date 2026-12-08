@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AlessandroCipolletti/Payvora/schemas/cli-output.schema.json",
+  "title": "Payvora CLI result",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "ok": { "type": "boolean" },
+    "code": { "type": "string" },
+    "message": { "type": "string" }
+  }
+}

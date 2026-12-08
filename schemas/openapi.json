@@ -1,0 +1,805 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Payvora merchant API",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Readiness",
+        "operationId": "get_health",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Readiness"
+          }
+        }
+      }
+    },
+    "/v1/plans": {
+      "get": {
+        "summary": "Public plan catalog",
+        "operationId": "get_v1_plans",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Public plan catalog"
+          }
+        }
+      }
+    },
+    "/v1/credit-packages": {
+      "get": {
+        "summary": "Public credit packages",
+        "operationId": "get_v1_credit_packages",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Public credit packages"
+          }
+        }
+      }
+    },
+    "/v1/one-time-prices": {
+      "get": {
+        "summary": "Public one-time prices",
+        "operationId": "get_v1_one_time_prices",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Public one-time prices"
+          }
+        }
+      }
+    },
+    "/v1/accounts/{accountId}": {
+      "get": {
+        "summary": "Account billing state",
+        "operationId": "get_v1_accounts_accountId_",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Account billing state"
+          }
+        }
+      }
+    },
+    "/v1/accounts/{accountId}/settings": {
+      "patch": {
+        "summary": "Update auto top-up",
+        "operationId": "patch_v1_accounts_accountId_settings",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Update auto top-up"
+          }
+        }
+      }
+    },
+    "/v1/checkout/subscription": {
+      "post": {
+        "summary": "Start subscription Checkout",
+        "operationId": "post_v1_checkout_subscription",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Start subscription Checkout"
+          }
+        }
+      }
+    },
+    "/v1/checkout/credit-package": {
+      "post": {
+        "summary": "Start credit package Checkout",
+        "operationId": "post_v1_checkout_credit_package",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Start credit package Checkout"
+          }
+        }
+      }
+    },
+    "/v1/checkout/one-time": {
+      "post": {
+        "summary": "Start one-time Checkout",
+        "operationId": "post_v1_checkout_one_time",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Start one-time Checkout"
+          }
+        }
+      }
+    },
+    "/v1/credits/debit": {
+      "post": {
+        "summary": "Debit credits",
+        "operationId": "post_v1_credits_debit",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Debit credits"
+          }
+        }
+      }
+    },
+    "/v1/credits/debit-with-top-up": {
+      "post": {
+        "summary": "Debit credits with auto top-up",
+        "operationId": "post_v1_credits_debit_with_top_up",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Debit credits with auto top-up"
+          }
+        }
+      }
+    },
+    "/v1/portal": {
+      "post": {
+        "summary": "Stripe Customer Portal",
+        "operationId": "post_v1_portal",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Stripe Customer Portal"
+          }
+        }
+      }
+    },
+    "/v1/discounts/validate": {
+      "post": {
+        "summary": "Validate a discount code",
+        "operationId": "post_v1_discounts_validate",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Validate a discount code"
+          }
+        }
+      }
+    },
+    "/v1/subscriptions/change": {
+      "post": {
+        "summary": "Upgrade or schedule downgrade",
+        "operationId": "post_v1_subscriptions_change",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Upgrade or schedule downgrade"
+          }
+        }
+      }
+    },
+    "/v1/subscriptions/cancel-scheduled-downgrade": {
+      "post": {
+        "summary": "Cancel scheduled downgrade",
+        "operationId": "post_v1_subscriptions_cancel_scheduled_downgrade",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancel scheduled downgrade"
+          }
+        }
+      }
+    },
+    "/v1/admin/discounts": {
+      "get": {
+        "summary": "List discount codes",
+        "operationId": "get_v1_admin_discounts",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "List discount codes"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create or update a discount code",
+        "operationId": "post_v1_admin_discounts",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Create or update a discount code"
+          }
+        }
+      }
+    },
+    "/v1/admin/discounts/{discountId}/sync": {
+      "post": {
+        "summary": "Sync a discount code to Stripe",
+        "operationId": "post_v1_admin_discounts_discountId_sync",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Sync a discount code to Stripe"
+          }
+        }
+      }
+    },
+    "/v1/admin/discounts/{discountId}/deactivate": {
+      "post": {
+        "summary": "Deactivate a discount code",
+        "operationId": "post_v1_admin_discounts_discountId_deactivate",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Deactivate a discount code"
+          }
+        }
+      }
+    },
+    "/v1/admin/discounts/{discountId}/redemptions": {
+      "get": {
+        "summary": "List discount redemptions",
+        "operationId": "get_v1_admin_discounts_discountId_redemptions",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "List discount redemptions"
+          }
+        }
+      }
+    },
+    "/v1/admin/accounts": {
+      "get": {
+        "summary": "Search billing accounts",
+        "operationId": "get_v1_admin_accounts",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Search billing accounts"
+          }
+        }
+      }
+    },
+    "/v1/admin/payments": {
+      "get": {
+        "summary": "Search payment logs",
+        "operationId": "get_v1_admin_payments",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Search payment logs"
+          }
+        }
+      }
+    },
+    "/v1/admin/audit": {
+      "get": {
+        "summary": "Search audit logs",
+        "operationId": "get_v1_admin_audit",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Search audit logs"
+          }
+        }
+      }
+    },
+    "/v1/admin/credits/grant": {
+      "post": {
+        "summary": "Grant credits",
+        "operationId": "post_v1_admin_credits_grant",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Grant credits"
+          }
+        }
+      }
+    },
+    "/internal/webhooks/stripe": {
+      "post": {
+        "summary": "Stripe webhooks",
+        "operationId": "post_internal_webhooks_stripe",
+        "tags": [
+          "webhook"
+        ],
+        "responses": {
+          "200": {
+            "description": "Stripe webhooks"
+          }
+        }
+      }
+    },
+    "/v1/services": {
+      "get": {
+        "summary": "Paid service catalog",
+        "operationId": "get_v1_services",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Paid service catalog"
+          }
+        }
+      }
+    },
+    "/v1/services/{serviceId}": {
+      "get": {
+        "summary": "Service description",
+        "operationId": "get_v1_services_serviceId_",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Service description"
+          }
+        }
+      }
+    },
+    "/v1/payment-capabilities": {
+      "get": {
+        "summary": "Enabled payment channels",
+        "operationId": "get_v1_payment_capabilities",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Enabled payment channels"
+          }
+        }
+      }
+    },
+    "/v1/quotes": {
+      "post": {
+        "summary": "Create a quote",
+        "operationId": "post_v1_quotes",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Create a quote"
+          }
+        }
+      }
+    },
+    "/v1/orders": {
+      "post": {
+        "summary": "Create a guest order",
+        "operationId": "post_v1_orders",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Create a guest order"
+          }
+        }
+      }
+    },
+    "/v1/orders/{orderId}": {
+      "get": {
+        "summary": "Order status",
+        "operationId": "get_v1_orders_orderId_",
+        "tags": [
+          "order"
+        ],
+        "responses": {
+          "200": {
+            "description": "Order status"
+          }
+        }
+      }
+    },
+    "/v1/orders/{orderId}/result": {
+      "get": {
+        "summary": "Authorized result",
+        "operationId": "get_v1_orders_orderId_result",
+        "tags": [
+          "order"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result"
+          }
+        }
+      }
+    },
+    "/v1/orders/{orderId}/pay/checkout": {
+      "post": {
+        "summary": "Pay an order with Checkout",
+        "operationId": "post_v1_orders_orderId_pay_checkout",
+        "tags": [
+          "order"
+        ],
+        "responses": {
+          "200": {
+            "description": "Pay an order with Checkout"
+          }
+        }
+      }
+    },
+    "/v1/orders/{orderId}/pay/spt": {
+      "post": {
+        "summary": "Pay an order with a Shared Payment Token",
+        "operationId": "post_v1_orders_orderId_pay_spt",
+        "tags": [
+          "order"
+        ],
+        "responses": {
+          "200": {
+            "description": "Pay an order with a Shared Payment Token"
+          }
+        }
+      }
+    },
+    "/v1/orders/{orderId}/pay/mpp": {
+      "post": {
+        "summary": "Machine Payments Protocol charge",
+        "operationId": "post_v1_orders_orderId_pay_mpp",
+        "tags": [
+          "order"
+        ],
+        "responses": {
+          "200": {
+            "description": "Machine Payments Protocol charge"
+          }
+        }
+      }
+    },
+    "/v1/orders/{orderId}/refund-request": {
+      "post": {
+        "summary": "Request a refund",
+        "operationId": "post_v1_orders_orderId_refund_request",
+        "tags": [
+          "order"
+        ],
+        "responses": {
+          "200": {
+            "description": "Request a refund"
+          }
+        }
+      }
+    },
+    "/v1/orders/{orderId}/cancel": {
+      "post": {
+        "summary": "Cancel an unpaid order",
+        "operationId": "post_v1_orders_orderId_cancel",
+        "tags": [
+          "order"
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancel an unpaid order"
+          }
+        }
+      }
+    },
+    "/v1/orders/{orderId}/receipt": {
+      "get": {
+        "summary": "Order receipt",
+        "operationId": "get_v1_orders_orderId_receipt",
+        "tags": [
+          "order"
+        ],
+        "responses": {
+          "200": {
+            "description": "Order receipt"
+          }
+        }
+      }
+    },
+    "/v1/accounts/{accountId}/purchases/credit-package": {
+      "post": {
+        "summary": "Buy a credit package",
+        "operationId": "post_v1_accounts_accountId_purchases_credit_package",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Buy a credit package"
+          }
+        }
+      }
+    },
+    "/v1/accounts/{accountId}/purchases/subscription": {
+      "post": {
+        "summary": "Start a subscription",
+        "operationId": "post_v1_accounts_accountId_purchases_subscription",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Start a subscription"
+          }
+        }
+      }
+    },
+    "/v1/admin/refunds": {
+      "post": {
+        "summary": "Refund an order or purchase",
+        "operationId": "post_v1_admin_refunds",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Refund an order or purchase"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/plans": {
+      "post": {
+        "summary": "Create or update a plan",
+        "operationId": "post_v1_admin_catalog_plans",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Create or update a plan"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/plans/{planId}/prices": {
+      "post": {
+        "summary": "Set a plan price",
+        "operationId": "post_v1_admin_catalog_plans_planId_prices",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Set a plan price"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/plans/{planId}/sync": {
+      "post": {
+        "summary": "Sync a plan to Stripe",
+        "operationId": "post_v1_admin_catalog_plans_planId_sync",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Sync a plan to Stripe"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/plans/{planId}/deactivate": {
+      "post": {
+        "summary": "Deactivate a plan",
+        "operationId": "post_v1_admin_catalog_plans_planId_deactivate",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Deactivate a plan"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/packages": {
+      "post": {
+        "summary": "Create or update a credit package",
+        "operationId": "post_v1_admin_catalog_packages",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Create or update a credit package"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/packages/{packageId}/prices": {
+      "post": {
+        "summary": "Set a credit package price",
+        "operationId": "post_v1_admin_catalog_packages_packageId_prices",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Set a credit package price"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/packages/{packageId}/sync": {
+      "post": {
+        "summary": "Sync a credit package",
+        "operationId": "post_v1_admin_catalog_packages_packageId_sync",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Sync a credit package"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/packages/{packageId}/deactivate": {
+      "post": {
+        "summary": "Deactivate a credit package",
+        "operationId": "post_v1_admin_catalog_packages_packageId_deactivate",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Deactivate a credit package"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/one-time": {
+      "post": {
+        "summary": "Create or update a one-time offer",
+        "operationId": "post_v1_admin_catalog_one_time",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Create or update a one-time offer"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/one-time/{offerId}/prices": {
+      "post": {
+        "summary": "Set a one-time currency price",
+        "operationId": "post_v1_admin_catalog_one_time_offerId_prices",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Set a one-time currency price"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/one-time/{offerId}/sync": {
+      "post": {
+        "summary": "Sync a one-time offer",
+        "operationId": "post_v1_admin_catalog_one_time_offerId_sync",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Sync a one-time offer"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/one-time/{offerId}/deactivate": {
+      "post": {
+        "summary": "Deactivate a one-time offer",
+        "operationId": "post_v1_admin_catalog_one_time_offerId_deactivate",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Deactivate a one-time offer"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/sync": {
+      "post": {
+        "summary": "Sync the catalog to Stripe",
+        "operationId": "post_v1_admin_catalog_sync",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Sync the catalog to Stripe"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/seed": {
+      "post": {
+        "summary": "Seed the starter catalog",
+        "operationId": "post_v1_admin_catalog_seed",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Seed the starter catalog"
+          }
+        }
+      }
+    },
+    "/llms.txt": {
+      "get": {
+        "summary": "Merchant capability index",
+        "operationId": "get_llms_txt",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Merchant capability index"
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "summary": "OpenAPI document",
+        "operationId": "get_openapi_json",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "OpenAPI document"
+          }
+        }
+      }
+    }
+  }
+}

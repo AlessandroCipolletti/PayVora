@@ -6,6 +6,7 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Install](docs/agents/install.md)
 - [Host integration](docs/agents/host-integration.md) — start here when adding Payvora to an existing app that already has a database.
 - [Init](docs/agents/init.md)
+- [Minimal setup](docs/guides/minimal-setup.md) — env, migrate, starter seed, mount, then human Checkout and agent reads.
 - [Doctor](docs/agents/doctor.md)
 - [Testing](docs/agents/testing.md)
 - [Buyer](docs/agents/buyer.md)

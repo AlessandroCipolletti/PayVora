@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AlessandroCipolletti/Payvora/schemas/diagnostics.schema.json",
+  "title": "Payvora diagnostics",
+  "type": "object",
+  "required": ["ok", "checks", "config"],
+  "additionalProperties": false,
+  "properties": {
+    "ok": { "type": "boolean" },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "ok"],
+        "properties": {
+          "id": { "type": "string" },
+          "ok": { "type": "boolean" },
+          "level": { "enum": ["pass", "warn", "fail"] },
+          "code": { "type": "string" },
+          "detail": { "type": "string" }
+        }
+      }
+    },
+    "config": { "type": "object" }
+  }
+}

@@ -1,4 +1,4 @@
-import { buyCommand, catalogCommand, configValidateCommand, discoveryExportCommand, docsCommand, doctorCommand, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, reconcileCommand, scenarioCommand } from './commands.js'
+import { buyCommand, catalogCommand, configValidateCommand, discoveryExportCommand, docsCommand, doctorCommand, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, reconcileCommand, scenarioCommand, workerCommand } from './commands.js'
 import { serveMcp } from '../mcp/stdio.js'
 
 function flag(argv: string[], name: string): boolean {
@@ -11,8 +11,8 @@ function option(argv: string[], name: string): string | undefined {
 }
 
 const HELP = [
-  'payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconcile|manifest|config validate|discovery export|test|buy|catalog|mcp',
-  'Flags: --json --apply --force --cwd dir --topic name --scenario name --base-url url',
+  'payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconcile|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp',
+  'Flags: --json --apply --force --once --register module --recipe nest|next|node --cwd dir --topic name --scenario name --base-url url',
   'Buy flags: --access-token --account-token --account-id --token --credential --service-id --one-time-price-id --package-id --plan-id --channel --billing-interval --currency --quote-id --order-id --idempotency-key --success-url --cancel-url --challenge-id --reason --amount-minor --input json',
   'Catalog: upsert-plan|upsert-pack|upsert-one-time|set-price|sync --all|seed --starter',
 ].join('\n')
@@ -32,7 +32,15 @@ export async function main(argv: string[]): Promise<number> {
     if (command === 'migrate') return print(await migrateCommand(), 0, json)
     if (command === 'inspect') return print(await inspectCommand(option(args, '--cwd')), 0, json)
     if (command === 'init') {
-      return print(await initCommand({ cwd: option(args, '--cwd'), dryRun: !flag(args, '--apply'), apply: flag(args, '--apply'), force: flag(args, '--force'), seed: flag(args, '--apply') }), 0, json)
+      const recipe = option(args, '--recipe')
+      const selected = recipe === 'nest' || recipe === 'next' || recipe === 'node' ? recipe : undefined
+      if (recipe && !selected) return print({ code: 'INVALID_INPUT', message: 'recipe must be nest, next, or node' }, 1, true)
+      return print(await initCommand({ cwd: option(args, '--cwd'), dryRun: !flag(args, '--apply'), apply: flag(args, '--apply'), force: flag(args, '--force'), seed: flag(args, '--apply'), recipe: selected }), 0, json)
+    }
+    if (command === 'worker' && args[1] === 'run') {
+      const result = await workerCommand(process.env, { once: flag(args, '--once'), register: option(args, '--register') })
+      const failed = Boolean(result && typeof result === 'object' && 'ok' in result && (result as { ok?: boolean }).ok === false)
+      return print(result, failed ? 1 : 0, json)
     }
     if (command === 'catalog') {
       const rawInput = option(args, '--input')

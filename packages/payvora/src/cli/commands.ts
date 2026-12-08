@@ -1,6 +1,6 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createBuyer } from '../buyer/client.js'
 import { configFromEnv, redactConfig, resolveConfig, validateConfigEnv } from '../config.js'
 import { readManifest } from '../manifest/index.js'
@@ -24,7 +24,7 @@ const TOPICS: Record<string, string> = {
   buyer: 'payvora buy talks to a merchant HTTP API. Use services, plans, quote, order, status, checkout, spt, mpp, result, refund, cancel, and receipt with --base-url. Pack and plan purchases send the host account bearer with --account-token. The host authenticate callback maps that bearer to accountId. Owner portal and admin routes stay on the host session.',
   catalog: 'payvora catalog upsert-plan, upsert-pack, upsert-one-time, and set-price take --input JSON. payvora catalog sync --all syncs every currency. payvora catalog seed --starter writes a placeholder plan, pack, one-time price, euro amounts, and an example service. Replace those amounts before live charges. The host stores the returned ids on its own products.',
   mcp: 'payvora mcp serves Checkout-only tools over stdio. pay_order returns a Checkout URL. Do not put shared payment tokens or Payment credentials in tool arguments.',
-  install: 'Run payvora inspect, then payvora init, payvora migrate, and payvora doctor. Configure PAYVORA_* only. Payvora does not depend on Filevora. A host may install both.',
+  install: 'Run payvora inspect, then payvora init --recipe nest|next|node, payvora migrate, and payvora doctor. payvora worker run drains async fulfillment. Configure PAYVORA_* only. Payvora does not depend on Filevora. A host may install both.',
 }
 
 export async function infoCommand() {
@@ -201,7 +201,7 @@ export async function inspectCommand(cwd = process.cwd()) {
   }
   const pkg = JSON.parse(readFileSync(packagePath, 'utf8'))
   const deps = { ...pkg.dependencies, ...pkg.devDependencies }
-  const framework = deps.next ? 'next' : deps.express ? 'express' : deps.fastify ? 'fastify' : deps.hono ? 'hono' : 'node'
+  const framework = deps['@nestjs/common'] || deps['@nestjs/core'] ? 'nest' : deps.next ? 'next' : deps.express ? 'express' : deps.fastify ? 'fastify' : deps.hono ? 'hono' : 'node'
   const hasPayvora = Boolean(deps.payvora)
   return {
     cwd,
@@ -221,15 +221,16 @@ function envFileContains(file: string, key: string): boolean {
   return readFileSync(file, 'utf8').split('\n').some((line) => line.trim().startsWith(`${key}=`))
 }
 
-export async function initCommand(options: { cwd?: string; dryRun?: boolean; apply?: boolean; force?: boolean; seed?: boolean; env?: NodeJS.ProcessEnv }) {
+export async function initCommand(options: { cwd?: string; dryRun?: boolean; apply?: boolean; force?: boolean; seed?: boolean; env?: NodeJS.ProcessEnv; recipe?: 'nest' | 'next' | 'node' }) {
   const cwd = options.cwd ?? process.cwd()
   const inspection = await inspectCommand(cwd)
+  const framework = options.recipe ?? inspection.framework
   const files = [
-    { path: 'payvora.host.example.ts', contents: hostExample(inspection.framework) },
+    { path: 'payvora.host.example.ts', contents: hostExample(framework) },
     { path: '.env.payvora.example', contents: ENV_EXAMPLE },
     { path: 'README.payvora.md', contents: README_POINTER },
   ]
-  const plan = { dryRun: options.dryRun !== false && !options.apply, inspection, files: files.map((file) => file.path), manualSteps: ['Create a Stripe account', 'Set webhook endpoint to /internal/webhooks/stripe', 'Run payvora migrate', 'Do not set PAYVORA_LIVE_AUTHORIZED until a human approves live charges'] }
+  const plan = { dryRun: options.dryRun !== false && !options.apply, recipe: options.recipe ?? null, inspection, files: files.map((file) => file.path), manualSteps: ['Create a Stripe account', 'Set webhook endpoint to /internal/webhooks/stripe', 'Run payvora migrate', 'Run payvora catalog seed --starter or payvora init --apply', 'Do not set PAYVORA_LIVE_AUTHORIZED until a human approves live charges'] }
   if (!options.apply) return plan
   const wrote: string[] = []
   for (const file of files) {
@@ -314,21 +315,25 @@ Payvora and Filevora are separate packages. They can share a database URL becaus
 
 function hostExample(framework: string | null): string {
   const mount = framework === 'next'
-    ? 'Export `handler` from a Next.js route that forwards Request to Response.'
-    : framework === 'express'
-      ? 'Mount `handler` on an Express route by converting the Node request into a Web Request.'
-      : framework === 'fastify'
-        ? 'Register a Fastify route that calls `handler` with a Web Request.'
-        : framework === 'hono'
-          ? 'Return `handler(c.req.raw)` from a Hono route.'
-          : 'Call `handler` from `node:http` by converting the Node request into a Web Request.'
-  return `import { createPayvora } from 'payvora/server'
+    ? 'Next.js App Router: export GET, POST, and PATCH from app/payvora/[[...path]]/route.ts and return handler(request). Do not parse the webhook body before the handler.'
+    : framework === 'nest'
+      ? 'Nest controller: copy the raw request bytes into a Web Request, then return handler(request). Read POST /internal/webhooks/stripe before the JSON body parser.'
+      : framework === 'express'
+        ? 'Mount `handler` on an Express route by converting the Node request into a Web Request. Keep the webhook body raw.'
+        : framework === 'fastify'
+          ? 'Register a Fastify route that calls `handler` with a Web Request. Keep the webhook body raw.'
+          : framework === 'hono'
+            ? 'Return `handler(c.req.raw)` from a Hono route. Keep the webhook body raw.'
+            : 'Call `handler` from `node:http` by converting the Node request into a Web Request. Keep the webhook body raw.'
+  return `import { createPayvora, seedStarterCatalog } from 'payvora/server'
 import { createPayvoraHandler } from 'payvora/http'
 
 // ${mount}
-// Nest-style hosts: adapt the incoming request to a Web Request, call handler,
-// and pass authenticate that returns { accountId, isOwner, isAdmin } from the host session.
+// The handler serves plans, credit packages, and one-time prices.
+// authenticate returns { accountId, isOwner, isAdmin } from the host session.
 // Do not import Filevora here. Mount Filevora on its own routes if the host uses both.
+// Replace starter amounts before live charges.
+// Async fulfillment: payvora worker run --register ./payvora.services.js
 
 const payvora = createPayvora({
   storage: { databaseUrl: process.env.PAYVORA_DATABASE_URL! },
@@ -341,10 +346,49 @@ const payvora = createPayvora({
 })
 
 await payvora.migrate()
+await seedStarterCatalog(payvora)
 
 export const handler = createPayvoraHandler({
   payvora,
-  authenticate: async () => ({ accountId: 'acct_demo', isOwner: true, isAdmin: false }),
+  authenticate: async (request) => ({
+    accountId: request.headers.get('x-account-id') ?? 'acct_demo',
+    isOwner: true,
+    isAdmin: request.headers.get('x-admin') === '1',
+  }),
 })
 `
+}
+
+async function loadWorkerHandlers(payvora: Payvora, register: string): Promise<{ ok: false; code: string; message: string } | null> {
+  const loaded = await import(pathToFileURL(path.resolve(register)).href) as { default?: unknown; registerServices?: unknown }
+  const registerFn = typeof loaded.registerServices === 'function' ? loaded.registerServices : loaded.default
+  if (typeof registerFn !== 'function') {
+    return { ok: false, code: 'INVALID_INPUT', message: 'The register module must export a function that receives the Payvora instance.' }
+  }
+  await registerFn(payvora)
+  return null
+}
+
+export async function workerCommand(env: NodeJS.ProcessEnv = process.env, options: { once?: boolean; intervalMs?: number; register?: string } = {}) {
+  if (!options.register) {
+    return { ok: false, code: 'INVALID_INPUT', message: 'Pass --register <module> so the worker loads service handlers before it claims jobs.' }
+  }
+  const payvora = new Payvora(configFromEnv(env))
+  try {
+    const loaded = await loadWorkerHandlers(payvora, options.register)
+    if (loaded) return loaded
+    if (options.once) return await payvora.fulfillment.runOnce()
+    let running = true
+    process.once('SIGINT', () => {
+      running = false
+    })
+    while (running) {
+      const result = await payvora.fulfillment.runOnce()
+      if (!running) return { ok: true, stopped: true, last: result }
+      if (!result.processed) await new Promise((resolve) => setTimeout(resolve, options.intervalMs ?? 1000))
+    }
+    return { ok: true, stopped: true }
+  } finally {
+    await payvora.close()
+  }
 }

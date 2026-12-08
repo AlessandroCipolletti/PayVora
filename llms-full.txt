@@ -31,6 +31,13 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 - docs/guides/mpp.md
 - docs/guides/direct-spt.md
 - docs/guides/discounts-portal.md
+- docs/guides/minimal-setup.md
+- docs/guides/webhooks.md
+- docs/guides/storage-and-migrations.md
+- docs/guides/worker-and-reconciliation.md
+- docs/guides/express-nest.md
+- docs/guides/next-app-router.md
+- docs/guides/existing-application.md
 
 ## Recipes
 
@@ -39,5 +46,7 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 - docs/recipes/buyer-http.md
 - docs/recipes/mcp-checkout.md
 - docs/recipes/owner-billing.md
+- docs/recipes/nestjs.md
+- docs/recipes/next-app-router.md
 
 Payvora and Filevora are independent. A host may run both. Payvora does not import Filevora.

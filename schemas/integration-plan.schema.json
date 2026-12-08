@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AlessandroCipolletti/Payvora/schemas/integration-plan.schema.json",
+  "title": "Payvora integration plan",
+  "type": "object",
+  "required": ["dryRun", "inspection", "files", "manualSteps"],
+  "additionalProperties": true,
+  "properties": {
+    "dryRun": { "type": "boolean" },
+    "recipe": { "type": ["string", "null"], "enum": ["nest", "next", "node", null] },
+    "files": { "type": "array", "items": { "type": "string" } },
+    "manualSteps": { "type": "array", "items": { "type": "string" } },
+    "inspection": { "type": "object" },
+    "wrote": { "type": "array", "items": { "type": "string" } }
+  }
+}

@@ -10,7 +10,7 @@ Set `PAYVORA_DATABASE_URL` to the host database, or pass `storage.databaseUrl` t
 - `postgres://` or `postgresql://` when the optional `pg` package is installed
 - `mysql://` or `mariadb://` when the optional `mysql2` package is installed
 
-Call `payvora.migrate()` or `payvora migrate` once per deploy. Importing the package does not change schema. Tables are prefixed `payvora_`. Keep host tables separate. Store `planId`, `packageId`, and `oneTimePriceId` on the host product row and join them to `payvora_payment_logs`. Payvora does not list host products. `payvora catalog seed --starter` and `POST /v1/admin/catalog/...` manage Payvora prices only.
+Call `payvora.migrate()` or `payvora migrate` once per deploy. Importing the package does not change schema. Tables are prefixed `payvora_`. Keep host tables separate. Store `planId`, `packageId`, and `oneTimePriceId` on the host product row and join them to `payvora_payment_logs`. Payvora does not list host products. `payvora catalog seed --starter` and `POST /v1/admin/catalog/...` manage Payvora prices only. The shortest path is [Minimal setup](../guides/minimal-setup.md). Nest and Next mounts are in [Express and Nest](../guides/express-nest.md) and [Next.js App Router](../guides/next-app-router.md).
 
 ## 2. Stripe
 
