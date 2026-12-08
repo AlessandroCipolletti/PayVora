@@ -1,0 +1,11 @@
+# Nest and Next
+
+Payvora does not publish `@payvora/nest` or a Next package. The host copies the HTTP adapter.
+
+- Nest: `examples/nestjs`. `payvora init --recipe nest`. Put `createPayvoraHandler` behind a controller. Pass the webhook bytes through unparsed.
+- Next.js App Router: `examples/next-app-router`. Copy `route.ts` to `app/payvora/[[...path]]/route.ts`. `payvora init --recipe next`.
+- `payvora inspect` reports `nest` when `@nestjs/common` or `@nestjs/core` is present, even if `next` is also installed.
+
+Both examples seed the starter catalog in fake mode, complete a plan Checkout, and then start a credit-package Checkout. A pack is not buyable until that plan is active.
+
+`payvora worker run --register ./payvora.services.js` is the same for every framework. The register module calls `registerService` before the worker claims a job.

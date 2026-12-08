@@ -59,11 +59,11 @@ await payvora.credits.tryDebit({
 
 Debit throws `ACCOUNT_NOT_FOUND` until a subscription checkout has created the account, or until `credits.grant` / `admin.grantCredits` seeds one.
 
-Read [docs/agents/host-integration.md](docs/agents/host-integration.md) before wiring this into an existing app. Coding agents should start at [llms.txt](llms.txt).
+Read [docs/quickstart.md](docs/quickstart.md) for env, migrate, seed, and the three buyer paths. Read [docs/agents/host-integration.md](docs/agents/host-integration.md) before wiring this into an existing app. Coding agents should start at [llms.txt](llms.txt) and [skills/payvora/SKILL.md](skills/payvora/SKILL.md). Reference pages are under [docs/reference](docs/reference/sdk-api.md).
 
 ## Install with an agent
 
-`llms.txt` → `payvora inspect` → `payvora init` → `payvora migrate` → `payvora doctor` → a recipe under `docs/recipes/`. A later host cutover is described in [docs/agents/cutover-checklist.md](docs/agents/cutover-checklist.md). Payvora does not depend on Filevora; both can be installed in one project. See [docs/agents/coexistence-filevora.md](docs/agents/coexistence-filevora.md).
+`llms.txt` → [quickstart](docs/quickstart.md) → `payvora inspect` → `payvora init --recipe nest|next|node` → `payvora migrate` → `payvora doctor` → a recipe under `docs/recipes/`. A later host cutover is described in [docs/agents/cutover-checklist.md](docs/agents/cutover-checklist.md). Payvora does not depend on Filevora; both can be installed in one project. See [docs/agents/coexistence-filevora.md](docs/agents/coexistence-filevora.md).
 
 Publishing steps for maintainers are in [docs/releasing.md](docs/releasing.md). Agents must not publish.
 

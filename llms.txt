@@ -6,7 +6,12 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Install](docs/agents/install.md)
 - [Host integration](docs/agents/host-integration.md) — start here when adding Payvora to an existing app that already has a database.
 - [Init](docs/agents/init.md)
+- [Quickstart](docs/quickstart.md) — env, migrate, starter seed, mount, then human, guest, and account paths.
+- [Concepts](docs/concepts.md)
+- [Compatibility](docs/compatibility.md)
+- [Decision tree](docs/integration-decision-tree.md)
 - [Minimal setup](docs/guides/minimal-setup.md) — env, migrate, starter seed, mount, then human Checkout and agent reads.
+- [Skill](skills/payvora/SKILL.md) — guest vs account, access token, multi-currency, Nest/Next, stop conditions.
 - [Doctor](docs/agents/doctor.md)
 - [Testing](docs/agents/testing.md)
 - [Buyer](docs/agents/buyer.md)
@@ -19,6 +24,12 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Configuration](docs/configuration.md)
 - [Limitations](docs/limitations.md)
 - [Checkout](docs/guides/checkout.md)
+- [SDK API](docs/reference/sdk-api.md)
+- [REST API](docs/reference/rest-api.md)
+- [CLI](docs/reference/cli.md)
+- [Errors](docs/reference/errors.md)
+- [Events](docs/reference/events.md)
+- [Adapter contracts](docs/reference/adapter-contracts.md)
 - Catalog prices are per currency. `payvora catalog seed --starter` creates a placeholder plan, credit package, one-time price, and example service. The host stores those Payvora ids on its own products.
 - [Guest orders](docs/guides/guest-orders.md)
 - [Credits](docs/guides/credits.md)

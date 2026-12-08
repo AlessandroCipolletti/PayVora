@@ -1,0 +1,43 @@
+# Concepts
+
+Payvora is a library inside the host process. The host owns users, sessions, product pages, and feature gates. Payvora owns prices, credits, orders, and Stripe calls. There is no Payvora account and no hosted control plane.
+
+## Account
+
+`accountId` is the host's billing subject. The host `authenticate` callback returns it, plus `isOwner` and `isAdmin`. Payvora does not invent users and does not read the host session cookie.
+
+Plans and credit packages require that account. A one-time catalog price and a `defineService` order may be bought as a guest.
+
+## Catalog and services
+
+A plan, a credit package, and a one-time offer are catalog rows. Each has a price per currency. `catalog.syncAll` creates a Stripe price for each synced row. The host stores `planId`, `packageId`, and `oneTimePriceId` on its own product rows. Payvora does not list host products.
+
+A service is a paid call registered with `registerService`. Its price is fixed or quoted. Fulfillment is sync in the webhook process, or async through a worker that loads the same handlers.
+
+The starter seed is opt-in (`catalog seed --starter` or `init --apply`). Amounts are placeholders.
+
+## Payment channels
+
+Checkout is the default. Shared payment tokens and MPP are off until `channels` includes them. MPP also needs a Stripe business profile id. `enabledLive` stays false until live mode, the channel, that profile where required, and `PAYVORA_LIVE_AUTHORIZED=true` all agree.
+
+A shared payment token or MPP charge can pay a guest order, a credit package, or the first subscription period. Renewals are Stripe invoices.
+
+One open payment at a time. A second attempt while another is open returns `CHANNEL_CONFLICT`.
+
+## Guest access token
+
+`orders.create` returns `accessToken` once. Later calls with the same idempotency key do not return it again. The token does not expire. Send it as `Authorization: Bearer` on order status, result, pay, cancel, receipt, and refund routes. A wrong token is `ORDER_NOT_FOUND`.
+
+Cancel is allowed when the order is unpaid or failed and no payment is processing. A paid or processing order returns `ORDER_NOT_CANCELABLE`.
+
+## Money and credits
+
+Amounts are minor units. A missing currency on an offer returns `CURRENCY_NOT_AVAILABLE`. A row that exists but has no Stripe price returns `PRICE_NOT_FOUND` when a charge needs that price. A one-time Checkout grants the `creditsGranted` value on the charged currency row, and only when the quote has an `accountId`.
+
+Included plan credits land from the paid invoice webhook. `credits.tryDebit` spends them. Auto top-up uses the plan's primary-currency top-up price.
+
+## Fulfillment and webhooks
+
+Credits and order fulfillment run from the signed webhook, not from the browser return URL. `ORDER_PAID` is written once when a guest order is paid. Async jobs are claimed only by a process that has registered the handler.
+
+Stripe Tax is not calculated. Quote tax is zero.

@@ -1,0 +1,36 @@
+# CLI
+
+`payvora` reads `PAYVORA_*` from the environment. `--json` is the default except for `docs` and `mcp`.
+
+```text
+payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconcile|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp
+```
+
+| Command | What it does |
+| --- | --- |
+| `info --json` | Package name and manifest version |
+| `doctor --json` | Schema, Stripe mode, and channel checks. Exit 1 when not ok |
+| `migrate` | Apply `payvora_*` tables through schema 5 |
+| `migrate status` | Applied version against the required version |
+| `migrate plan` | Whether apply is needed |
+| `inspect --json` | Package manager, framework, Payvora, Filevora, database URL presence. No secret values |
+| `init` | Dry-run file plan |
+| `init --recipe nest\|next\|node` | Choose the host example. Nest wins when both Nest and Next are installed |
+| `init --apply` | Write missing files, then seed the starter catalog. `--force` overwrites files |
+| `config validate --json` | Check the environment without opening Stripe |
+| `discovery export --json` | Payment capabilities for the current config |
+| `manifest --json` | `capabilities.json` |
+| `docs --topic <topic>` | A short guide. Topics include configuration, checkout, orders, credits, catalog, buyer, mcp, limitations |
+| `reconcile --json` | Dry run of stale attempts, processing PaymentIntents, and due downgrades |
+| `reconcile --apply` | Expire stale Checkout attempts, settle or release a terminal processing intent, and apply due downgrades |
+| `worker run --register <module>` | Load handlers, then claim async jobs. `--once` claims one job and exits |
+| `catalog seed --starter` | Placeholder plan, pack, one-time price, and example service |
+| `catalog sync --all` | Sync every active currency price |
+| `catalog upsert-plan\|upsert-pack\|upsert-one-time\|set-price` | JSON on `--input` |
+| `test --scenario <name>` | FakeStripe scenario |
+| `buy <action> --base-url <url>` | Merchant HTTP. See [Buyer](../agents/buyer.md) |
+| `mcp` | Checkout-only tools on stdin and stdout |
+
+`worker run` without `--register` exits with `INVALID_INPUT` and does not claim jobs. The module default-exports `async function register(payvora)` or exports `registerServices`. Use a `.js` or `.mjs` file for the published `payvora` binary.
+
+`buy pack` and `buy plan` send the host account bearer with `--account-token`. The host maps that bearer to `accountId`. Those actions do not create a Payvora user.

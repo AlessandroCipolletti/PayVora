@@ -8,7 +8,7 @@
 
 Handled events:
 
-- `checkout.session.completed` activates a subscription, grants included credits, or grants a credit pack
+- `checkout.session.completed` activates a subscription, grants included credits, grants a credit pack, grants one-time credits for the charged currency, or fulfills a guest order
 - `invoice.paid` grants renewal credits and full upgrade credits. `subscription_create` invoices do not grant again
 - `customer.subscription.updated` stores cancel-at-period-end and disables auto top-up while cancel is set
 - `customer.subscription.deleted` zeros credits

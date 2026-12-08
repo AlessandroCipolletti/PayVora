@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "package": "payvora",
+  "package_version": "0.1.0",
+  "needs_account": false,
+  "capabilities": ["plans", "credits", "one_time_payments", "guest_orders", "agentic_payments"],
+  "payment_channels": ["checkout", "spt", "mpp"],
+  "channel_status": {
+    "checkout": "verified_in_test",
+    "spt": "verified_in_test",
+    "mpp": "verified_in_test",
+    "live_network": "unsupported"
+  },
+  "recipes": [
+    { "id": "node-sqlite", "path": "examples/node-minimal", "status": "supported" },
+    { "id": "paid-api", "path": "examples/paid-api", "status": "supported" },
+    { "id": "buyer-http", "path": "examples/buyer-http", "status": "supported" },
+    { "id": "mcp-checkout", "path": "examples/mcp-checkout", "status": "supported" },
+    { "id": "owner-billing", "path": "examples/owner-billing", "status": "supported" },
+    { "id": "nestjs", "path": "examples/nestjs", "status": "supported" },
+    { "id": "next-app-router", "path": "examples/next-app-router", "status": "supported" }
+  ],
+  "manual_steps": ["stripe_account_setup", "production_webhook_registration", "live_authorization"],
+  "validation": { "command": "pnpm run recipes" }
+}

@@ -25,7 +25,7 @@ Send the token as `Authorization: Bearer` on later order routes. A wrong token i
 
 While that attempt is fresh, another pay call returns the same URL and does not create a second session. After the order is paid, further Checkout calls return `alreadyPaid`.
 
-`payvora reconcile --apply` sets `attempting` attempts with no PaymentIntent that are still open after 15 minutes to `expired` and expires the Stripe Checkout Session, so the old URL can no longer be paid. A `processing` attempt with a PaymentIntent is retrieved from Stripe. A succeeded intent settles the order. A terminal failure releases the channel so another payment can start. A still-processing intent is reported and left in place. A dry run reports the stale attempt and leaves the session open. `POST /v1/orders/{id}/cancel` cancels an unpaid order that is not processing and expires an open Checkout session. `GET /v1/orders/{id}/receipt` returns the amount, currency, channel, and provider ids. The access token stays valid, so a fulfilled result can be downloaded again. A refund accepts `amountMinor` up to the amount still collected.
+`payvora reconcile --apply` sets `attempting` attempts with no PaymentIntent that are still open after 15 minutes to `expired` and expires the Stripe Checkout Session, so the old URL can no longer be paid. A `processing` attempt with a PaymentIntent is retrieved from Stripe. A succeeded intent settles the order. A terminal failure releases the channel so another payment can start. A still-processing intent is reported and left in place. A dry run reports the stale attempt and leaves the session open. `POST /v1/orders/{id}/cancel` cancels an unpaid or failed order that is not processing and expires an open Checkout session. `GET /v1/orders/{id}/receipt` returns the amount, currency, channel, and provider ids. The access token stays valid, so a fulfilled result can be downloaded again. A refund accepts `amountMinor` up to the amount still collected.
 
 ## Fulfillment
 
@@ -33,7 +33,7 @@ The `checkout.session.completed` webhook sets `paymentStatus` to `paid`, sets `o
 
 Sync mode runs the handler immediately. `orderStatus` becomes `fulfilled` or `failed`.
 
-Async mode leaves `fulfillmentStatus` as `queued`. The host process that registered the handler calls `fulfillment.runOnce`. That call runs only when the order is paid, and only one worker can claim the job. If the handler is not registered in that process, the job fails with `HANDLER_NOT_REGISTERED`.
+Async mode leaves `fulfillmentStatus` as `queued`. The host process that registered the handler calls `fulfillment.runOnce`, or `payvora worker run --register <module>` after that module calls `registerService`. Without `--register` the CLI does not claim jobs. The call runs only when the order is paid, and only one worker can claim the job. If the handler is not registered in that process, the job fails with `HANDLER_NOT_REGISTERED`.
 
 `GET /v1/orders/:id/result` returns the result only when `fulfillmentStatus` is `succeeded`. Otherwise it returns `RESULT_NOT_READY`. `GET /v1/orders/:id` hides `result` until then.
 

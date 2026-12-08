@@ -38,6 +38,8 @@
     "dist",
     "bin",
     "capabilities.json",
+    "payvora.integration.json",
+    "schemas",
     "README.md",
     "LICENSE"
   ],

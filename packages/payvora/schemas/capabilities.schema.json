@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AlessandroCipolletti/Payvora/schemas/capabilities.schema.json",
+  "type": "object",
+  "required": ["schemaVersion", "name", "package", "version", "hostedControlPlane", "imports", "cli", "env", "features"],
+  "additionalProperties": true,
+  "properties": {
+    "schemaVersion": { "type": "integer" },
+    "name": { "const": "payvora" },
+    "package": { "const": "payvora" },
+    "hostedControlPlane": { "const": "unsupported" },
+    "cli": { "type": "array", "items": { "type": "string" } },
+    "features": { "type": "object", "additionalProperties": { "enum": ["tested", "supported", "unsupported"] } }
+  }
+}

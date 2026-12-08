@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -1118,9 +1118,10 @@ test('phase 5 agent surfaces', async () => {
   assert.match(output, /pay_order/)
   assert.equal(output.includes('sharedPaymentToken'), false)
 
-  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> }
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { files?: string[]; dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> }
   assert.equal(pkg.dependencies?.filevora, undefined)
   assert.equal(pkg.optionalDependencies?.filevora, undefined)
+  for (const name of ['capabilities.json', 'payvora.integration.json', 'schemas']) assert.ok(pkg.files?.includes(name), name)
   assert.match(readFileSync(path.join(root, 'docs/agents/coexistence-filevora.md'), 'utf8'), /independent/)
   const caps = JSON.parse(readFileSync(path.join(root, 'docs/agents/capabilities.json'), 'utf8')) as { schemaVersion: number; name: string; package: string; hostedControlPlane: string; imports: string[]; cli: string[]; env: string[]; features: Record<string, string> }
   for (const key of ['schemaVersion', 'name', 'package', 'version', 'hostedControlPlane', 'imports', 'cli', 'env', 'features']) assert.ok(key in caps, key)
@@ -1131,6 +1132,14 @@ test('phase 5 agent surfaces', async () => {
   assert.equal(integration.needs_account, false)
   assert.equal(integration.validation.command, 'pnpm run recipes')
   for (const recipe of integration.recipes) assert.ok(recipe.id && recipe.path && recipe.status)
+  assert.equal(caps.features.liveStripeNetwork, 'unsupported')
+  assert.deepEqual(JSON.parse(readFileSync(new URL('../payvora.integration.json', import.meta.url), 'utf8')), integration)
+  for (const file of ['capabilities.schema.json', 'cli-output.schema.json', 'config.schema.json', 'diagnostics.schema.json', 'integration-plan.schema.json', 'integration.schema.json', 'openapi.json', 'service.schema.json']) {
+    assert.equal(readFileSync(path.join(root, 'packages/payvora/schemas', file), 'utf8'), readFileSync(path.join(root, 'schemas', file), 'utf8'), file)
+  }
+  for (const doc of ['docs/quickstart.md', 'docs/concepts.md', 'docs/compatibility.md', 'docs/integration-decision-tree.md', 'docs/reference/sdk-api.md', 'docs/reference/rest-api.md', 'docs/reference/cli.md', 'docs/reference/errors.md', 'docs/reference/events.md', 'docs/reference/adapter-contracts.md', 'skills/payvora/SKILL.md', 'skills/payvora/references/guest-vs-account.md', 'skills/payvora/references/access-token.md', 'skills/payvora/references/multi-currency.md', 'skills/payvora/references/nest-next.md', 'skills/payvora/references/stop-conditions.md']) {
+    assert.equal(existsSync(path.join(root, doc)), true, doc)
+  }
   const configSchema = JSON.parse(readFileSync(path.join(root, 'schemas/config.schema.json'), 'utf8')) as { required: string[]; properties: { stripe: { properties: { mode: { enum: string[] }; channels: { items: { enum: string[] } } } } } }
   assert.ok(configSchema.required.includes('storage'))
   assert.deepEqual(configSchema.properties.stripe.properties.mode.enum, ['fake', 'test', 'live'])

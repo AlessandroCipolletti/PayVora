@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Docs
+
+Public docs now run from env and seed through mount, then the human, guest, and account paths: quickstart, concepts, compatibility, the decision tree, and the reference set. The skill states guest versus account rules, the indefinite access token, multi-currency prices, Nest and Next mounts, and stop conditions. The npm package ships `capabilities.json`, `payvora.integration.json`, and `schemas/`. `liveStripeNetwork` stays unsupported.
+
 ### Host recipes
 
 Nest and Next examples mount the HTTP adapter, keep the webhook body raw, and seed the starter catalog so a plan, a credit package, and a one-time price are listed immediately. `payvora init --recipe nest|next|node` writes that surface. `payvora worker run --register` loads service handlers before it claims async fulfillment jobs. `inspectProject`, `planIntegration`, `validateIntegration`, and `getDiagnostics` wrap the same CLI checks.

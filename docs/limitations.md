@@ -10,4 +10,6 @@
 - Guest order idempotency replays do not return the access token again. Persist the first response.
 - `enabledLive` is false unless live mode, channel selection, and `PAYVORA_LIVE_AUTHORIZED=true` all agree. SPT can be configured without a business profile. MPP `configured` and `enabledLive` also require that profile.
 - A shared payment token or MPP charge pays a credit package or the first subscription period. Later periods are Stripe invoices. Automatic top-up uses the plan's primary currency. Creating the Stripe subscription after that first charge must be revalidated before live mode so the first period is not collected twice.
-- Guest catalog orders and `defineService` orders do not require an account. Plans and credit packages do. The order access token has no expiry.
+- Guest catalog orders and `defineService` orders do not require an account. Plans and credit packages do. The order access token has no expiry. Unpaid and failed guest orders can be canceled. A processing payment cannot.
+- Stripe Tax is not calculated. Quote tax is zero.
+- The published package ships `capabilities.json`, `payvora.integration.json`, and `schemas/`. Those copies must match the repository files.

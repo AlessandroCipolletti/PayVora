@@ -24,7 +24,7 @@ const TOPICS: Record<string, string> = {
   buyer: 'payvora buy talks to a merchant HTTP API. Use services, plans, quote, order, status, checkout, spt, mpp, result, refund, cancel, and receipt with --base-url. Pack and plan purchases send the host account bearer with --account-token. The host authenticate callback maps that bearer to accountId. Owner portal and admin routes stay on the host session.',
   catalog: 'payvora catalog upsert-plan, upsert-pack, upsert-one-time, and set-price take --input JSON. payvora catalog sync --all syncs every currency. payvora catalog seed --starter writes a placeholder plan, pack, one-time price, euro amounts, and an example service. Replace those amounts before live charges. The host stores the returned ids on its own products.',
   mcp: 'payvora mcp serves Checkout-only tools over stdio. pay_order returns a Checkout URL. Do not put shared payment tokens or Payment credentials in tool arguments.',
-  install: 'Run payvora inspect, then payvora init --recipe nest|next|node, payvora migrate, and payvora doctor. payvora worker run drains async fulfillment. Configure PAYVORA_* only. Payvora does not depend on Filevora. A host may install both.',
+  install: 'Run payvora inspect, then payvora init --recipe nest|next|node, payvora migrate, and payvora doctor. payvora worker run --register loads handlers before it claims async jobs. Configure PAYVORA_* only. Payvora does not depend on Filevora. A host may install both.',
 }
 
 export async function infoCommand() {

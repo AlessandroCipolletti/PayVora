@@ -4,6 +4,10 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 
 ## Install and operate
 
+- docs/quickstart.md
+- docs/concepts.md
+- docs/compatibility.md
+- docs/integration-decision-tree.md
 - docs/agents/install.md
 - docs/agents/init.md
 - docs/agents/doctor.md
@@ -20,6 +24,12 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 - docs/agents/buyer.md
 - docs/agents/mcp.md
 - docs/agents/feedback-and-contributions.md
+- skills/payvora/SKILL.md
+- skills/payvora/references/guest-vs-account.md
+- skills/payvora/references/access-token.md
+- skills/payvora/references/multi-currency.md
+- skills/payvora/references/nest-next.md
+- skills/payvora/references/stop-conditions.md
 
 ## Product guides
 
@@ -38,6 +48,12 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 - docs/guides/express-nest.md
 - docs/guides/next-app-router.md
 - docs/guides/existing-application.md
+- docs/reference/sdk-api.md
+- docs/reference/rest-api.md
+- docs/reference/cli.md
+- docs/reference/errors.md
+- docs/reference/events.md
+- docs/reference/adapter-contracts.md
 
 ## Recipes
 

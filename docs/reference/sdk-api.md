@@ -1,0 +1,52 @@
+# SDK API
+
+Import the server from `payvora/server`. Import the HTTP adapter from `payvora/http`. Do not call Stripe from the host when a Payvora method already does.
+
+```ts
+import { createPayvora, defineService, seedStarterCatalog, inspectProject, planIntegration, validateIntegration, getDiagnostics } from 'payvora/server'
+import { createPayvoraHandler } from 'payvora/http'
+```
+
+`createPayvora(config)` does not migrate. Call `payvora.migrate()` or `payvora migrate` once per deploy. `seedStarterCatalog(payvora)` writes the placeholder catalog and ignores only a missing Stripe config or a refused live mode.
+
+`inspectProject`, `planIntegration`, `validateIntegration`, and `getDiagnostics` wrap the CLI checks. `planIntegration` is a dry run.
+
+## Catalog
+
+`upsertPlan`, `upsertPlanPrice`, `listPlanPrices`, `upsertPlanTopUp`, `syncPlan`, `deactivatePlan`, `listPlans`, `getPlan`, `listPublicPlans`.
+
+`upsertCreditPackage`, `upsertCreditPackagePrice`, `listCreditPackagePrices`, `syncCreditPackage`, `deactivateCreditPackage`, `listCreditPackages`.
+
+`upsertOneTimePrice` creates the offer. `upsertOneTimeCurrency` sets another currency, including `creditsGranted`. `listOneTimePrices`, `syncOneTimePrice`, `deactivateOneTime`.
+
+`syncAll` syncs every active plan, package, and one-time offer. Public lists omit rows that have no Stripe price.
+
+## Accounts, credits, checkout
+
+`accounts.ensure`, `accounts.get`, `accounts.updateSettings`.
+
+`credits.grant`, `credits.tryDebit`, `credits.tryDebitWithAutoTopUp`, `credits.refund`. Debit and grant are idempotent on `idempotencyKey`.
+
+`checkout.createSubscription`, `checkout.createCreditPackage`, `checkout.createOneTime` return `{ id, url }`. Treat the browser return as untrusted. Grants run from the webhook.
+
+## Quotes and orders
+
+`quotes.create` takes `serviceId` or `oneTimePriceId`, not both. An optional `accountId` is set by the host, not by a guest body.
+
+`orders.create` returns `accessToken` once. Then `get`, `payCheckout`, `paySpt`, `payMpp`, `cancel`, `receipt`, `requestRefund`. `requestRefund` accepts `amountMinor` up to the amount still collected.
+
+`purchases.payCreditPackage` and `purchases.paySubscription` take `channel: 'checkout' | 'spt' | 'mpp'` and an `accountId`. A pack requires an active renewing subscription. HTTP owner routes call these after `authenticate` supplies `accountId`. A JSON `accountId` does not replace that principal.
+
+## Other namespaces
+
+`discounts.upsert`, `list`, `sync`, `deactivate`, `validate`, `listRedemptions`.
+
+`portal.createSession`. `subscriptions.change`, `cancelScheduledDowngrade`, `applyDueDowngrades`.
+
+`admin.listAccounts`, `listPayments`, `listAudit`, `grantCredits`, `refund`. `listPayments` can filter on `planId`, `packageId`, and `oneTimePriceId`.
+
+`registerService` / `defineService`. `services.list`, `services.get`. `fulfillment.runOnce` claims one async job in the current process. The CLI worker loads handlers from `--register` before it claims.
+
+`webhooks.handleRaw` verifies `stripe-signature`. `webhooks.handleEvent` is for a trusted event, including FakeStripe. `discovery.paymentCapabilities`, `discovery.merchantLlms`, `discovery.openapi`. `reconcile({ dryRun })`.
+
+Buyer and MCP are separate entrypoints. See [Buyer](../agents/buyer.md) and [MCP](../agents/mcp.md).

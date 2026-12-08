@@ -12,7 +12,7 @@ The Stripe port checks the token, then confirms one PaymentIntent for the frozen
 
 Confirm and fulfillment run under the order lock. A second call with another idempotency key waits and does not open a second PaymentIntent. A pending confirm (`processing` or `requires_action`) returns `PAYMENT_PENDING` (HTTP 202) and keeps the attempt in `processing`. Retry the same attempt; the Stripe idempotency key is the one stored on that attempt. A rejected token fails that attempt immediately, so Checkout or MPP can pay. A later call with a new idempotency key can start another SPT attempt.
 
-`payvora reconcile --apply` expires only `attempting` rows that have no PaymentIntent, after 15 minutes. A `processing` attempt is reported and stays open, so Checkout and MPP stay blocked until that charge is paid or fails.
+`payvora reconcile --apply` expires `attempting` rows that have no PaymentIntent, after 15 minutes. A `processing` attempt is retrieved: a succeeded PaymentIntent settles the order, a terminal failure releases the channel, and a still-processing intent stays open so Checkout and MPP remain blocked.
 
 FakeStripe checks amount, currency, expiry, and single use. RealStripe sends `payment_method_data[shared_payment_granted_token]` and does not re-check challenge or profile binding. Live SPT eligibility is a human decision. `enabledLive` stays false until live mode, the channel, and `PAYVORA_LIVE_AUTHORIZED=true` all agree. SPT does not require a business profile.
 
