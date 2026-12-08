@@ -5,6 +5,7 @@ import { createBuyer } from '../buyer/client.js'
 import { configFromEnv, redactConfig, resolveConfig, validateConfigEnv } from '../config.js'
 import { readManifest } from '../manifest/index.js'
 import { Payvora, REQUIRED_SCHEMA_VERSION } from '../server/payvora.js'
+import { seedStarterCatalog } from '../server/seed.js'
 import { runScenario, SCENARIOS } from './scenarios.js'
 
 export const PACKAGE_VERSION = '0.1.0'
@@ -20,7 +21,8 @@ const TOPICS: Record<string, string> = {
   subscriptions: 'Owner portal creates a Stripe Customer Portal session. subscriptions.change upgrades immediately or schedules a downgrade with a Stripe subscription schedule. Without a subscription it returns Checkout. Reconcile --apply lands due downgrades.',
   admin: 'Admin HTTP under /v1/admin requires isAdmin. List accounts, payments, audit, and discount redemptions with q/cursor/limit. POST /v1/admin/credits/grant writes an audit row.',
   limitations: 'Payvora does not create Stripe accounts, hold funds, or issue payer wallets. Feature gates and paywall UI stay in the host app. Live MPP/SPT eligibility is a Stripe account property, not an SDK guarantee.',
-  buyer: 'payvora buy talks to a merchant HTTP API. Use services, quote, order, status, checkout, spt, mpp, result, and refund with --base-url. Owner subscription, portal, and admin routes stay on the host session.',
+  buyer: 'payvora buy talks to a merchant HTTP API. Use services, plans, quote, order, status, checkout, spt, mpp, result, refund, cancel, and receipt with --base-url. Pack and plan purchases send the host account bearer with --account-token. The host authenticate callback maps that bearer to accountId. Owner portal and admin routes stay on the host session.',
+  catalog: 'payvora catalog upsert-plan, upsert-pack, upsert-one-time, and set-price take --input JSON. payvora catalog sync --all syncs every currency. payvora catalog seed --starter writes a placeholder plan, pack, one-time price, euro amounts, and an example service. Replace those amounts before live charges. The host stores the returned ids on its own products.',
   mcp: 'payvora mcp serves Checkout-only tools over stdio. pay_order returns a Checkout URL. Do not put shared payment tokens or Payment credentials in tool arguments.',
   install: 'Run payvora inspect, then payvora init, payvora migrate, and payvora doctor. Configure PAYVORA_* only. Payvora does not depend on Filevora. A host may install both.',
 }
@@ -96,6 +98,34 @@ export function scenarioNames() {
   return [...SCENARIOS]
 }
 
+export async function catalogCommand(action: string, env: NodeJS.ProcessEnv = process.env, input?: Record<string, unknown>, flags: { all?: boolean; starter?: boolean; planId?: string; packageId?: string; offerId?: string } = {}) {
+  const payvora = new Payvora(configFromEnv(env))
+  try {
+    await payvora.migrate()
+    if (action === 'seed' && flags.starter) return await seedStarterCatalog(payvora)
+    if (action === 'sync' && flags.all) return await payvora.catalog.syncAll()
+    if (action === 'sync' && flags.planId) return await payvora.catalog.syncPlan(flags.planId)
+    if (action === 'sync' && flags.packageId) return await payvora.catalog.syncCreditPackage(flags.packageId)
+    if (action === 'sync' && flags.offerId) return await payvora.catalog.syncOneTimePrice(flags.offerId)
+    if (action === 'upsert-plan') return await payvora.catalog.upsertPlan(input as never)
+    if (action === 'upsert-pack') return await payvora.catalog.upsertCreditPackage(input as never)
+    if (action === 'upsert-one-time') return await payvora.catalog.upsertOneTimePrice(input as never)
+    if (action === 'set-price') return await setCatalogPrice(payvora, input ?? {})
+    return { ok: false, code: 'INVALID_INPUT', message: `Unknown catalog action ${action}` }
+  } finally {
+    await payvora.close()
+  }
+}
+
+async function setCatalogPrice(payvora: Payvora, input: Record<string, unknown>) {
+  const kind = String(input.kind ?? '')
+  if (kind === 'plan') return payvora.catalog.upsertPlanPrice(input as never)
+  if (kind === 'pack') return payvora.catalog.upsertCreditPackagePrice(input as never)
+  if (kind === 'one-time') return payvora.catalog.upsertOneTimeCurrency({ offerId: String(input.offerId ?? input.packageId ?? ''), currency: String(input.currency ?? ''), amountCents: Number(input.amountCents), creditsGranted: input.creditsGranted == null ? undefined : Number(input.creditsGranted) })
+  if (kind === 'top-up') return payvora.catalog.upsertPlanTopUp(input as never)
+  return { ok: false, code: 'INVALID_INPUT', message: 'set-price needs kind plan, pack, one-time, or top-up' }
+}
+
 export async function buyCommand(input: {
   action: string
   baseUrl?: string
@@ -112,6 +142,15 @@ export async function buyCommand(input: {
   cancelUrl?: string
   challengeId?: string
   reason?: string
+  oneTimePriceId?: string
+  currency?: string
+  accountId?: string
+  accountToken?: string
+  packageId?: string
+  planId?: string
+  channel?: string
+  billingInterval?: string
+  amountMinor?: number
 }) {
   if (!input.baseUrl) return { ok: false, code: 'INVALID_INPUT', message: 'Missing --base-url' }
   const buyer = createBuyer({ baseUrl: input.baseUrl, fetchImpl: input.fetchImpl })
@@ -119,10 +158,12 @@ export async function buyCommand(input: {
   switch (input.action) {
     case 'services':
       return buyer.listServices()
+    case 'plans':
+      return buyer.listPlans()
     case 'capabilities':
       return buyer.paymentCapabilities()
     case 'quote':
-      return buyer.quote({ serviceId: input.serviceId ?? '', input: input.input ?? {} })
+      return buyer.quote({ serviceId: input.serviceId || undefined, oneTimePriceId: input.oneTimePriceId, currency: input.currency, input: input.input ?? {} })
     case 'order':
       return buyer.createOrder(input.quoteId ?? '', key)
     case 'status':
@@ -136,7 +177,15 @@ export async function buyCommand(input: {
     case 'result':
       return buyer.getResult(input.orderId ?? '', input.accessToken ?? '')
     case 'refund':
-      return buyer.requestRefund(input.orderId ?? '', input.accessToken ?? '', input.reason)
+      return buyer.requestRefund(input.orderId ?? '', input.accessToken ?? '', input.reason, input.amountMinor)
+    case 'cancel':
+      return buyer.cancel(input.orderId ?? '', input.accessToken ?? '')
+    case 'receipt':
+      return buyer.receipt(input.orderId ?? '', input.accessToken ?? '')
+    case 'pack':
+      return buyer.payCreditPackage(input.accountId ?? '', input.accountToken ?? '', { packageId: input.packageId, channel: input.channel ?? 'checkout', currency: input.currency, successUrl: input.successUrl ?? 'https://app.test/success', cancelUrl: input.cancelUrl ?? 'https://app.test/cancel', sharedPaymentToken: input.token }, key)
+    case 'plan':
+      return buyer.paySubscription(input.accountId ?? '', input.accountToken ?? '', { planId: input.planId, billingInterval: input.billingInterval ?? 'month', channel: input.channel ?? 'checkout', currency: input.currency, successUrl: input.successUrl ?? 'https://app.test/success', cancelUrl: input.cancelUrl ?? 'https://app.test/cancel', sharedPaymentToken: input.token }, key)
     default:
       return { ok: false, code: 'INVALID_INPUT', message: `Unknown buy action ${input.action}` }
   }
@@ -172,7 +221,7 @@ function envFileContains(file: string, key: string): boolean {
   return readFileSync(file, 'utf8').split('\n').some((line) => line.trim().startsWith(`${key}=`))
 }
 
-export async function initCommand(options: { cwd?: string; dryRun?: boolean; apply?: boolean; force?: boolean }) {
+export async function initCommand(options: { cwd?: string; dryRun?: boolean; apply?: boolean; force?: boolean; seed?: boolean; env?: NodeJS.ProcessEnv }) {
   const cwd = options.cwd ?? process.cwd()
   const inspection = await inspectCommand(cwd)
   const files = [
@@ -190,7 +239,15 @@ export async function initCommand(options: { cwd?: string; dryRun?: boolean; app
     writeFileSync(target, file.contents)
     wrote.push(file.path)
   }
-  return { ...plan, dryRun: false, wrote }
+  let seed: unknown
+  if (options.seed) {
+    try {
+      seed = await catalogCommand('seed', options.env, undefined, { starter: true })
+    } catch (error) {
+      seed = { ok: false, message: error instanceof Error ? error.message : 'Seed skipped' }
+    }
+  }
+  return { ...plan, dryRun: false, wrote, seed }
 }
 
 const DOC_FILES: Record<string, string> = {

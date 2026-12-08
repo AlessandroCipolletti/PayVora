@@ -81,6 +81,13 @@ export const ERRORS = {
   },
   FEATURE_NOT_AVAILABLE: { httpStatus: 501, retryable: false, message: 'This feature is not available.' },
   CHALLENGE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Payment challenge not found.' },
+  CURRENCY_NOT_AVAILABLE: { httpStatus: 409, retryable: false, message: 'That currency is not priced on this offer.' },
+  ACCOUNT_REQUIRED: { httpStatus: 401, retryable: false, message: 'An account is required for this purchase.' },
+  GUEST_NOT_ALLOWED: { httpStatus: 403, retryable: false, message: 'Guests cannot buy this product.' },
+  PURCHASE_KIND_INVALID: { httpStatus: 422, retryable: false, message: 'Purchase kind is invalid.' },
+  ACTION_REQUIRED: { httpStatus: 402, retryable: true, message: 'The payer must complete an extra action.' },
+  ORDER_NOT_CANCELABLE: { httpStatus: 409, retryable: false, message: 'This order can no longer be canceled.' },
+  PURCHASE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Purchase not found.' },
 } as const satisfies Record<string, ErrorSpec>
 
 export type ErrorCode = keyof typeof ERRORS

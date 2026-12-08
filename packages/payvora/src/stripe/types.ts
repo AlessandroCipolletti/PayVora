@@ -87,4 +87,5 @@ export interface StripePort {
   retrievePaymentIntent(paymentIntentId: string): Promise<PaymentIntentResult>
   confirmSptPayment(input: { token: string; amount: number; currency: string; idempotencyKey: string; metadata: Record<string, string> }): Promise<PaymentIntentResult>
   refundPayment(input: { paymentIntentId: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }>
+  createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string> }): Promise<StripeSubscription>
 }

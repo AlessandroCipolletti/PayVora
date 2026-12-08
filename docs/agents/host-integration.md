@@ -10,7 +10,7 @@ Set `PAYVORA_DATABASE_URL` to the host database, or pass `storage.databaseUrl` t
 - `postgres://` or `postgresql://` when the optional `pg` package is installed
 - `mysql://` or `mariadb://` when the optional `mysql2` package is installed
 
-Call `payvora.migrate()` or `payvora migrate` once per deploy. Importing the package does not change schema. Tables are prefixed `payvora_`. Keep host tables separate and store only Payvora ids (`plan.id`, `orderId`) on host rows.
+Call `payvora.migrate()` or `payvora migrate` once per deploy. Importing the package does not change schema. Tables are prefixed `payvora_`. Keep host tables separate. Store `planId`, `packageId`, and `oneTimePriceId` on the host product row and join them to `payvora_payment_logs`. Payvora does not list host products. `payvora catalog seed --starter` and `POST /v1/admin/catalog/...` manage Payvora prices only.
 
 ## 2. Stripe
 
@@ -99,7 +99,7 @@ Direct SPT confirms one PaymentIntent under the order lock. A pending outcome st
 
 ## 7. Checks
 
-`payvora doctor --json` reports migration, Stripe config, webhook secret, the live-mode gate, configured channels, and a redacted config summary. MPP without a business profile is a warning. `payvora init --json` prints a plan and writes nothing. `payvora init --apply` writes example files only when they are absent. `payvora reconcile --apply` applies downgrades whose period has ended, expires `attempting` payment attempts older than 15 minutes that have no PaymentIntent, and expires those Stripe Checkout Sessions. A `processing` attempt with a PaymentIntent is retrieved from Stripe: a succeeded intent settles the order, a terminal failure releases the channel, and a still-processing intent is reported.
+`payvora doctor --json` reports migration, Stripe config, webhook secret, the live-mode gate, configured channels, and a redacted config summary. MPP without a business profile is a warning. `payvora init --json` prints a plan and writes nothing. `payvora init --apply` writes example files only when they are absent. `payvora reconcile --apply` applies downgrades whose period has ended, expires `attempting` payment attempts older than 15 minutes that have no PaymentIntent, and expires those Stripe Checkout Sessions. A `processing` attempt with a PaymentIntent is retrieved from Stripe: a succeeded intent settles the order, a terminal failure releases the channel, and a still-processing intent is reported. A processing account pack or subscription purchase is settled or released the same way.
 
 `payvora buy` calls the merchant guest API. `payvora mcp` serves Checkout-only pay tools on stdio. See [Buyer](buyer.md), [MCP](mcp.md), and [recipes](../recipes/owner-billing.md).
 

@@ -231,6 +231,23 @@ export class RealStripe implements StripePort {
     return { id: intent.id, status: mapIntentStatus(intent.status), amount: intent.amount, currency: intent.currency }
   }
 
+  async createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string> }): Promise<StripeSubscription> {
+    const subscription = await this.request('POST', '/subscriptions', {
+      customer: input.customerId,
+      items: [{ price: input.priceId }],
+      metadata: input.metadata,
+    })
+    return {
+      id: subscription.id,
+      customer: typeof subscription.customer === 'string' ? subscription.customer : input.customerId,
+      status: subscription.status ?? 'active',
+      cancel_at_period_end: Boolean(subscription.cancel_at_period_end),
+      current_period_end: Number(subscription.current_period_end ?? 0),
+      metadata: subscription.metadata ?? input.metadata,
+      items: subscription.items ?? { data: [] },
+    }
+  }
+
   async refundPayment(input: { paymentIntentId: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }> {
     const refund = await this.request('POST', '/refunds', { payment_intent: input.paymentIntentId, amount: input.amount, reason: input.reason }, input.idempotencyKey)
     return { id: refund.id, status: refund.status, amount: refund.amount }

@@ -2,10 +2,13 @@ import { isPayvoraError, PayvoraError } from '../errors.js'
 import type { Payvora } from '../server/payvora.js'
 
 const TOOLS = [
+  { name: 'list_plans', description: 'List public subscription plans and their currencies. Read-only.', inputSchema: { type: 'object', additionalProperties: false } },
+  { name: 'list_credit_packages', description: 'List public credit packages and their currencies. Read-only.', inputSchema: { type: 'object', additionalProperties: false } },
+  { name: 'list_one_time_prices', description: 'List public one-time prices and their currencies. Read-only.', inputSchema: { type: 'object', additionalProperties: false } },
   { name: 'list_services', description: 'List paid services. Read-only.', inputSchema: { type: 'object', additionalProperties: false } },
   { name: 'describe_service', description: 'Describe one paid service. Read-only.', inputSchema: { type: 'object', required: ['serviceId'], additionalProperties: false, properties: { serviceId: { type: 'string' } } } },
   { name: 'get_payment_options', description: 'List configured payment channels. Read-only. Does not spend money.', inputSchema: { type: 'object', additionalProperties: false } },
-  { name: 'create_quote', description: 'Create a price quote. Does not charge.', inputSchema: { type: 'object', required: ['serviceId', 'input'], properties: { serviceId: { type: 'string' }, input: { type: 'object' }, maxTotalMinor: { type: 'integer' } } } },
+  { name: 'create_quote', description: 'Create a price quote for a service or a one-time catalog price. Does not charge.', inputSchema: { type: 'object', properties: { serviceId: { type: 'string' }, oneTimePriceId: { type: 'string' }, currency: { type: 'string' }, input: { type: 'object' }, maxTotalMinor: { type: 'integer' } } } },
   { name: 'create_order', description: 'Create an unpaid order from a quote.', inputSchema: { type: 'object', required: ['quoteId', 'idempotencyKey'], properties: { quoteId: { type: 'string' }, idempotencyKey: { type: 'string' } } } },
   { name: 'get_order_status', description: 'Read an order. Requires the order access token.', inputSchema: { type: 'object', required: ['orderId', 'accessToken'], properties: { orderId: { type: 'string' }, accessToken: { type: 'string' } } } },
   { name: 'pay_order', description: 'Return a Checkout URL for an unpaid order. Does not accept card data or shared payment tokens.', inputSchema: { type: 'object', required: ['orderId', 'accessToken', 'successUrl', 'cancelUrl', 'idempotencyKey'], properties: { orderId: { type: 'string' }, accessToken: { type: 'string' }, successUrl: { type: 'string' }, cancelUrl: { type: 'string' }, idempotencyKey: { type: 'string' } } } },
@@ -59,6 +62,12 @@ function publicOrder(order: { id: string; paymentStatus: string; fulfillmentStat
 
 async function callTool(payvora: Payvora, name: string, args: any) {
   switch (name) {
+    case 'list_plans':
+      return payvora.catalog.listPublicPlans()
+    case 'list_credit_packages':
+      return payvora.catalog.listCreditPackages(true)
+    case 'list_one_time_prices':
+      return payvora.catalog.listOneTimePrices(true)
     case 'list_services':
       return payvora.services.list()
     case 'describe_service':
@@ -66,12 +75,15 @@ async function callTool(payvora: Payvora, name: string, args: any) {
     case 'get_payment_options':
       return payvora.discovery.paymentCapabilities()
     case 'create_quote':
-      return payvora.quotes.create({ serviceId: args.serviceId, input: args.input, maxTotalMinor: args.maxTotalMinor })
+      return payvora.quotes.create({ serviceId: args.serviceId, oneTimePriceId: args.oneTimePriceId, currency: args.currency, input: args.input ?? {}, maxTotalMinor: args.maxTotalMinor })
     case 'create_order':
       return payvora.orders.create({ quoteId: args.quoteId, idempotencyKey: args.idempotencyKey })
     case 'get_order_status':
       return publicOrder(await payvora.orders.get({ orderId: args.orderId, accessToken: args.accessToken }))
     case 'pay_order':
+      if (args.sharedPaymentToken || args.shared_payment_token || args.paymentCredential || args.token) {
+        throw new PayvoraError('FEATURE_NOT_AVAILABLE', {}, 'MCP pay_order accepts Checkout only')
+      }
       return payvora.orders.payCheckout({ orderId: args.orderId, accessToken: args.accessToken, successUrl: args.successUrl, cancelUrl: args.cancelUrl, idempotencyKey: args.idempotencyKey })
     case 'get_result': {
       const order = await payvora.orders.get({ orderId: args.orderId, accessToken: args.accessToken })

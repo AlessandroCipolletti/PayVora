@@ -299,6 +299,23 @@ export class FakeStripe implements StripePort {
     return intent
   }
 
+  async createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string> }): Promise<StripeSubscription> {
+    const price = this.prices.get(input.priceId)
+    if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
+    const id = createId('sub')
+    const subscription: StripeSubscription = {
+      id,
+      customer: input.customerId,
+      status: 'active',
+      cancel_at_period_end: false,
+      current_period_end: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+      metadata: input.metadata,
+      items: { data: [{ price: { id: price.id, unit_amount: price.unitAmount, recurring: { interval: price.interval ?? 'month' } } }] },
+    }
+    this.subscriptions.set(id, subscription)
+    return structuredClone(subscription)
+  }
+
   async refundPayment(input: { paymentIntentId: string; amount?: number; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }> {
     const intent = this.paymentIntents.get(input.paymentIntentId)
     const amount = input.amount ?? intent?.amount ?? 0

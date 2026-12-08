@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### M2M catalog
+
+Plans, credit packages, and one-time offers have a price per currency. `catalog.syncAll` creates a Stripe price for each one. Guests can quote a one-time catalog price and keep the access token for repeat downloads. Account credit packages and the first subscription period can be paid with Checkout, a shared payment token, or MPP. Renewals stay on Stripe invoices. Unpaid orders can be canceled. Receipts and amount-capped refunds are available, including an admin refund. A processing account purchase is settled by its PaymentIntent webhook or by reconcile, after the credits are granted, and a repeated settle does not write a second payment log. One-time Checkout grants the credits configured for the charged currency. Schema version 5.
+
 ### Reliability
 
 PaymentIntent webhooks settle or release guest attempts. Reconcile retrieves a stale processing PaymentIntent and settles it or releases the channel when Stripe is terminal. RealStripe verifies a shared payment token before confirm. Credit updates lock the account row on Postgres and MySQL. Async jobs use a lease and fencing token. Disputes are recorded and block refunds while open. Payment logs store plan, package, one-time price, and channel ids. Migrating to schema 4 backfills those columns from existing log metadata and payment type. Schema version 4.

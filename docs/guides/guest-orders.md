@@ -25,7 +25,7 @@ Send the token as `Authorization: Bearer` on later order routes. A wrong token i
 
 While that attempt is fresh, another pay call returns the same URL and does not create a second session. After the order is paid, further Checkout calls return `alreadyPaid`.
 
-`payvora reconcile --apply` sets `attempting` attempts with no PaymentIntent that are still open after 15 minutes to `expired` and expires the Stripe Checkout Session, so the old URL can no longer be paid. A `processing` attempt with a PaymentIntent is retrieved from Stripe. A succeeded intent settles the order. A terminal failure releases the channel so another payment can start. A still-processing intent is reported and left in place. A dry run reports the stale attempt and leaves the session open.
+`payvora reconcile --apply` sets `attempting` attempts with no PaymentIntent that are still open after 15 minutes to `expired` and expires the Stripe Checkout Session, so the old URL can no longer be paid. A `processing` attempt with a PaymentIntent is retrieved from Stripe. A succeeded intent settles the order. A terminal failure releases the channel so another payment can start. A still-processing intent is reported and left in place. A dry run reports the stale attempt and leaves the session open. `POST /v1/orders/{id}/cancel` cancels an unpaid order that is not processing and expires an open Checkout session. `GET /v1/orders/{id}/receipt` returns the amount, currency, channel, and provider ids. The access token stays valid, so a fulfilled result can be downloaded again. A refund accepts `amountMinor` up to the amount still collected.
 
 ## Fulfillment
 

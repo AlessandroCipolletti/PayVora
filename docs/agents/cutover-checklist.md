@@ -12,6 +12,6 @@ This repository does not edit Boostrad, Paddle, or any other host. A later proje
 | Signed-in user | host `accountId` via `authenticate` |
 | Paywall and feature gates | host |
 
-Use the same database URL the host already has. Payvora creates only `payvora_*` tables. Pass the raw Stripe webhook body. Leave `PAYVORA_LIVE_AUTHORIZED` off until a human approves it. MCP pay stays Checkout-only. There is no guest cancel endpoint.
+Use the same database URL the host already has. Payvora creates only `payvora_*` tables. Pass the raw Stripe webhook body. Leave `PAYVORA_LIVE_AUTHORIZED` off until a human approves it. MCP pay stays Checkout-only. A guest can cancel an unpaid order. The access token stays valid for later result downloads.
 
 See [owner billing](../recipes/owner-billing.md) and [Filevora coexistence](coexistence-filevora.md).

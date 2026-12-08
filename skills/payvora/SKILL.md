@@ -13,6 +13,6 @@ description: Integrate payvora for Stripe plans, credits, Checkout, or agent-pay
 6. For owner billing, follow `docs/recipes/owner-billing.md`. For a paid API, follow `docs/recipes/paid-api.md`.
 7. Use `payvora/buyer` or `payvora buy` for the guest HTTP API. Use `payvora mcp` only for Checkout pay. Never put shared payment tokens in MCP arguments.
 8. Report human steps that remain: Stripe account, webhook endpoint, and `PAYVORA_LIVE_AUTHORIZED` for production.
-9. Stop if the user wants crypto, marketplace Connect payouts, a hosted Payvora account, or a guest cancel-before-stale route. Those are unsupported.
+9. Stop if the user wants crypto, marketplace Connect payouts, or a hosted Payvora account. Those are unsupported. Unpaid guest orders can be canceled. A processing payment cannot.
 
 Do not put secrets in client bundles, MCP arguments, or git.

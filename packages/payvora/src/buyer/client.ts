@@ -20,9 +20,18 @@ export function createBuyer(options: BuyerOptions) {
     listServices: () => call('GET', '/v1/services'),
     getService: (serviceId: string) => call('GET', `/v1/services/${encodeURIComponent(serviceId)}`),
     getResult: (orderId: string, accessToken: string) => call('GET', `/v1/orders/${orderId}/result`, undefined, { authorization: `Bearer ${accessToken}` }),
-    requestRefund: (orderId: string, accessToken: string, reason?: string) => call('POST', `/v1/orders/${orderId}/refund-request`, reason ? { reason } : {}, { authorization: `Bearer ${accessToken}` }),
+    requestRefund: (orderId: string, accessToken: string, reason?: string, amountMinor?: number) => call('POST', `/v1/orders/${orderId}/refund-request`, { reason, amountMinor }, { authorization: `Bearer ${accessToken}` }),
     paymentCapabilities: () => call('GET', '/v1/payment-capabilities'),
-    quote: (input: { serviceId: string; input: Record<string, unknown>; maxTotalMinor?: number }) => call('POST', '/v1/quotes', input),
+    quote: (input: { serviceId?: string; oneTimePriceId?: string; currency?: string; input?: Record<string, unknown>; maxTotalMinor?: number }) => call('POST', '/v1/quotes', input),
+    listPlans: () => call('GET', '/v1/plans'),
+    listCreditPackages: () => call('GET', '/v1/credit-packages'),
+    listOneTimePrices: () => call('GET', '/v1/one-time-prices'),
+    cancel: (orderId: string, accessToken: string) => call('POST', `/v1/orders/${orderId}/cancel`, {}, { authorization: `Bearer ${accessToken}` }),
+    receipt: (orderId: string, accessToken: string) => call('GET', `/v1/orders/${orderId}/receipt`, undefined, { authorization: `Bearer ${accessToken}` }),
+    payCreditPackage: (accountId: string, accountToken: string, input: Record<string, unknown>, idempotencyKey: string) =>
+      call('POST', `/v1/accounts/${encodeURIComponent(accountId)}/purchases/credit-package`, input, { authorization: `Bearer ${accountToken}`, 'idempotency-key': idempotencyKey }),
+    paySubscription: (accountId: string, accountToken: string, input: Record<string, unknown>, idempotencyKey: string) =>
+      call('POST', `/v1/accounts/${encodeURIComponent(accountId)}/purchases/subscription`, input, { authorization: `Bearer ${accountToken}`, 'idempotency-key': idempotencyKey }),
     createOrder: (quoteId: string, idempotencyKey: string) => call('POST', '/v1/orders', { quoteId }, { 'idempotency-key': idempotencyKey }),
     getOrder: (orderId: string, accessToken: string) => call('GET', `/v1/orders/${orderId}`, undefined, { authorization: `Bearer ${accessToken}` }),
     payCheckout: (orderId: string, accessToken: string, urls: { successUrl: string; cancelUrl: string }, idempotencyKey: string) =>

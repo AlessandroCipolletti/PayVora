@@ -10,10 +10,10 @@ import { createBuyer } from '../dist/buyer/index.js'
 import { createMcpServer } from '../dist/mcp/index.js'
 import { readManifest } from '../dist/manifest/index.js'
 import { createTestPayvora, signStripeHeader } from '../dist/testing/index.js'
-import { buyCommand, configValidateCommand, discoveryExportCommand, doctorCommand, docsCommand, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, reconcileCommand, scenarioCommand } from '../dist/cli/commands.js'
+import { buyCommand, catalogCommand, configValidateCommand, discoveryExportCommand, doctorCommand, docsCommand, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, reconcileCommand, scenarioCommand } from '../dist/cli/commands.js'
 import { SCENARIOS } from '../dist/cli/scenarios.js'
 import { main as cliMain } from '../dist/cli/main.js'
-import { HTTP_ROUTES, createPayvora, defineService } from '../dist/server/index.js'
+import { HTTP_ROUTES, createPayvora, defineService, seedStarterCatalog } from '../dist/server/index.js'
 import { isMysqlUrl, mysqlConnectionUrl, toPg } from '../dist/storage/driver.js'
 import { schemaSql } from '../dist/storage/schema.js'
 import { PayvoraError } from '../dist/errors.js'
@@ -245,8 +245,8 @@ test('phase 2 discounts, schedules, and admin http', async () => {
   const openapiBody = await openapi.json()
   assert.ok(openapiBody.paths['/v1/admin/discounts'].get)
   assert.ok(openapiBody.paths['/v1/admin/discounts'].post)
-  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 4/4')
-  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 4)
+  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 5/5')
+  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 5)
   void expired
   void capped
   await payvora.close()
@@ -1193,4 +1193,165 @@ test('reliability webhooks, spt verify, leases, and disputes', async () => {
   assert.equal(legacy?.one_time_price_id, 'otp_legacy')
   assert.equal(legacy?.channel, 'checkout')
   await payvora.close()
+})
+
+test('m2m catalog, multi-currency, and account purchases', async () => {
+  const { payvora, stripe } = await createTestPayvora()
+  const plan = await payvora.catalog.upsertPlan({
+    slug: 'm2m',
+    name: 'M2M',
+    creditsPerPeriod: 1000,
+    displayOrder: 1,
+    fullMonthlyListAmountCents: 3900,
+    discountedMonthlyAmountCents: 2900,
+    annualDisplayMonthlyAmountCents: 1900,
+    topUpPackCredits: 500,
+    topUpPackAmountCents: 900,
+  })
+  await payvora.catalog.upsertPlanPrice({ planId: plan.id, currency: 'eur', interval: 'month', promotionalAmountCents: 2500, listAmountCents: 3500 })
+  await payvora.catalog.upsertPlanPrice({ planId: plan.id, currency: 'eur', interval: 'year', promotionalAmountCents: 20000, listAmountCents: 30000 })
+  await payvora.catalog.upsertPlanTopUp({ planId: plan.id, currency: 'eur', amountCents: 800, credits: 500 })
+  const pack = await payvora.catalog.upsertCreditPackage({ slug: 'm2m-pack', name: 'M2M pack', creditsAmount: 100, amountCents: 500 })
+  await payvora.catalog.upsertCreditPackagePrice({ packageId: pack.id, currency: 'eur', amountCents: 450 })
+  const offer = await payvora.catalog.upsertOneTimePrice({ slug: 'm2m-export', name: 'M2M export', amountCents: 500, creditsGranted: 10 })
+  await payvora.catalog.upsertOneTimeCurrency({ offerId: offer.id, currency: 'eur', amountCents: 450, creditsGranted: 10 })
+  const synced = await payvora.catalog.syncAll()
+  assert.equal(synced.plans.includes(plan.id), true)
+  const prices = await payvora.catalog.listPlanPrices(plan.id)
+  const usdMonth = prices.find((price) => price.currency === 'usd' && price.interval === 'month')
+  const eurMonth = prices.find((price) => price.currency === 'eur' && price.interval === 'month')
+  assert.ok(usdMonth?.stripePriceId)
+  assert.ok(eurMonth?.stripePriceId)
+  assert.notEqual(usdMonth?.stripePriceId, eurMonth?.stripePriceId)
+  const listed = await payvora.catalog.listPublicPlans()
+  assert.ok(listed[0]?.currencies.includes('eur'))
+  await assert.rejects(() => payvora.checkout.createSubscription({ accountId: 'ws_gbp', planId: plan.id, billingInterval: 'month', currency: 'gbp', ...urls }), (error: PayvoraError) => error.code === 'CURRENCY_NOT_AVAILABLE')
+
+  const eurSession = await payvora.checkout.createSubscription({ accountId: 'ws_eur', planId: plan.id, billingInterval: 'month', currency: 'eur', ...urls })
+  await payvora.webhooks.handleEvent(stripe.completeCheckout(eurSession.id))
+  assert.equal((await payvora.accounts.get('ws_eur'))?.creditsBalance, 1000)
+
+  const subToken = stripe.grantSpt({ amountCap: 2500, currency: 'eur', profileId: 'profile_test' })
+  const subscribed = await payvora.purchases.paySubscription({ accountId: 'ws_spt', planId: plan.id, billingInterval: 'month', channel: 'spt', currency: 'eur', idempotencyKey: 'sub-spt', sharedPaymentToken: subToken })
+  assert.equal(subscribed.status, 'paid')
+  assert.equal((await payvora.accounts.get('ws_spt'))?.creditsBalance, 1000)
+  const subscriptionId = (await payvora.accounts.get('ws_spt'))?.stripeSubscriptionId
+  assert.ok(subscriptionId)
+  await payvora.webhooks.handleEvent(stripe.emitRenewal(subscriptionId!))
+  assert.equal((await payvora.accounts.get('ws_spt'))?.creditsBalance, 2000)
+  const subLogs = await payvora.admin.listPayments({ accountId: 'ws_spt', planId: plan.id })
+  assert.equal(subLogs.items.some((item: { type: string; channel: string }) => item.type === 'initial' && item.channel === 'spt'), true)
+  assert.equal(subLogs.items.some((item: { type: string; channel: string }) => item.type === 'renewal' && item.channel === 'invoice'), true)
+
+  const packToken = stripe.grantSpt({ amountCap: 450, currency: 'eur', profileId: 'profile_test' })
+  const packed = await payvora.purchases.payCreditPackage({ accountId: 'ws_spt', packageId: pack.id, channel: 'spt', currency: 'eur', idempotencyKey: 'pack-spt', sharedPaymentToken: packToken })
+  assert.equal(packed.status, 'paid')
+  assert.equal((await payvora.accounts.get('ws_spt'))?.creditsBalance, 2100)
+  stripe.armSptPending('pack-pending')
+  const pendingToken = stripe.grantSpt({ amountCap: 450, currency: 'eur', profileId: 'profile_test' })
+  await assert.rejects(() => payvora.purchases.payCreditPackage({ accountId: 'ws_spt', packageId: pack.id, channel: 'spt', currency: 'eur', idempotencyKey: 'pack-pending', sharedPaymentToken: pendingToken }), (error: PayvoraError) => error.code === 'PAYMENT_PENDING')
+  await assert.rejects(() => payvora.purchases.paySubscription({ accountId: 'ws_spt', planId: plan.id, billingInterval: 'month', channel: 'checkout', currency: 'eur', idempotencyKey: 'sub-conflict', ...urls }), (error: PayvoraError) => error.code === 'CHANNEL_CONFLICT')
+
+  const quote = await payvora.quotes.create({ oneTimePriceId: offer.id, currency: 'eur', input: {} })
+  const order = await payvora.orders.create({ quoteId: quote.id, idempotencyKey: 'once-spt' })
+  const onceToken = stripe.grantSpt({ amountCap: 450, currency: 'eur', profileId: 'profile_test' })
+  const paid = await payvora.orders.paySpt({ orderId: order.orderId, accessToken: order.accessToken!, sharedPaymentToken: onceToken, idempotencyKey: 'once-spt-pay' })
+  assert.equal(paid.result.oneTimePriceId, offer.id)
+  assert.equal(paid.result.slug, 'm2m-export')
+  const again = await payvora.orders.get({ orderId: order.orderId, accessToken: order.accessToken! })
+  assert.deepEqual(again.result, paid.result)
+  const receipt = await payvora.orders.receipt({ orderId: order.orderId, accessToken: order.accessToken! })
+  assert.equal(receipt.channel, 'spt')
+  assert.equal(receipt.amountMinor, 450)
+  const partial = await payvora.orders.requestRefund({ orderId: order.orderId, accessToken: order.accessToken!, amountMinor: 100, reason: 'partial' })
+  assert.equal(partial.paymentStatus, 'partially_refunded')
+  const refunds = await payvora.admin.listPayments({ oneTimePriceId: offer.id, type: 'refund' })
+  assert.equal(refunds.items[0]?.amountCents, -100)
+
+  const checkoutQuote = await payvora.quotes.create({ oneTimePriceId: offer.id, input: {} })
+  const checkoutOrder = await payvora.orders.create({ quoteId: checkoutQuote.id, idempotencyKey: 'once-checkout' })
+  const checkoutPay = await payvora.orders.payCheckout({ orderId: checkoutOrder.orderId, accessToken: checkoutOrder.accessToken!, idempotencyKey: 'once-checkout-pay', ...urls })
+  await payvora.webhooks.handleEvent(stripe.completeCheckout(checkoutPay.sessionId))
+  assert.equal((await payvora.orders.get({ orderId: checkoutOrder.orderId, accessToken: checkoutOrder.accessToken! })).fulfillmentStatus, 'succeeded')
+
+  const mppQuote = await payvora.quotes.create({ oneTimePriceId: offer.id, currency: 'usd', input: {} })
+  const mppOrder = await payvora.orders.create({ quoteId: mppQuote.id, idempotencyKey: 'once-mpp' })
+  const challenge = await payvora.orders.payMpp({ orderId: mppOrder.orderId, accessToken: mppOrder.accessToken! })
+  assert.equal(challenge.status, 402)
+  const credential = stripe.issueMppCredential(challenge.challengeId, challenge.amountMinor, challenge.currency, 'profile_test')
+  const mppPaid = await payvora.orders.payMpp({ orderId: mppOrder.orderId, accessToken: mppOrder.accessToken!, paymentCredential: credential, challengeId: challenge.challengeId })
+  assert.equal(mppPaid.status, 200)
+
+  const cancelQuote = await payvora.quotes.create({ oneTimePriceId: offer.id, input: {} })
+  const cancelOrder = await payvora.orders.create({ quoteId: cancelQuote.id, idempotencyKey: 'once-cancel' })
+  await payvora.orders.cancel({ orderId: cancelOrder.orderId, accessToken: cancelOrder.accessToken! })
+  await assert.rejects(() => payvora.orders.paySpt({ orderId: cancelOrder.orderId, accessToken: cancelOrder.accessToken!, sharedPaymentToken: 'spt', idempotencyKey: 'canceled' }), (error: PayvoraError) => error.code === 'ORDER_NOT_CANCELABLE')
+  await assert.rejects(() => payvora.orders.cancel({ orderId: order.orderId, accessToken: order.accessToken! }), (error: PayvoraError) => error.code === 'ORDER_NOT_CANCELABLE')
+
+  const handler = createPayvoraHandler({ payvora, authenticate: async (request) => request.headers.get('x-admin') ? { isAdmin: true, accountId: 'admin' } : { accountId: 'ws_spt', isOwner: true } })
+  const adminRefund = await handler(new Request('http://merchant.test/v1/admin/refunds', { method: 'POST', headers: { 'x-admin': '1' }, body: JSON.stringify({ orderId: order.orderId, amountMinor: 350 }) }))
+  assert.equal(adminRefund.status, 200)
+  const adminBody = await adminRefund.json()
+  assert.equal(adminBody.paymentStatus, 'refunded')
+  const seededHttp = await handler(new Request('http://merchant.test/v1/admin/catalog/sync', { method: 'POST', headers: { 'x-admin': '1' } }))
+  assert.equal(seededHttp.status, 200)
+  const mcp = createMcpServer(payvora)
+  const rejected = await mcp.handle({ id: 9, method: 'tools/call', params: { name: 'pay_order', arguments: { orderId: 'ord', accessToken: 'tok', successUrl: 'https://app.test/ok', cancelUrl: 'https://app.test/no', idempotencyKey: 'mcp', sharedPaymentToken: 'secret' } } }) as { error?: { data?: { code?: string } } }
+  assert.equal(rejected.error?.data?.code, 'FEATURE_NOT_AVAILABLE')
+  const plansTool = await mcp.handle({ id: 10, method: 'tools/call', params: { name: 'list_plans', arguments: {} } }) as { result?: { content?: Array<{ text?: string }> } }
+  assert.match(plansTool.result?.content?.[0]?.text ?? '', /eur/)
+  const llms = await payvora.discovery.merchantLlms()
+  assert.match(llms, /m2m-export/)
+  assert.match(llms, /planId/)
+  const pendingPurchase = await payvora.store.findOpenPurchase('ws_spt')
+  assert.ok(pendingPurchase?.paymentIntentId)
+  await payvora.webhooks.handleEvent({ id: 'evt_pack_paid', type: 'payment_intent.succeeded', data: { object: { id: pendingPurchase.paymentIntentId } } })
+  assert.equal((await payvora.accounts.get('ws_spt'))?.creditsBalance, 2200)
+  await payvora.store.updatePurchase(pendingPurchase.id, { state: 'processing' })
+  await payvora.webhooks.handleEvent({ id: 'evt_pack_paid_retry', type: 'payment_intent.succeeded', data: { object: { id: pendingPurchase.paymentIntentId } } })
+  assert.equal((await payvora.accounts.get('ws_spt'))?.creditsBalance, 2200)
+  const packLogs = await payvora.admin.listPayments({ accountId: 'ws_spt', packageId: pack.id, type: 'credit_package' })
+  assert.equal(packLogs.items.filter((item: { providerObjectId?: string | null }) => item.providerObjectId === pendingPurchase.paymentIntentId).length, 1)
+
+  const recoverToken = stripe.grantSpt({ amountCap: 2500, currency: 'eur', profileId: 'profile_test' })
+  await payvora.purchases.paySubscription({ accountId: 'ws_recover', planId: plan.id, billingInterval: 'month', channel: 'spt', currency: 'eur', idempotencyKey: 'recover-sub', sharedPaymentToken: recoverToken })
+  stripe.armSptPending('recover-pack')
+  const recoverPackToken = stripe.grantSpt({ amountCap: 450, currency: 'eur', profileId: 'profile_test' })
+  await assert.rejects(() => payvora.purchases.payCreditPackage({ accountId: 'ws_recover', packageId: pack.id, channel: 'spt', currency: 'eur', idempotencyKey: 'recover-pack', sharedPaymentToken: recoverPackToken }), (error: PayvoraError) => error.code === 'PAYMENT_PENDING')
+  const stuck = await payvora.store.findOpenPurchase('ws_recover')
+  assert.ok(stuck?.paymentIntentId)
+  const stuckIntent = stripe.paymentIntents.get(stuck.paymentIntentId)
+  assert.ok(stuckIntent)
+  stuckIntent.status = 'succeeded'
+  await payvora.store.db.run('UPDATE payvora_purchases SET updated_at=? WHERE id=?', ['2000-01-01T00:00:00.000Z', stuck.id])
+  const recovered = await payvora.reconcile({ dryRun: false })
+  assert.equal(recovered.recoveredPurchases.includes(stuck.id), true)
+  assert.equal((await payvora.accounts.get('ws_recover'))?.creditsBalance, 1100)
+
+  const mppPack = await payvora.purchases.payCreditPackage({ accountId: 'ws_eur', packageId: pack.id, channel: 'mpp', currency: 'eur', idempotencyKey: 'pack-mpp' })
+  assert.equal(mppPack.status, 402)
+  const packCredential = stripe.issueMppCredential(mppPack.challengeId, mppPack.amountMinor, mppPack.currency, 'profile_test')
+  const mppPackPaid = await payvora.purchases.payCreditPackage({ accountId: 'ws_eur', packageId: pack.id, channel: 'mpp', currency: 'eur', idempotencyKey: 'pack-mpp', paymentCredential: packCredential, challengeId: mppPack.challengeId })
+  assert.equal(mppPackPaid.status, 200)
+  assert.equal((await payvora.accounts.get('ws_eur'))?.creditsBalance, 1100)
+  await payvora.catalog.upsertOneTimeCurrency({ offerId: offer.id, currency: 'eur', amountCents: 450, creditsGranted: 25 })
+  const accountQuote = await payvora.quotes.create({ oneTimePriceId: offer.id, currency: 'eur', accountId: 'ws_catalog', input: {} })
+  const accountOrder = await payvora.orders.create({ quoteId: accountQuote.id, idempotencyKey: 'once-account' })
+  const accountToken = stripe.grantSpt({ amountCap: 450, currency: 'eur', profileId: 'profile_test' })
+  await payvora.orders.paySpt({ orderId: accountOrder.orderId, accessToken: accountOrder.accessToken!, sharedPaymentToken: accountToken, idempotencyKey: 'once-account-pay' })
+  assert.equal((await payvora.accounts.get('ws_catalog'))?.creditsBalance, 25)
+  const onceSession = await payvora.checkout.createOneTime({ accountId: 'ws_eur', priceId: offer.id, currency: 'eur', ...urls })
+  await payvora.webhooks.handleEvent(stripe.completeCheckout(onceSession.id))
+  assert.equal((await payvora.accounts.get('ws_eur'))?.creditsBalance, 1125)
+
+  const starter = await seedStarterCatalog(payvora)
+  assert.ok(starter.planId)
+  assert.ok(starter.synced?.oneTime.length)
+  assert.equal((await payvora.services.list()).some((service) => service.id === 'starter-document'), true)
+  await payvora.close()
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'payvora-catalog-'))
+  const seededCli = await catalogCommand('seed', { PAYVORA_DATABASE_URL: `sqlite:${dir}/payvora.sqlite`, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }, undefined, { starter: true })
+  assert.equal(seededCli !== null && typeof seededCli === 'object' && 'planId' in seededCli, true)
+  rmSync(dir, { recursive: true, force: true })
 })

@@ -1,5 +1,6 @@
 import { isPayvoraError, PayvoraError } from '../errors.js'
 import { createId } from '../ids.js'
+import { seedStarterCatalog } from '../server/seed.js'
 import type { Payvora } from '../server/payvora.js'
 
 export interface AuthenticatedPrincipal {
@@ -57,7 +58,7 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
     return json(await payvora.webhooks.handleRaw(typeof body === 'string' ? body : JSON.stringify(body), signature))
   }
   if (method === 'POST' && path === '/v1/discounts/validate') return json(await payvora.discounts.validate(body))
-  if (method === 'POST' && path === '/v1/quotes') return json(await payvora.quotes.create(body), 201)
+  if (method === 'POST' && path === '/v1/quotes') return json(await payvora.quotes.create(await quoteInput(options, request, body)), 201)
   if (method === 'POST' && path === '/v1/orders') {
     const idempotencyKey = request.headers.get('idempotency-key') ?? body.idempotencyKey
     if (!idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'Idempotency-Key' })
@@ -84,8 +85,12 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
   }
   const orderRefund = match(path, '/v1/orders/:orderId/refund-request')
   if (method === 'POST' && orderRefund) {
-    return json(await payvora.orders.requestRefund({ orderId: orderRefund.orderId, accessToken: bearer(request), reason: body.reason }), 202, undefined, true)
+    return json(await payvora.orders.requestRefund({ orderId: orderRefund.orderId, accessToken: bearer(request), reason: body.reason, amountMinor: body.amountMinor }), 202, undefined, true)
   }
+  const orderCancel = match(path, '/v1/orders/:orderId/cancel')
+  if (method === 'POST' && orderCancel) return json(await payvora.orders.cancel({ orderId: orderCancel.orderId, accessToken: bearer(request) }), 200, undefined, true)
+  const orderReceipt = match(path, '/v1/orders/:orderId/receipt')
+  if (method === 'GET' && orderReceipt) return json(await payvora.orders.receipt({ orderId: orderReceipt.orderId, accessToken: bearer(request) }), 200, undefined, true)
   const order = match(path, '/v1/orders/:orderId')
   if (method === 'GET' && order) return json(publicOrder(await payvora.orders.get({ orderId: order.orderId, accessToken: bearer(request) })), 200, undefined, true)
 
@@ -103,6 +108,20 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
   if (method === 'PATCH' && settings) {
     if (settings.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
     return json(await payvora.accounts.updateSettings({ accountId: settings.accountId, autoPurchaseExtraCredits: Boolean(body.autoPurchaseExtraCredits) }))
+  }
+  const packPurchase = match(path, '/v1/accounts/:accountId/purchases/credit-package')
+  if (method === 'POST' && packPurchase) {
+    if (packPurchase.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    const idempotencyKey = request.headers.get('idempotency-key') ?? body.idempotencyKey
+    if (!idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'Idempotency-Key' })
+    return purchaseResponse(await payvora.purchases.payCreditPackage({ ...body, accountId: principal.accountId, idempotencyKey }))
+  }
+  const planPurchase = match(path, '/v1/accounts/:accountId/purchases/subscription')
+  if (method === 'POST' && planPurchase) {
+    if (planPurchase.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    const idempotencyKey = request.headers.get('idempotency-key') ?? body.idempotencyKey
+    if (!idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'Idempotency-Key' })
+    return purchaseResponse(await payvora.purchases.paySubscription({ ...body, accountId: principal.accountId, idempotencyKey }))
   }
   if (method === 'POST' && path === '/v1/checkout/subscription') return json(await payvora.checkout.createSubscription({ ...body, accountId: principal.accountId, idempotencyKey: request.headers.get('idempotency-key') ?? body.idempotencyKey }), 201)
   if (method === 'POST' && path === '/v1/checkout/credit-package') return json(await payvora.checkout.createCreditPackage({ ...body, accountId: principal.accountId }), 201)
@@ -129,9 +148,36 @@ async function adminRoute(options: PayvoraHandlerOptions, request: Request, path
   const redemptions = match(path, '/v1/admin/discounts/:discountId/redemptions')
   if (method === 'GET' && redemptions) return json(await payvora.discounts.listRedemptions(redemptions.discountId, page))
   if (method === 'GET' && path === '/v1/admin/accounts') return json(await payvora.admin.listAccounts(page))
-  if (method === 'GET' && path === '/v1/admin/payments') return json(await payvora.admin.listPayments({ ...page, accountId: new URL(request.url).searchParams.get('accountId') ?? undefined }))
+  if (method === 'GET' && path === '/v1/admin/payments') {
+    const params = new URL(request.url).searchParams
+    return json(await payvora.admin.listPayments({ ...page, accountId: params.get('accountId') ?? undefined, planId: params.get('planId') ?? undefined, packageId: params.get('packageId') ?? undefined, oneTimePriceId: params.get('oneTimePriceId') ?? undefined, type: params.get('type') ?? undefined, from: params.get('from') ?? undefined, to: params.get('to') ?? undefined }))
+  }
   if (method === 'GET' && path === '/v1/admin/audit') return json(await payvora.admin.listAudit({ ...page, accountId: new URL(request.url).searchParams.get('accountId') ?? undefined }))
   if (method === 'POST' && path === '/v1/admin/credits/grant') return json(await payvora.admin.grantCredits(body))
+  if (method === 'POST' && path === '/v1/admin/refunds') return json(await payvora.admin.refund(body))
+  if (method === 'POST' && path === '/v1/admin/catalog/plans') return json(await payvora.catalog.upsertPlan(body), 201)
+  const planPrice = match(path, '/v1/admin/catalog/plans/:planId/prices')
+  if (method === 'POST' && planPrice) return json(await payvora.catalog.upsertPlanPrice({ ...body, planId: planPrice.planId }), 201)
+  const planSync = match(path, '/v1/admin/catalog/plans/:planId/sync')
+  if (method === 'POST' && planSync) return json(await payvora.catalog.syncPlan(planSync.planId))
+  const planOff = match(path, '/v1/admin/catalog/plans/:planId/deactivate')
+  if (method === 'POST' && planOff) return json(await payvora.catalog.deactivatePlan(planOff.planId))
+  if (method === 'POST' && path === '/v1/admin/catalog/packages') return json(await payvora.catalog.upsertCreditPackage(body), 201)
+  const packPrice = match(path, '/v1/admin/catalog/packages/:packageId/prices')
+  if (method === 'POST' && packPrice) return json(await payvora.catalog.upsertCreditPackagePrice({ ...body, packageId: packPrice.packageId }), 201)
+  const packSync = match(path, '/v1/admin/catalog/packages/:packageId/sync')
+  if (method === 'POST' && packSync) return json(await payvora.catalog.syncCreditPackage(packSync.packageId))
+  const packOff = match(path, '/v1/admin/catalog/packages/:packageId/deactivate')
+  if (method === 'POST' && packOff) return json(await payvora.catalog.deactivateCreditPackage(packOff.packageId))
+  if (method === 'POST' && path === '/v1/admin/catalog/one-time') return json(await payvora.catalog.upsertOneTimePrice(body), 201)
+  const oncePrice = match(path, '/v1/admin/catalog/one-time/:offerId/prices')
+  if (method === 'POST' && oncePrice) return json(await payvora.catalog.upsertOneTimeCurrency({ ...body, offerId: oncePrice.offerId }), 201)
+  const onceSync = match(path, '/v1/admin/catalog/one-time/:offerId/sync')
+  if (method === 'POST' && onceSync) return json(await payvora.catalog.syncOneTimePrice(onceSync.offerId))
+  const onceOff = match(path, '/v1/admin/catalog/one-time/:offerId/deactivate')
+  if (method === 'POST' && onceOff) return json(await payvora.catalog.deactivateOneTime(onceOff.offerId))
+  if (method === 'POST' && path === '/v1/admin/catalog/sync') return json(await payvora.catalog.syncAll())
+  if (method === 'POST' && path === '/v1/admin/catalog/seed') return json(await seedStarterCatalog(payvora))
   throw new PayvoraError('INVALID_INPUT', { path, method }, 'Route not found')
 }
 
@@ -172,6 +218,24 @@ async function payMpp(payvora: Payvora, request: Request, orderId: string, body:
     return json(result, 402, undefined, true, { 'www-authenticate': authenticate })
   }
   return json(result, result.status, undefined, true)
+}
+
+async function quoteInput(options: PayvoraHandlerOptions, request: Request, body: any) {
+  const { accountId: ignored, ...rest } = body ?? {}
+  void ignored
+  const hasAuth = Boolean(request.headers.get('authorization'))
+  if (!hasAuth || !options.authenticate) return rest
+  const principal = await options.authenticate(request)
+  const accountId = principal?.accountId && (principal.isOwner || principal.isAdmin) ? principal.accountId : undefined
+  return { ...rest, accountId }
+}
+
+function purchaseResponse(result: any): Response {
+  if (result?.status === 402) {
+    const authenticate = `Payment method="stripe", intent="charge", amount="${result.amountMinor}", currency="${result.currency}", profile="${result.profileId}", challenge="${result.challengeId}"`
+    return json(result, 402, undefined, true, { 'www-authenticate': authenticate })
+  }
+  return json(result, result?.status === 200 ? 200 : 201, undefined, true)
 }
 
 function bearer(request: Request): string {
