@@ -193,11 +193,34 @@ export class RealStripe implements StripePort {
     await this.request('POST', `/subscription_schedules/${scheduleId}/release`, {})
   }
 
+  /**
+   * Reads a Shared Payment Granted Token before confirm.
+   * Path pinned to GET /v1/shared_payment_granted_tokens/:id. Revalidate before a live release.
+   */
   async verifySpt(token: string): Promise<SptRecord> {
-    return { token, amountCap: Number.MAX_SAFE_INTEGER, currency: 'unknown', profileId: 'stripe', expiresAt: null, used: false }
+    const body = await this.request('GET', `/shared_payment_granted_tokens/${encodeURIComponent(token)}`)
+    const amountCap = Number(body.amount ?? body.max_amount)
+    const currency = typeof body.currency === 'string' ? body.currency.toLowerCase() : ''
+    if (!Number.isFinite(amountCap) || amountCap < 0 || !currency) throw new PayvoraError('TOKEN_INVALID')
+    const expiresAt = body.expires_at == null ? null : new Date(Number(body.expires_at) * 1000).toISOString()
+    if (expiresAt && Date.parse(expiresAt) <= Date.now()) throw new PayvoraError('TOKEN_EXPIRED')
+    const used = Boolean(body.used) || body.status === 'used' || body.status === 'consumed'
+    if (used) throw new PayvoraError('TOKEN_INVALID', { reason: 'used' })
+    const profileId = String(body.business_profile ?? body.profile ?? '')
+    if (!profileId) throw new PayvoraError('TOKEN_INVALID', { reason: 'profile' })
+    return { token, amountCap, currency, profileId, expiresAt, used: false }
+  }
+
+  async retrievePaymentIntent(paymentIntentId: string): Promise<PaymentIntentResult> {
+    const intent = await this.request('GET', `/payment_intents/${encodeURIComponent(paymentIntentId)}`)
+    return { id: intent.id, status: mapIntentStatus(intent.status), amount: Number(intent.amount), currency: String(intent.currency ?? '') }
   }
 
   async confirmSptPayment(input: { token: string; amount: number; currency: string; idempotencyKey: string; metadata: Record<string, string> }): Promise<PaymentIntentResult> {
+    const record = await this.verifySpt(input.token)
+    if (record.currency !== input.currency.toLowerCase()) throw new PayvoraError('TOKEN_INVALID', { reason: 'currency' })
+    if (record.amountCap < input.amount) throw new PayvoraError('SPT_AMOUNT_EXCEEDED')
+    if (input.metadata.profileId && record.profileId !== input.metadata.profileId) throw new PayvoraError('TOKEN_INVALID', { reason: 'profile' })
     const intent = await this.request('POST', '/payment_intents', {
       amount: input.amount,
       currency: input.currency,

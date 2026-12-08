@@ -5,6 +5,6 @@
 3. Register the Stripe webhook on the raw body at `/internal/webhooks/stripe`.
 4. Keep `PAYVORA_LIVE_AUTHORIZED` false until a human approves live charges.
 5. Enable `spt` or `mpp` only after the Stripe account is ready. MPP also needs a business profile id.
-6. Schedule `payvora reconcile --apply` so due downgrades land and `attempting` attempts with no PaymentIntent expire after 15 minutes, including their Checkout sessions. `processing` attempts stay open.
+6. Schedule `payvora reconcile --apply` so due downgrades land and `attempting` attempts with no PaymentIntent expire after 15 minutes, including their Checkout sessions. A `processing` attempt is settled or released when Stripe reports a terminal PaymentIntent.
 7. Do not add a guest cancel route. Do not put payment secrets in MCP tools.
 8. Confirm capabilities in `docs/agents/capabilities.json` before claiming a feature is tested.

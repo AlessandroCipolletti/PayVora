@@ -91,10 +91,17 @@
     "testScenario": "tested",
     "recipesCi": "tested",
     "openapiRoutes": "tested",
+    "paymentIntentWebhook": "tested",
+    "processingRecovery": "tested",
+    "sptVerifyMocked": "tested",
+    "creditRowLock": "tested",
+    "jobLease": "tested",
+    "disputeWebhook": "tested",
+    "paymentLogJoinKeys": "tested",
     "liveStripeNetwork": "unsupported",
     "hostedControlPlane": "unsupported",
     "payerWalletIssuance": "unsupported",
     "cryptoPayments": "unsupported"
   },
-  "notes": "Live Stripe network calls and live MPP eligibility are not claimed. FakeStripe plus a mocked Stripe HTTP client are what the tests run. MySQL is supported via optional mysql2; live MySQL round-trips run when PAYVORA_MYSQL_URL is set. reconcile --apply expires attempting attempts older than 15 minutes that have no PaymentIntent, and expires the Stripe Checkout Session. A processing attempt is reported and left in place. Payvora does not depend on Filevora. A host may install both packages and share a database URL because table prefixes differ."
+  "notes": "Live Stripe network calls and live MPP eligibility are not claimed. FakeStripe plus a mocked Stripe HTTP client are what the tests run. MySQL is supported via optional mysql2; live MySQL round-trips run when PAYVORA_MYSQL_URL is set. reconcile --apply expires attempting attempts older than 15 minutes that have no PaymentIntent, and expires the Stripe Checkout Session. A processing attempt with a PaymentIntent is retrieved: a succeeded intent settles the order, a terminal failure releases the channel, and a still-processing intent is reported. Payvora does not depend on Filevora. A host may install both packages and share a database URL because table prefixes differ."
 }

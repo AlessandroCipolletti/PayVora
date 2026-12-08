@@ -118,6 +118,10 @@ function mapPayment(row: any) {
     amountCents: Number(row.amount_cents),
     currency: row.currency,
     providerObjectId: row.provider_object_id,
+    planId: row.plan_id ?? null,
+    packageId: row.package_id ?? null,
+    oneTimePriceId: row.one_time_price_id ?? null,
+    channel: row.channel ?? null,
     metadata: row.metadata_json ? JSON.parse(row.metadata_json) : null,
     createdAt: row.created_at,
   }
@@ -307,8 +311,53 @@ export class PayvoraStore {
     if (version < 3) {
       await this.addColumn('payvora_payment_attempts', 'checkout_url', 'TEXT')
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [3, this.iso()])
+      version = 3
     }
+    if (version < 4) {
+      await this.addColumn('payvora_jobs', 'lease_until', 'TEXT')
+      await this.addColumn('payvora_jobs', 'lease_owner', 'TEXT')
+      await this.addColumn('payvora_jobs', 'attempt_token', 'INTEGER NOT NULL DEFAULT 0')
+      await this.addColumn('payvora_orders', 'dispute_status', 'TEXT')
+      await this.addColumn('payvora_payment_logs', 'plan_id', 'TEXT')
+      await this.addColumn('payvora_payment_logs', 'package_id', 'TEXT')
+      await this.addColumn('payvora_payment_logs', 'one_time_price_id', 'TEXT')
+      await this.addColumn('payvora_payment_logs', 'channel', 'TEXT')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [4, this.iso()])
+    }
+    await this.backfillPaymentLogKeys()
     this.migrated = true
+  }
+
+  private jsonText(path: string): string {
+    if (this.db.dialect === 'postgres') return `(metadata_json::json->>'${path}')`
+    if (this.db.dialect === 'mysql') return `JSON_UNQUOTE(JSON_EXTRACT(metadata_json, '$.${path}'))`
+    return `json_extract(metadata_json, '$.${path}')`
+  }
+
+  private async backfillPaymentLogKeys(): Promise<void> {
+    const plan = this.jsonText('planId')
+    const pack = this.jsonText('packageId')
+    const price = this.jsonText('priceId')
+    const channelFromType = this.db.dialect === 'postgres' ? `substring(type from 7)` : `substr(type, 7)`
+    await this.db.run(
+      `UPDATE payvora_payment_logs SET plan_id = ${plan} WHERE plan_id IS NULL AND metadata_json IS NOT NULL AND ${plan} IS NOT NULL`,
+    )
+    await this.db.run(
+      `UPDATE payvora_payment_logs SET package_id = ${pack} WHERE package_id IS NULL AND metadata_json IS NOT NULL AND ${pack} IS NOT NULL`,
+    )
+    await this.db.run(
+      `UPDATE payvora_payment_logs SET one_time_price_id = ${price} WHERE one_time_price_id IS NULL AND metadata_json IS NOT NULL AND ${price} IS NOT NULL`,
+    )
+    await this.db.run(
+      `UPDATE payvora_payment_logs SET channel = CASE
+         WHEN type LIKE 'order_%' THEN ${channelFromType}
+         WHEN type = 'auto_top_up' THEN 'auto_top_up'
+         WHEN type IN ('initial', 'credit_package', 'one_time') THEN 'checkout'
+         WHEN type IN ('renewal', 'upgrade') THEN 'invoice'
+         ELSE channel
+       END
+       WHERE channel IS NULL AND type IS NOT NULL`,
+    )
   }
 
   private async addColumn(table: string, column: string, type: string): Promise<void> {
@@ -580,10 +629,15 @@ export class PayvoraStore {
     return (await this.getLedger(input.idempotencyKey))!
   }
 
-  async insertPayment(input: { accountId?: string | null; orderId?: string | null; type: string; amountCents: number; currency: string; providerObjectId?: string | null; metadata?: Record<string, unknown> }): Promise<void> {
+  async lockAccount(accountId: string): Promise<void> {
+    if (this.db.dialect === 'sqlite') return
+    await this.db.get('SELECT account_id FROM payvora_accounts WHERE account_id=? FOR UPDATE', [accountId])
+  }
+
+  async insertPayment(input: { accountId?: string | null; orderId?: string | null; type: string; amountCents: number; currency: string; providerObjectId?: string | null; metadata?: Record<string, unknown>; planId?: string | null; packageId?: string | null; oneTimePriceId?: string | null; channel?: string | null }): Promise<void> {
     await this.db.run(
-      `INSERT INTO payvora_payment_logs (id, account_id, order_id, type, amount_cents, currency, provider_object_id, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [createId('pay'), input.accountId ?? null, input.orderId ?? null, input.type, input.amountCents, input.currency, input.providerObjectId ?? null, input.metadata ? JSON.stringify(input.metadata) : null, this.iso()],
+      `INSERT INTO payvora_payment_logs (id, account_id, order_id, type, amount_cents, currency, provider_object_id, metadata_json, plan_id, package_id, one_time_price_id, channel, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [createId('pay'), input.accountId ?? null, input.orderId ?? null, input.type, input.amountCents, input.currency, input.providerObjectId ?? null, input.metadata ? JSON.stringify(input.metadata) : null, input.planId ?? null, input.packageId ?? null, input.oneTimePriceId ?? null, input.channel ?? null, this.iso()],
     )
   }
 
@@ -829,6 +883,7 @@ export class PayvoraStore {
       orderStatus: 'order_status',
       result: 'result_json',
       refundedMinor: 'refunded_minor',
+      disputeStatus: 'dispute_status',
     }
     const sets: string[] = []
     const values: unknown[] = []
@@ -926,16 +981,29 @@ export class PayvoraStore {
     await this.db.run('INSERT INTO payvora_jobs (id, order_id, status, attempts, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)', [createId('job'), orderId, 'queued', ts, ts])
   }
 
-  async claimJob(): Promise<any | null> {
+  async claimJob(leaseMs = 60_000): Promise<any | null> {
+    const now = this.iso()
+    await this.db.run(
+      `UPDATE payvora_jobs SET status='queued', lease_until=NULL, lease_owner=NULL WHERE status='running' AND lease_until IS NOT NULL AND lease_until <= ?`,
+      [now],
+    )
     const row = await this.db.get<any>(`SELECT * FROM payvora_jobs WHERE status='queued' ORDER BY created_at LIMIT 1`)
     if (!row) return null
-    const updated = await this.db.run(`UPDATE payvora_jobs SET status='running', attempts=attempts+1, updated_at=? WHERE id=? AND status='queued'`, [this.iso(), row.id])
-    if (updated.changes !== 1) return this.claimJob()
-    return { id: row.id, orderId: row.order_id, status: 'running', attempts: Number(row.attempts) + 1 }
+    const token = Number(row.attempt_token ?? 0) + 1
+    const leaseUntil = new Date(this.clock().getTime() + leaseMs).toISOString()
+    const updated = await this.db.run(
+      `UPDATE payvora_jobs SET status='running', attempts=attempts+1, lease_until=?, lease_owner=?, attempt_token=?, updated_at=? WHERE id=? AND status='queued'`,
+      [leaseUntil, createId('wrk'), token, now, row.id],
+    )
+    if (updated.changes !== 1) return this.claimJob(leaseMs)
+    return { id: row.id, orderId: row.order_id, status: 'running', attempts: Number(row.attempts) + 1, attemptToken: token }
   }
 
-  async updateJob(id: string, status: string, lastError?: string): Promise<void> {
-    await this.db.run('UPDATE payvora_jobs SET status=?, last_error=?, updated_at=? WHERE id=?', [status, lastError ?? null, this.iso(), id])
+  async updateJob(id: string, status: string, lastError?: string, attemptToken?: number): Promise<boolean> {
+    const updated = attemptToken == null
+      ? await this.db.run('UPDATE payvora_jobs SET status=?, last_error=?, lease_until=NULL, updated_at=? WHERE id=?', [status, lastError ?? null, this.iso(), id])
+      : await this.db.run('UPDATE payvora_jobs SET status=?, last_error=?, lease_until=NULL, updated_at=? WHERE id=? AND attempt_token=?', [status, lastError ?? null, this.iso(), id, attemptToken])
+    return updated.changes === 1
   }
 
   async countStaleAttempts(olderThanIso: string): Promise<any[]> {
@@ -943,6 +1011,19 @@ export class PayvoraStore {
       `SELECT id, order_id, channel, state, updated_at, checkout_session_id FROM payvora_payment_attempts WHERE state IN ('attempting', 'processing') AND updated_at <= ?`,
       [olderThanIso],
     )
+  }
+
+  async findAttemptByPaymentIntent(paymentIntentId: string): Promise<any | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_payment_attempts WHERE stripe_payment_intent_id=? ORDER BY created_at DESC LIMIT 1', [paymentIntentId])
+    return row ? mapAttempt(row) : null
+  }
+
+  async listAttemptsWithIntent(olderThanIso: string): Promise<any[]> {
+    const rows = await this.db.all<any>(
+      `SELECT * FROM payvora_payment_attempts WHERE state IN ('attempting', 'processing') AND stripe_payment_intent_id IS NOT NULL AND updated_at <= ?`,
+      [olderThanIso],
+    )
+    return rows.map(mapAttempt)
   }
 
   async expireStaleAttempts(olderThanIso: string): Promise<string[]> {
@@ -1011,6 +1092,7 @@ function mapOrder(row: any) {
     currency: row.currency,
     result: row.result_json ? JSON.parse(row.result_json) : null,
     refundedMinor: Number(row.refunded_minor ?? 0),
+    disputeStatus: row.dispute_status ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }

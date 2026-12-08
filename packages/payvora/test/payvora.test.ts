@@ -245,8 +245,8 @@ test('phase 2 discounts, schedules, and admin http', async () => {
   const openapiBody = await openapi.json()
   assert.ok(openapiBody.paths['/v1/admin/discounts'].get)
   assert.ok(openapiBody.paths['/v1/admin/discounts'].post)
-  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 3/3')
-  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 3)
+  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 4/4')
+  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 4)
   void expired
   void capped
   await payvora.close()
@@ -732,6 +732,13 @@ test('SPT and MPP charge once across retries, conflicts, and HTTP', async () => 
   assert.equal(processingReport.expiredAttempts.includes((await conflicted.payvora.store.listAttempts(processingOrder.orderId))[0]?.id), false)
   assert.equal((await conflicted.payvora.store.listAttempts(processingOrder.orderId))[0]?.state, 'processing')
   await assert.rejects(() => conflicted.payvora.orders.payMpp({ orderId: processingOrder.orderId, accessToken: processingOrder.accessToken! }), (error: PayvoraError) => error.code === 'CHANNEL_CONFLICT')
+  const processingAttempt = (await conflicted.payvora.store.listAttempts(processingOrder.orderId))[0]
+  const processingIntent = conflicted.stripe.paymentIntents.get(processingAttempt.paymentIntentId)
+  if (!processingIntent) throw new Error('missing processing intent')
+  processingIntent.status = 'succeeded'
+  const settledReport = await conflicted.payvora.reconcile({ dryRun: false })
+  assert.equal(settledReport.recoveredAttempts.includes(processingAttempt.id), true)
+  assert.equal((await conflicted.payvora.orders.get({ orderId: processingOrder.orderId, accessToken: processingOrder.accessToken! })).paymentStatus, 'paid')
   await conflicted.payvora.close()
 
   const checkoutOnly = await createTestPayvora({ channels: ['checkout'] })
@@ -1072,4 +1079,118 @@ test('phase 5 agent surfaces', async () => {
   assert.deepEqual(configSchema.properties.stripe.properties.channels.items.enum, ['checkout', 'spt', 'mpp'])
   const recipes = spawnSync(process.execPath, ['--experimental-strip-types', 'scripts/recipes.ts'], { cwd: root, encoding: 'utf8' })
   assert.equal(recipes.status, 0, recipes.stderr || recipes.stdout)
+})
+
+test('reliability webhooks, spt verify, leases, and disputes', async () => {
+  const { payvora, stripe } = await createTestPayvora()
+  await payvora.registerService({
+    id: 'doc',
+    version: '1.0',
+    description: 'Document',
+    inputSchema: { type: 'object', additionalProperties: true },
+    pricing: { type: 'fixed', amountMinor: 500, currency: 'usd' },
+    fulfillment: { mode: 'sync', handler: async () => ({ ok: true }) },
+  })
+  const quote = await payvora.quotes.create({ serviceId: 'doc', input: { name: 'webhook' } })
+  const order = await payvora.orders.create({ quoteId: quote.id, idempotencyKey: 'pi-webhook' })
+  stripe.armSptPending('pi-webhook-key')
+  const token = stripe.grantSpt({ amountCap: 500, currency: 'usd', profileId: 'profile_test' })
+  await assert.rejects(() => payvora.orders.paySpt({ orderId: order.orderId, accessToken: order.accessToken!, sharedPaymentToken: token, idempotencyKey: 'pi-webhook-key' }), (error: PayvoraError) => error.code === 'PAYMENT_PENDING')
+  const attempt = (await payvora.store.listAttempts(order.orderId))[0]
+  await payvora.webhooks.handleEvent({ id: 'evt_pi_pending', type: 'payment_intent.processing', data: { object: { id: attempt.paymentIntentId, metadata: { orderId: order.orderId } } } })
+  assert.equal((await payvora.store.listAttempts(order.orderId))[0]?.state, 'processing')
+  await payvora.webhooks.handleEvent({ id: 'evt_pi_paid', type: 'payment_intent.succeeded', data: { object: { id: attempt.paymentIntentId, metadata: { orderId: order.orderId } } } })
+  const paid = await payvora.orders.get({ orderId: order.orderId, accessToken: order.accessToken! })
+  assert.equal(paid.paymentStatus, 'paid')
+  assert.equal(paid.orderStatus, 'fulfilled')
+  const replay = await payvora.webhooks.handleEvent({ id: 'evt_pi_paid', type: 'payment_intent.succeeded', data: { object: { id: attempt.paymentIntentId } } })
+  assert.equal(replay.duplicate, true)
+  await payvora.webhooks.handleEvent({ id: 'evt_pi_orphan', type: 'payment_intent.succeeded', data: { object: { id: 'pi_unknown' } } })
+  const logged = await payvora.store.db.get<{ channel: string | null; type: string }>('SELECT channel, type FROM payvora_payment_logs WHERE order_id=?', [order.orderId])
+  assert.equal(logged?.type, 'order_spt')
+  assert.equal(logged?.channel, 'spt')
+
+  const failedQuote = await payvora.quotes.create({ serviceId: 'doc', input: { name: 'failed-pi' } })
+  const failedOrder = await payvora.orders.create({ quoteId: failedQuote.id, idempotencyKey: 'pi-failed' })
+  stripe.armSptPending('pi-failed-key')
+  const failedToken = stripe.grantSpt({ amountCap: 500, currency: 'usd', profileId: 'profile_test' })
+  await assert.rejects(() => payvora.orders.paySpt({ orderId: failedOrder.orderId, accessToken: failedOrder.accessToken!, sharedPaymentToken: failedToken, idempotencyKey: 'pi-failed-key' }), (error: PayvoraError) => error.code === 'PAYMENT_PENDING')
+  const failedAttempt = (await payvora.store.listAttempts(failedOrder.orderId))[0]
+  await payvora.webhooks.handleEvent({ id: 'evt_pi_failed', type: 'payment_intent.payment_failed', data: { object: { id: failedAttempt.paymentIntentId } } })
+  assert.equal((await payvora.store.listAttempts(failedOrder.orderId))[0]?.state, 'failed')
+  const cancelQuote = await payvora.quotes.create({ serviceId: 'doc', input: { name: 'cancel-pi' } })
+  const cancelOrder = await payvora.orders.create({ quoteId: cancelQuote.id, idempotencyKey: 'pi-cancel' })
+  stripe.armSptPending('pi-cancel-key')
+  const cancelToken = stripe.grantSpt({ amountCap: 500, currency: 'usd', profileId: 'profile_test' })
+  await assert.rejects(() => payvora.orders.paySpt({ orderId: cancelOrder.orderId, accessToken: cancelOrder.accessToken!, sharedPaymentToken: cancelToken, idempotencyKey: 'pi-cancel-key' }), (error: PayvoraError) => error.code === 'PAYMENT_PENDING')
+  const cancelAttempt = (await payvora.store.listAttempts(cancelOrder.orderId))[0]
+  await payvora.webhooks.handleEvent({ id: 'evt_pi_canceled', type: 'payment_intent.canceled', data: { object: { id: cancelAttempt.paymentIntentId } } })
+  assert.equal((await payvora.store.listAttempts(cancelOrder.orderId))[0]?.state, 'canceled')
+  const checkout = await payvora.orders.payCheckout({ orderId: failedOrder.orderId, accessToken: failedOrder.accessToken!, ...urls, idempotencyKey: 'after-fail' })
+  assert.ok(checkout.sessionId)
+
+  await payvora.webhooks.handleEvent({
+    id: 'evt_dispute',
+    type: 'charge.dispute.created',
+    data: { object: { id: 'dp_1', payment_intent: attempt.paymentIntentId, status: 'needs_response' } },
+  })
+  await assert.rejects(() => payvora.orders.requestRefund({ orderId: order.orderId, accessToken: order.accessToken!, reason: 'dispute' }), (error: PayvoraError) => error.code === 'DISPUTE_OPEN')
+
+  await payvora.store.insertJob('ord_lease')
+  const first = await payvora.store.claimJob(1_000)
+  await payvora.store.db.run('UPDATE payvora_jobs SET lease_until=? WHERE id=?', ['2000-01-01T00:00:00.000Z', first.id])
+  const second = await payvora.store.claimJob()
+  assert.equal(second.id, first.id)
+  assert.notEqual(second.attemptToken, first.attemptToken)
+  assert.equal(await payvora.store.updateJob(first.id, 'succeeded', undefined, first.attemptToken), false)
+  assert.equal(await payvora.store.updateJob(second.id, 'succeeded', undefined, second.attemptToken), true)
+
+  const debited = await payvora.credits.tryDebit({ accountId: 'ws_lock', amount: 1, reason: 'lock', idempotencyKey: 'lock-missing' }).catch((error: PayvoraError) => error)
+  assert.equal(debited instanceof PayvoraError && debited.code === 'ACCOUNT_NOT_FOUND', true)
+  await payvora.credits.grant({ accountId: 'ws_lock', amount: 5, reason: 'seed', idempotencyKey: 'lock-seed' })
+  await payvora.store.transaction(async () => {
+    await payvora.store.lockAccount('ws_lock')
+  })
+  assert.equal((await payvora.accounts.get('ws_lock'))?.creditsBalance, 5)
+
+  const calls: string[] = []
+  const real = new RealStripe({
+    secretKey: 'sk_test_example',
+    fetchImpl: async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      calls.push(`${method} ${url}`)
+      const token = url.split('/').pop()
+      if (url.includes('/shared_payment_granted_tokens/')) {
+        if (token === 'tok_low') return new Response(JSON.stringify({ amount: 100, currency: 'usd', business_profile: 'profile_test', used: false }), { status: 200 })
+        if (token === 'tok_used') return new Response(JSON.stringify({ amount: 500, currency: 'usd', business_profile: 'profile_test', used: true }), { status: 200 })
+        if (token === 'tok_exp') return new Response(JSON.stringify({ amount: 500, currency: 'usd', business_profile: 'profile_test', expires_at: 1 }), { status: 200 })
+        if (token === 'tok_ok') return new Response(JSON.stringify({ amount: 500, currency: 'usd', business_profile: 'profile_test', used: false }), { status: 200 })
+      }
+      if (url.includes('/payment_intents')) return new Response(JSON.stringify({ id: 'pi_real', status: 'succeeded', amount: 500, currency: 'usd' }), { status: 200 })
+      return new Response(JSON.stringify({ error: { message: 'missing' } }), { status: 404 })
+    },
+  })
+  await assert.rejects(() => real.confirmSptPayment({ token: 'tok_low', amount: 500, currency: 'usd', idempotencyKey: 'low', metadata: {} }), (error: PayvoraError) => error.code === 'SPT_AMOUNT_EXCEEDED')
+  assert.equal(calls.some((call) => call.startsWith('POST')), false)
+  await assert.rejects(() => real.verifySpt('tok_used'), (error: PayvoraError) => error.code === 'TOKEN_INVALID')
+  await assert.rejects(() => real.verifySpt('tok_exp'), (error: PayvoraError) => error.code === 'TOKEN_EXPIRED')
+  const confirmed = await real.confirmSptPayment({ token: 'tok_ok', amount: 500, currency: 'usd', idempotencyKey: 'ok', metadata: { profileId: 'profile_test' } })
+  assert.equal(confirmed.id, 'pi_real')
+  assert.equal(confirmed.status, 'succeeded')
+  assert.ok(calls.some((call) => call.startsWith('GET') && call.includes('/shared_payment_granted_tokens/tok_ok')))
+
+  const legacyId = 'pay_legacy_backfill'
+  await payvora.store.db.run(
+    `INSERT INTO payvora_payment_logs (id, account_id, order_id, type, amount_cents, currency, provider_object_id, metadata_json, plan_id, package_id, one_time_price_id, channel, created_at)
+     VALUES (?, NULL, NULL, 'credit_package', 1000, 'usd', NULL, ?, NULL, NULL, NULL, NULL, ?)`,
+    [legacyId, JSON.stringify({ packageId: 'pkg_legacy', priceId: 'otp_legacy', planId: 'pln_legacy' }), new Date().toISOString()],
+  )
+  await payvora.store.migrate()
+  const legacy = await payvora.store.db.get<{ plan_id: string; package_id: string; one_time_price_id: string; channel: string }>('SELECT plan_id, package_id, one_time_price_id, channel FROM payvora_payment_logs WHERE id=?', [legacyId])
+  assert.equal(legacy?.plan_id, 'pln_legacy')
+  assert.equal(legacy?.package_id, 'pkg_legacy')
+  assert.equal(legacy?.one_time_price_id, 'otp_legacy')
+  assert.equal(legacy?.channel, 'checkout')
+  await payvora.close()
 })

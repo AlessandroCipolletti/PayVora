@@ -105,6 +105,10 @@ CREATE TABLE IF NOT EXISTS payvora_payment_logs (
   currency TEXT NOT NULL,
   provider_object_id TEXT,
   metadata_json TEXT,
+  plan_id TEXT,
+  package_id TEXT,
+  one_time_price_id TEXT,
+  channel TEXT,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payvora_audit_logs (
@@ -200,6 +204,7 @@ CREATE TABLE IF NOT EXISTS payvora_orders (
   currency TEXT NOT NULL,
   result_json TEXT,
   refunded_minor INTEGER NOT NULL DEFAULT 0,
+  dispute_status TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -243,6 +248,9 @@ CREATE TABLE IF NOT EXISTS payvora_jobs (
   status TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
+  lease_until TEXT,
+  lease_owner TEXT,
+  attempt_token INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

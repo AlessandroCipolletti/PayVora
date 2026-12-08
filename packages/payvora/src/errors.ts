@@ -73,6 +73,7 @@ export const ERRORS = {
   HANDLER_NOT_REGISTERED: { httpStatus: 409, retryable: true, message: 'Fulfillment handler is not registered in this process.' },
   RESULT_NOT_READY: { httpStatus: 409, retryable: true, message: 'Result is not ready.' },
   REFUND_EXCEEDS_PAYMENT: { httpStatus: 409, retryable: false, message: 'Refund exceeds the amount collected.' },
+  DISPUTE_OPEN: { httpStatus: 409, retryable: false, message: 'A dispute is open on this payment.' },
   LIVE_MODE_NOT_AUTHORIZED: {
     httpStatus: 403,
     retryable: false,

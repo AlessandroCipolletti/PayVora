@@ -21,7 +21,7 @@ export interface PayvoraDeps {
   stripe?: StripePort
 }
 
-export const REQUIRED_SCHEMA_VERSION = 3
+export const REQUIRED_SCHEMA_VERSION = 4
 
 const locks = new Map<string, Promise<unknown>>()
 
@@ -319,7 +319,7 @@ export class Payvora {
           kind: 'topup',
           metadata: { invoiceId: paid.invoiceId, packs },
         })
-        await store.insertPayment({ accountId: account.accountId, type: 'auto_top_up', amountCents: paid.amountCents, currency: plan.currency, providerObjectId: paid.invoiceId, metadata: { packs } })
+        await store.insertPayment({ accountId: account.accountId, type: 'auto_top_up', amountCents: paid.amountCents, currency: plan.currency, providerObjectId: paid.invoiceId, planId: plan.id, channel: 'auto_top_up', metadata: { packs } })
         await store.audit({ accountId: account.accountId, action: 'auto_top_up_granted', payload: { packs, invoiceId: paid.invoiceId } })
         return this.mutateCredits({ ...input, direction: 'debit', kind: 'debit' })
       })
@@ -332,8 +332,10 @@ export class Payvora {
     return store.transaction(async () => {
       const existing = await store.getLedger(input.idempotencyKey)
       if (existing) return ledgerResult(existing, true)
-      const account = input.direction === 'credit' ? await store.ensureAccount(input.accountId) : await store.getAccount(input.accountId)
-      if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
+      const ensured = input.direction === 'credit' ? await store.ensureAccount(input.accountId) : await store.getAccount(input.accountId)
+      if (!ensured) throw new PayvoraError('ACCOUNT_NOT_FOUND')
+      await store.lockAccount(ensured.accountId)
+      const account = (await store.getAccount(ensured.accountId)) ?? ensured
       if (input.direction === 'debit' && account.creditsBalance < input.amount) throw new PayvoraError('INSUFFICIENT_CREDITS', { balance: account.creditsBalance, amount: input.amount })
       const balanceAfter = input.direction === 'debit' ? account.creditsBalance - input.amount : account.creditsBalance + input.amount
       await store.updateAccount(account.accountId, { creditsBalance: balanceAfter })
@@ -441,6 +443,8 @@ export class Payvora {
       }
       if (event.type === 'customer.subscription.updated') await this.onSubscriptionUpdated(event.data.object)
       if (event.type === 'customer.subscription.deleted') await this.onSubscriptionDeleted(event.data.object, event.id)
+      if (event.type.startsWith('payment_intent.')) await this.onPaymentIntent(event)
+      if (event.type.startsWith('charge.dispute.')) await this.onDispute(event)
       await store.finishWebhook(event.id)
       return { duplicate: false }
     },
@@ -483,7 +487,7 @@ export class Payvora {
     if (credits > 0) {
       await this.credits.grant({ accountId, amount: credits, reason: 'subscription_checkout', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval } })
     }
-    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription, metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null } })
+    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription, planId: plan.id, channel: 'checkout', metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null } })
     await this.recordRedemption(session, 'subscription_initial')
   }
 
@@ -499,7 +503,7 @@ export class Payvora {
       return
     }
     await this.credits.grant({ accountId: account.accountId, amount: pack.creditsAmount, reason: 'credit_package', idempotencyKey: `pack:${session.id}`, kind: 'grant' })
-    await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: Number(session.amount_total ?? pack.amountCents), currency: session.currency ?? pack.currency, providerObjectId: session.payment_intent, metadata: { packageId: pack.id, discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)) } })
+    await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: Number(session.amount_total ?? pack.amountCents), currency: session.currency ?? pack.currency, providerObjectId: session.payment_intent, packageId: pack.id, channel: 'checkout', metadata: { packageId: pack.id, discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)) } })
     await store.audit({ accountId: account.accountId, action: 'credit_package_purchased', payload: { sessionId: session.id, packageId: pack.id } })
     await this.recordRedemption(session, 'credit_package')
   }
@@ -511,7 +515,7 @@ export class Payvora {
     if (price.creditsGranted > 0) {
       await this.credits.grant({ accountId: session.metadata.accountId, amount: price.creditsGranted, reason: 'one_time_price', idempotencyKey: `once:${session.id}`, kind: 'grant' })
     }
-    await store.insertPayment({ accountId: session.metadata.accountId, type: 'one_time', amountCents: Number(session.amount_total ?? price.amountCents), currency: session.currency ?? price.currency, providerObjectId: session.payment_intent, metadata: { priceId: price.id } })
+    await store.insertPayment({ accountId: session.metadata.accountId, type: 'one_time', amountCents: Number(session.amount_total ?? price.amountCents), currency: session.currency ?? price.currency, providerObjectId: session.payment_intent, oneTimePriceId: price.id, channel: 'checkout', metadata: { priceId: price.id } })
   }
 
   private async recordRedemption(session: Record<string, any>, context: string): Promise<void> {
@@ -557,7 +561,7 @@ export class Payvora {
     if (credits > 0) {
       await this.credits.grant({ accountId, amount: credits, reason: reason === 'subscription_cycle' ? 'subscription_renewal' : 'subscription_upgrade', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { billingReason: reason } })
     }
-    await (await this.use()).insertPayment({ accountId, type: reason === 'subscription_cycle' ? 'renewal' : 'upgrade', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, metadata: { billingInterval: interval } })
+    await (await this.use()).insertPayment({ accountId, type: reason === 'subscription_cycle' ? 'renewal' : 'upgrade', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, planId: plan.id, channel: 'invoice', metadata: { billingInterval: interval } })
     await (await this.use()).audit({ accountId, action: 'invoice_paid', payload: { invoiceId: invoice.id, billingReason: reason } })
   }
 
@@ -937,6 +941,7 @@ export class Payvora {
       const attempts = await (await this.use()).listAttempts(order.id)
       const paid = attempts.find((attempt) => attempt.paymentIntentId)
       if (!paid?.paymentIntentId) throw new PayvoraError('INVALID_INPUT', {}, 'No payment intent to refund')
+      if (disputeBlocksRefund(order.disputeStatus)) throw new PayvoraError('DISPUTE_OPEN', { status: order.disputeStatus })
       const remaining = order.totalMinor - order.refundedMinor
       if (remaining <= 0) throw new PayvoraError('REFUND_EXCEEDS_PAYMENT')
       const refund = await this.requireStripe().refundPayment({ paymentIntentId: paid.paymentIntentId, amount: remaining, reason: input.reason, idempotencyKey: `refund:${order.id}:${order.refundedMinor}` })
@@ -988,7 +993,7 @@ export class Payvora {
     await store.updateOrder(orderId, { paymentStatus: 'paid', orderStatus: 'paid' })
     const outboxId = await store.insertOutbox(orderId, 'ORDER_PAID', { orderId, channel })
     await store.publishOutbox(outboxId)
-    await store.insertPayment({ orderId, type: `order_${channel}`, amountCents: order.totalMinor, currency: order.currency, providerObjectId: paymentIntentId })
+    await store.insertPayment({ orderId, type: `order_${channel}`, amountCents: order.totalMinor, currency: order.currency, providerObjectId: paymentIntentId, channel })
     await this.fulfill(orderId)
   }
 
@@ -1119,21 +1124,21 @@ export class Payvora {
       const quote = order ? await store.getQuote(order.quoteId) : null
       const handler = quote ? this.handlers.get(quote.serviceId) : undefined
       if (!order || !quote || !handler) {
-        await store.updateJob(job.id, 'failed', 'HANDLER_NOT_REGISTERED')
+        await store.updateJob(job.id, 'failed', 'HANDLER_NOT_REGISTERED', job.attemptToken)
         if (order) await store.updateOrder(order.id, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
         return { processed: true, status: 'failed' }
       }
       if (order.paymentStatus !== 'paid') {
-        await store.updateJob(job.id, 'queued')
+        await store.updateJob(job.id, 'queued', undefined, job.attemptToken)
         return { processed: false }
       }
       try {
         const result = await handler.fulfillment.handler(quote.input, { orderId: order.id })
         await store.updateOrder(order.id, { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result })
-        await store.updateJob(job.id, 'succeeded')
+        await store.updateJob(job.id, 'succeeded', undefined, job.attemptToken)
         return { processed: true, status: 'succeeded', orderId: order.id }
       } catch {
-        await store.updateJob(job.id, 'failed', 'failed')
+        await store.updateJob(job.id, 'failed', 'failed', job.attemptToken)
         await store.updateOrder(order.id, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
         return { processed: true, status: 'failed', orderId: order.id }
       }
@@ -1208,21 +1213,94 @@ export class Payvora {
     return { ok: checks.every((check) => check.ok), checks, config: redactConfig(this.config) }
   }
 
-  async reconcile(input: { dryRun: boolean } = { dryRun: true }): Promise<{ dryRun: boolean; findings: Array<{ code: string; detail: string }>; appliedDowngrades: string[]; expiredAttempts: string[] }> {
+  async reconcile(input: { dryRun: boolean } = { dryRun: true }): Promise<{ dryRun: boolean; findings: Array<{ code: string; detail: string }>; appliedDowngrades: string[]; expiredAttempts: string[]; recoveredAttempts: string[] }> {
     const store = await this.use()
     const cutoff = new Date(this.config.now().getTime() - 15 * 60 * 1000).toISOString()
     const stale = await store.countStaleAttempts(cutoff)
     const outbox = await store.listPendingOutbox()
     const due = await store.listAccountsDueDowngrade(nowIso(this.config.now()))
+    const recoverable = await store.listAttemptsWithIntent(cutoff)
+    const recovered = await this.recoverAttempts(recoverable, input.dryRun)
     const findings = [
       ...stale.map((row: any) => ({ code: 'STALE_ATTEMPT', detail: `${row.id} ${row.channel} since ${row.updated_at}` })),
+      ...recovered.findings,
       ...outbox.map((row) => ({ code: 'UNPUBLISHED_OUTBOX', detail: `${row.id} ${row.kind}` })),
       ...due.map((account) => ({ code: 'DUE_DOWNGRADE', detail: `${account.accountId} -> ${account.pendingDowngradePlanId}` })),
     ]
     const expiredAttempts = input.dryRun ? [] : await store.expireStaleAttempts(cutoff)
     if (!input.dryRun) await this.expireStripeSessions(stale, expiredAttempts)
     const appliedDowngrades = !input.dryRun && due.length ? (await this.subscriptions.applyDueDowngrades()).applied : []
-    return { dryRun: input.dryRun, findings, appliedDowngrades, expiredAttempts }
+    return { dryRun: input.dryRun, findings, appliedDowngrades, expiredAttempts, recoveredAttempts: recovered.recoveredAttempts }
+  }
+
+  private async recoverAttempts(rows: Array<{ id: string; orderId: string; channel: string; paymentIntentId: string | null }>, dryRun: boolean): Promise<{ findings: Array<{ code: string; detail: string }>; recoveredAttempts: string[] }> {
+    const findings: Array<{ code: string; detail: string }> = []
+    const recoveredAttempts: string[] = []
+    if (!this.stripe) return { findings, recoveredAttempts }
+    for (const row of rows) {
+      if (!row.paymentIntentId) continue
+      let intent: { id: string; status: string }
+      try {
+        intent = await this.stripe.retrievePaymentIntent(row.paymentIntentId)
+      } catch {
+        findings.push({ code: 'PAYMENT_INTENT_UNKNOWN', detail: `${row.id} ${row.paymentIntentId}` })
+        continue
+      }
+      if (intent.status === 'processing' || intent.status === 'requires_action') {
+        findings.push({ code: 'PAYMENT_STILL_PROCESSING', detail: `${row.id} ${intent.status}` })
+        continue
+      }
+      if (dryRun) {
+        findings.push({ code: intent.status === 'succeeded' ? 'PAYMENT_RECOVERABLE' : 'PAYMENT_TERMINAL', detail: `${row.id} ${intent.status}` })
+        continue
+      }
+      if (intent.status === 'succeeded') {
+        await this.applyOrderPayment(row.orderId, intent.id, row.channel, row.id)
+        recoveredAttempts.push(row.id)
+        continue
+      }
+      await (await this.use()).updateAttempt(row.id, { state: intent.status === 'failed' ? 'failed' : 'canceled', paymentIntentId: intent.id })
+      recoveredAttempts.push(row.id)
+    }
+    return { findings, recoveredAttempts }
+  }
+
+  private async onPaymentIntent(event: StripeEvent): Promise<void> {
+    const object = event.data.object
+    const paymentIntentId = typeof object?.id === 'string' ? object.id : ''
+    if (!paymentIntentId) return
+    const store = await this.use()
+    const attempt = await store.findAttemptByPaymentIntent(paymentIntentId)
+    if (!attempt) {
+      await store.audit({ accountId: null, action: 'uncorrelated_payment_intent', payload: { eventId: event.id, paymentIntentId, type: event.type } })
+      return
+    }
+    if (event.type === 'payment_intent.processing') {
+      if (attempt.state !== 'paid') await store.updateAttempt(attempt.id, { state: 'processing', paymentIntentId })
+      return
+    }
+    if (event.type === 'payment_intent.succeeded') {
+      await this.applyOrderPayment(attempt.orderId, paymentIntentId, attempt.channel, attempt.id)
+      return
+    }
+    if (event.type === 'payment_intent.payment_failed' || event.type === 'payment_intent.canceled') {
+      if (attempt.state === 'paid') return
+      await store.updateAttempt(attempt.id, { state: event.type === 'payment_intent.canceled' ? 'canceled' : 'failed', paymentIntentId })
+    }
+  }
+
+  private async onDispute(event: StripeEvent): Promise<void> {
+    const object = event.data.object
+    const paymentIntentId = typeof object?.payment_intent === 'string' ? object.payment_intent : ''
+    const status = typeof object?.status === 'string' ? object.status : 'unknown'
+    const store = await this.use()
+    const attempt = paymentIntentId ? await store.findAttemptByPaymentIntent(paymentIntentId) : null
+    if (!attempt) {
+      await store.audit({ accountId: null, action: 'uncorrelated_dispute', payload: { eventId: event.id, paymentIntentId, status, type: event.type } })
+      return
+    }
+    await store.updateOrder(attempt.orderId, { disputeStatus: status })
+    await store.audit({ accountId: null, action: 'dispute_updated', payload: { eventId: event.id, orderId: attempt.orderId, status, type: event.type } })
   }
 
   private async expireStripeSessions(stale: Array<{ id: string; channel?: string; checkout_session_id?: string | null }>, expiredIds: string[]): Promise<void> {
@@ -1294,6 +1372,11 @@ function validateInput(schema: Record<string, any>, input: Record<string, unknow
       if (property.type === 'number' && typeof value !== 'number') throw new PayvoraError('INVALID_INPUT', { field: key })
     }
   }
+}
+
+function disputeBlocksRefund(status: string | null | undefined): boolean {
+  if (!status) return false
+  return !['won', 'lost', 'warning_closed', 'charge_refunded'].includes(status)
 }
 
 function buildOpenApi() {

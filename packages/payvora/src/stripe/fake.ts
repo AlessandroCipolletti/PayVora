@@ -255,6 +255,12 @@ export class FakeStripe implements StripePort {
     schedule.status = 'released'
   }
 
+  async retrievePaymentIntent(paymentIntentId: string): Promise<PaymentIntentResult> {
+    const intent = this.paymentIntents.get(paymentIntentId)
+    if (!intent) throw new PayvoraError('STRIPE_ERROR', { paymentIntentId }, 'PaymentIntent not found')
+    return { id: intent.id, status: intent.status, amount: intent.amount, currency: intent.currency }
+  }
+
   async verifySpt(token: string): Promise<SptRecord> {
     const record = this.spt.get(token)
     if (!record) throw new PayvoraError('TOKEN_INVALID')
