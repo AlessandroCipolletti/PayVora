@@ -1,0 +1,24 @@
+{
+  "name": "payvora",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.32.1",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "pnpm --filter ./packages/payvora build",
+    "typecheck": "pnpm --filter ./packages/payvora build && tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "pnpm --filter ./packages/payvora test",
+    "ci": "pnpm typecheck && pnpm lint && pnpm test",
+    "payvora": "node --experimental-strip-types packages/payvora/src/cli/main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "@eslint/js": "^9.39.1",
+    "eslint": "^9.39.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.46.2"
+  }
+}

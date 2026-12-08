@@ -1,0 +1,128 @@
+import { PayvoraError } from './errors.js'
+
+export type PaymentChannel = 'checkout' | 'spt' | 'mpp'
+export type StripeMode = 'fake' | 'test' | 'live'
+export type BillingInterval = 'month' | 'year'
+
+export interface PayvoraConfigInput {
+  storage: { databaseUrl: string }
+  currency?: string
+  quoteTtlSeconds?: number
+  autoMigrate?: boolean
+  liveAuthorized?: boolean
+  verifiedChannels?: PaymentChannel[]
+  now?: () => Date
+  stripe?: {
+    secretKey?: string
+    webhookSecret?: string
+    businessProfileId?: string
+    mode?: StripeMode
+    channels?: PaymentChannel[]
+    fetchImpl?: typeof fetch
+  }
+}
+
+export interface ResolvedConfig {
+  databaseUrl: string
+  currency: string
+  quoteTtlSeconds: number
+  autoMigrate: boolean
+  liveAuthorized: boolean
+  verifiedChannels: PaymentChannel[]
+  now: () => Date
+  stripe: {
+    secretKey?: string
+    webhookSecret?: string
+    businessProfileId?: string
+    mode: StripeMode
+    channels: PaymentChannel[]
+    fetchImpl: typeof fetch
+  }
+}
+
+const CHANNELS = new Set<PaymentChannel>(['checkout', 'spt', 'mpp'])
+
+function asChannels(values: string[] | PaymentChannel[] | undefined, fallback: PaymentChannel[]): PaymentChannel[] {
+  if (!values) return fallback
+  const channels: PaymentChannel[] = []
+  for (const value of values) {
+    if (!CHANNELS.has(value as PaymentChannel)) {
+      throw new PayvoraError('INVALID_INPUT', { field: 'channels', value }, `Unknown payment channel: ${value}`)
+    }
+    channels.push(value as PaymentChannel)
+  }
+  return channels
+}
+
+export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
+  if (!input.storage?.databaseUrl) {
+    throw new PayvoraError('INVALID_INPUT', { field: 'storage.databaseUrl' }, 'storage.databaseUrl is required')
+  }
+  const mode = input.stripe?.mode ?? (input.stripe?.secretKey?.startsWith('sk_live') ? 'live' : input.stripe?.secretKey ? 'test' : 'fake')
+  return {
+    databaseUrl: input.storage.databaseUrl,
+    currency: (input.currency ?? 'usd').toLowerCase(),
+    quoteTtlSeconds: input.quoteTtlSeconds ?? 15 * 60,
+    autoMigrate: input.autoMigrate ?? false,
+    liveAuthorized: input.liveAuthorized ?? false,
+    verifiedChannels: input.verifiedChannels ?? [],
+    now: input.now ?? (() => new Date()),
+    stripe: {
+      secretKey: input.stripe?.secretKey,
+      webhookSecret: input.stripe?.webhookSecret,
+      businessProfileId: input.stripe?.businessProfileId,
+      mode,
+      channels: asChannels(input.stripe?.channels, mode === 'fake' ? ['checkout'] : input.stripe?.secretKey ? ['checkout'] : []),
+      fetchImpl: input.stripe?.fetchImpl ?? fetch,
+    },
+  }
+}
+
+export function configFromEnv(env: NodeJS.ProcessEnv = process.env): PayvoraConfigInput {
+  const databaseUrl = env.PAYVORA_DATABASE_URL
+  if (!databaseUrl) {
+    throw new PayvoraError('INVALID_INPUT', { field: 'PAYVORA_DATABASE_URL' }, 'PAYVORA_DATABASE_URL is required')
+  }
+  const mode = env.PAYVORA_STRIPE_MODE === 'fake' || env.PAYVORA_STRIPE_MODE === 'live' || env.PAYVORA_STRIPE_MODE === 'test'
+    ? env.PAYVORA_STRIPE_MODE
+    : undefined
+  const channels = (env.PAYVORA_CHANNELS ?? 'checkout')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean) as PaymentChannel[]
+  const verified = (env.PAYVORA_VERIFIED_CHANNELS ?? '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean) as PaymentChannel[]
+  return {
+    storage: { databaseUrl },
+    currency: env.PAYVORA_CURRENCY ?? 'usd',
+    liveAuthorized: env.PAYVORA_LIVE_AUTHORIZED === 'true',
+    verifiedChannels: verified,
+    stripe: {
+      secretKey: env.PAYVORA_STRIPE_SECRET_KEY,
+      webhookSecret: env.PAYVORA_STRIPE_WEBHOOK_SECRET,
+      businessProfileId: env.PAYVORA_STRIPE_BUSINESS_PROFILE_ID,
+      mode,
+      channels,
+    },
+  }
+}
+
+export function redactConfig(config: ResolvedConfig): Record<string, unknown> {
+  return {
+    databaseUrl: config.databaseUrl.startsWith('sqlite:') ? config.databaseUrl : 'redacted',
+    currency: config.currency,
+    quoteTtlSeconds: config.quoteTtlSeconds,
+    autoMigrate: config.autoMigrate,
+    liveAuthorized: config.liveAuthorized,
+    verifiedChannels: config.verifiedChannels,
+    stripe: {
+      mode: config.stripe.mode,
+      channels: config.stripe.channels,
+      hasSecretKey: Boolean(config.stripe.secretKey),
+      hasWebhookSecret: Boolean(config.stripe.webhookSecret),
+      businessProfileId: config.stripe.businessProfileId ?? null,
+    },
+  }
+}

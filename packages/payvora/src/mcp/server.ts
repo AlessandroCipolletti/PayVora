@@ -1,0 +1,59 @@
+import type { Payvora } from '../server/payvora.js'
+
+const TOOLS = [
+  { name: 'list_services', description: 'List paid services. Read-only.', inputSchema: { type: 'object', additionalProperties: false } },
+  { name: 'describe_service', description: 'Describe one paid service. Read-only.', inputSchema: { type: 'object', required: ['serviceId'], additionalProperties: false, properties: { serviceId: { type: 'string' } } } },
+  { name: 'get_payment_options', description: 'List configured payment channels. Read-only. Does not spend money.', inputSchema: { type: 'object', additionalProperties: false } },
+  { name: 'create_quote', description: 'Create a price quote. Does not charge.', inputSchema: { type: 'object', required: ['serviceId', 'input'], properties: { serviceId: { type: 'string' }, input: { type: 'object' }, maxTotalMinor: { type: 'integer' } } } },
+  { name: 'create_order', description: 'Create an unpaid order from a quote.', inputSchema: { type: 'object', required: ['quoteId', 'idempotencyKey'], properties: { quoteId: { type: 'string' }, idempotencyKey: { type: 'string' } } } },
+  { name: 'get_order_status', description: 'Read an order. Requires the order access token.', inputSchema: { type: 'object', required: ['orderId', 'accessToken'], properties: { orderId: { type: 'string' }, accessToken: { type: 'string' } } } },
+  { name: 'pay_order', description: 'Return a Checkout URL for an unpaid order. Does not accept card data or shared payment tokens.', inputSchema: { type: 'object', required: ['orderId', 'accessToken', 'successUrl', 'cancelUrl', 'idempotencyKey'], properties: { orderId: { type: 'string' }, accessToken: { type: 'string' }, successUrl: { type: 'string' }, cancelUrl: { type: 'string' }, idempotencyKey: { type: 'string' } } } },
+  { name: 'get_result', description: 'Read a fulfilled order result.', inputSchema: { type: 'object', required: ['orderId', 'accessToken'], properties: { orderId: { type: 'string' }, accessToken: { type: 'string' } } } },
+  { name: 'request_refund', description: 'Request a refund for a paid order.', inputSchema: { type: 'object', required: ['orderId', 'accessToken'], properties: { orderId: { type: 'string' }, accessToken: { type: 'string' }, reason: { type: 'string' } } } },
+]
+
+export function createMcpServer(payvora: Payvora) {
+  return {
+    tools: TOOLS,
+    async handle(message: { id?: unknown; method?: string; params?: any }) {
+      if (message.method === 'initialize') {
+        return { jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'payvora', version: '0.1.0' } } }
+      }
+      if (message.method === 'tools/list') return { jsonrpc: '2.0', id: message.id, result: { tools: TOOLS } }
+      if (message.method === 'tools/call') {
+        const name = message.params?.name as string
+        const args = message.params?.arguments ?? {}
+        const text = JSON.stringify(await callTool(payvora, name, args))
+        return { jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text }] } }
+      }
+      return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } }
+    },
+  }
+}
+
+async function callTool(payvora: Payvora, name: string, args: any) {
+  switch (name) {
+    case 'list_services':
+      return payvora.services.list()
+    case 'describe_service':
+      return payvora.services.get(args.serviceId)
+    case 'get_payment_options':
+      return payvora.discovery.paymentCapabilities()
+    case 'create_quote':
+      return payvora.quotes.create({ serviceId: args.serviceId, input: args.input, maxTotalMinor: args.maxTotalMinor })
+    case 'create_order':
+      return payvora.orders.create({ quoteId: args.quoteId, idempotencyKey: args.idempotencyKey })
+    case 'get_order_status':
+      return payvora.orders.get({ orderId: args.orderId, accessToken: args.accessToken })
+    case 'pay_order':
+      return payvora.orders.payCheckout({ orderId: args.orderId, accessToken: args.accessToken, successUrl: args.successUrl, cancelUrl: args.cancelUrl, idempotencyKey: args.idempotencyKey })
+    case 'get_result': {
+      const order = await payvora.orders.get({ orderId: args.orderId, accessToken: args.accessToken })
+      return { orderId: order.id, fulfillmentStatus: order.fulfillmentStatus, result: order.result }
+    }
+    case 'request_refund':
+      return payvora.orders.requestRefund({ orderId: args.orderId, accessToken: args.accessToken, reason: args.reason })
+    default:
+      return { code: 'FEATURE_NOT_AVAILABLE', message: `Unknown tool ${name}` }
+  }
+}

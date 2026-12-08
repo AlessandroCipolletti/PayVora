@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AlessandroCipolletti/Payvora/schemas/config.schema.json",
+  "type": "object",
+  "required": ["storage"],
+  "additionalProperties": false,
+  "properties": {
+    "storage": {
+      "type": "object",
+      "required": ["databaseUrl"],
+      "properties": { "databaseUrl": { "type": "string", "minLength": 1 } }
+    },
+    "currency": { "type": "string", "minLength": 3, "maxLength": 3 },
+    "quoteTtlSeconds": { "type": "integer", "minimum": 1 },
+    "autoMigrate": { "type": "boolean" },
+    "liveAuthorized": { "type": "boolean" },
+    "verifiedChannels": { "type": "array", "items": { "enum": ["checkout", "spt", "mpp"] } },
+    "stripe": {
+      "type": "object",
+      "properties": {
+        "secretKey": { "type": "string" },
+        "webhookSecret": { "type": "string" },
+        "businessProfileId": { "type": "string" },
+        "mode": { "enum": ["fake", "test", "live"] },
+        "channels": { "type": "array", "items": { "enum": ["checkout", "spt", "mpp"] } }
+      }
+    }
+  }
+}

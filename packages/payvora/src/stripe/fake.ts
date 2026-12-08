@@ -1,0 +1,365 @@
+import { createId } from '../ids.js'
+import { PayvoraError } from '../errors.js'
+import type {
+  CheckoutSessionResult,
+  CreatedPrice,
+  PaymentIntentResult,
+  SptRecord,
+  StripeEvent,
+  StripePort,
+  StripeSubscription,
+} from './types.js'
+
+interface FakeSession {
+  id: string
+  mode: 'subscription' | 'payment'
+  url: string
+  customerId: string
+  priceId: string
+  quantity: number
+  metadata: Record<string, string>
+  subscriptionMetadata: Record<string, string>
+  promotionCodeId?: string
+  amountSubtotal: number
+  amountTotal: number
+  currency: string
+  status: 'open' | 'complete' | 'expired'
+  subscriptionId?: string
+  paymentIntentId?: string
+}
+
+interface FakePrice {
+  id: string
+  productId: string
+  unitAmount: number
+  currency: string
+  interval?: 'month' | 'year'
+  active: boolean
+  lookupKey: string
+  nickname?: string
+}
+
+export class FakeStripe implements StripePort {
+  readonly products = new Map<string, { id: string; name: string }>()
+  readonly prices = new Map<string, FakePrice>()
+  readonly customers = new Map<string, { id: string; accountId: string }>()
+  readonly sessions = new Map<string, FakeSession>()
+  readonly subscriptions = new Map<string, StripeSubscription>()
+  readonly promotionCodes = new Map<string, { id: string; code: string; couponId: string; percentOff?: number; amountOffCents?: number; active: boolean }>()
+  readonly coupons = new Map<string, { id: string; percentOff?: number; amountOffCents?: number }>()
+  readonly spt = new Map<string, SptRecord>()
+  readonly paymentIntents = new Map<string, PaymentIntentResult & { metadata: Record<string, string>; idempotencyKey: string }>()
+  readonly refunds: Array<{ id: string; paymentIntentId: string; amount: number }> = []
+  offSessionResult: 'paid' | 'failed' = 'paid'
+  private renewalCount = 0
+
+  async ensureProduct(input: { name: string; existingId?: string | null }): Promise<{ id: string }> {
+    if (input.existingId && this.products.has(input.existingId)) {
+      const product = this.products.get(input.existingId)!
+      product.name = input.name
+      return { id: product.id }
+    }
+    const id = createId('prod')
+    this.products.set(id, { id, name: input.name })
+    return { id }
+  }
+
+  async ensureRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'month' | 'year'; lookupKey: string }): Promise<CreatedPrice> {
+    return this.ensurePrice({ ...input, interval: input.interval })
+  }
+
+  async ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string }): Promise<CreatedPrice> {
+    return this.ensurePrice(input)
+  }
+
+  private ensurePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; interval?: 'month' | 'year'; nickname?: string }): CreatedPrice {
+    for (const price of this.prices.values()) {
+      if (price.lookupKey === input.lookupKey && price.active) return { id: price.id, unitAmount: price.unitAmount }
+    }
+    const id = createId('price')
+    this.prices.set(id, { id, productId: input.productId, unitAmount: input.unitAmount, currency: input.currency, interval: input.interval, active: true, lookupKey: input.lookupKey, nickname: input.nickname })
+    return { id, unitAmount: input.unitAmount }
+  }
+
+  async deactivatePrice(priceId: string): Promise<void> {
+    const price = this.prices.get(priceId)
+    if (price) price.active = false
+  }
+
+  async createCustomer(input: { accountId: string }): Promise<{ id: string }> {
+    const id = createId('cus')
+    this.customers.set(id, { id, accountId: input.accountId })
+    return { id }
+  }
+
+  async createCheckoutSession(input: {
+    mode: 'subscription' | 'payment'
+    customerId: string
+    priceId: string
+    quantity?: number
+    successUrl: string
+    cancelUrl: string
+    metadata: Record<string, string>
+    subscriptionMetadata?: Record<string, string>
+    promotionCodeId?: string
+    idempotencyKey: string
+  }): Promise<CheckoutSessionResult> {
+    for (const session of this.sessions.values()) {
+      if (session.metadata.idempotencyKey === input.idempotencyKey) return { id: session.id, url: session.url }
+    }
+    const price = this.prices.get(input.priceId)
+    if (!price) throw new PayvoraError('PRICE_NOT_FOUND', { priceId: input.priceId })
+    const quantity = input.quantity ?? 1
+    const amountSubtotal = price.unitAmount * quantity
+    const discount = this.discountFor(amountSubtotal, input.promotionCodeId)
+    const id = createId('cs')
+    const session: FakeSession = {
+      id,
+      mode: input.mode,
+      url: `https://checkout.stripe.test/c/${id}`,
+      customerId: input.customerId,
+      priceId: input.priceId,
+      quantity,
+      metadata: { ...input.metadata, idempotencyKey: input.idempotencyKey },
+      subscriptionMetadata: input.subscriptionMetadata ?? input.metadata,
+      promotionCodeId: input.promotionCodeId,
+      amountSubtotal,
+      amountTotal: Math.max(0, amountSubtotal - discount),
+      currency: price.currency,
+      status: 'open',
+    }
+    this.sessions.set(id, session)
+    return { id, url: session.url }
+  }
+
+  private discountFor(subtotal: number, promotionCodeId?: string): number {
+    if (!promotionCodeId) return 0
+    const promo = this.promotionCodes.get(promotionCodeId)
+    if (!promo || !promo.active) return 0
+    if (promo.percentOff) return Math.floor((subtotal * promo.percentOff) / 100)
+    if (promo.amountOffCents) return Math.min(subtotal, promo.amountOffCents)
+    return 0
+  }
+
+  async createPortalSession(input: { customerId: string; returnUrl: string }): Promise<{ url: string }> {
+    if (!this.customers.has(input.customerId)) throw new PayvoraError('ACCOUNT_NOT_FOUND', { customerId: input.customerId })
+    return { url: `https://billing.stripe.test/portal/${input.customerId}?return=${encodeURIComponent(input.returnUrl)}` }
+  }
+
+  async retrieveSubscription(subscriptionId: string): Promise<StripeSubscription> {
+    const subscription = this.subscriptions.get(subscriptionId)
+    if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId }, 'Subscription not found in fake Stripe')
+    return structuredClone(subscription)
+  }
+
+  async updateSubscription(input: {
+    subscriptionId: string
+    priceId?: string
+    cancelAtPeriodEnd?: boolean
+    billingCycleAnchor?: 'now'
+    metadata?: Record<string, string>
+    creditGrant?: 'full' | 'none'
+  }): Promise<{ subscription: StripeSubscription; invoiceEvent?: StripeEvent }> {
+    const subscription = this.subscriptions.get(input.subscriptionId)
+    if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId: input.subscriptionId }, 'Subscription not found')
+    if (input.cancelAtPeriodEnd !== undefined) subscription.cancel_at_period_end = input.cancelAtPeriodEnd
+    if (input.metadata) subscription.metadata = { ...subscription.metadata, ...input.metadata }
+    if (input.priceId) {
+      const price = this.prices.get(input.priceId)
+      if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
+      subscription.items.data = [{ price: { id: price.id, unit_amount: price.unitAmount, recurring: price.interval ? { interval: price.interval } : undefined } }]
+    }
+    if (input.billingCycleAnchor === 'now') {
+      subscription.current_period_end = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60
+    }
+    let invoiceEvent: StripeEvent | undefined
+    if (input.priceId) {
+      const price = subscription.items.data[0]?.price
+      invoiceEvent = {
+        id: createId('evt'),
+        type: 'invoice.paid',
+        data: {
+          object: {
+            id: createId('in'),
+            object: 'invoice',
+            billing_reason: 'subscription_update',
+            subscription: subscription.id,
+            amount_paid: price?.unit_amount ?? 0,
+            currency: 'usd',
+            metadata: { payvora_credit_grant: input.creditGrant ?? 'none' },
+          },
+        },
+      }
+    }
+    return { subscription: structuredClone(subscription), invoiceEvent }
+  }
+
+  async payOffSession(input: { customerId: string; priceId: string; quantity: number; idempotencyKey: string }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }> {
+    const price = this.prices.get(input.priceId)
+    if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
+    return { status: this.offSessionResult, invoiceId: `in_${input.idempotencyKey}`, amountCents: price.unitAmount * input.quantity }
+  }
+
+  async createCoupon(input: { percentOff?: number; amountOffCents?: number }): Promise<{ id: string }> {
+    const id = createId('coupon')
+    this.coupons.set(id, { id, percentOff: input.percentOff, amountOffCents: input.amountOffCents })
+    return { id }
+  }
+
+  async createPromotionCode(input: { couponId: string; code: string }): Promise<{ id: string; code: string }> {
+    const coupon = this.coupons.get(input.couponId)
+    if (!coupon) throw new PayvoraError('STRIPE_ERROR', {}, 'Coupon missing')
+    const id = createId('promo')
+    this.promotionCodes.set(id, { id, code: input.code, couponId: input.couponId, percentOff: coupon.percentOff, amountOffCents: coupon.amountOffCents, active: true })
+    return { id, code: input.code }
+  }
+
+  async deactivatePromotionCode(promotionCodeId: string): Promise<void> {
+    const promo = this.promotionCodes.get(promotionCodeId)
+    if (promo) promo.active = false
+  }
+
+  async verifySpt(token: string): Promise<SptRecord> {
+    const record = this.spt.get(token)
+    if (!record) throw new PayvoraError('TOKEN_INVALID')
+    if (record.expiresAt && Date.parse(record.expiresAt) < Date.now()) throw new PayvoraError('TOKEN_EXPIRED')
+    return { ...record }
+  }
+
+  async confirmSptPayment(input: { token: string; amount: number; currency: string; idempotencyKey: string; metadata: Record<string, string> }): Promise<PaymentIntentResult> {
+    const existing = [...this.paymentIntents.values()].find((item) => item.idempotencyKey === input.idempotencyKey)
+    if (existing) return existing
+    const record = await this.verifySpt(input.token)
+    if (record.currency !== input.currency) throw new PayvoraError('TOKEN_INVALID', { reason: 'currency' })
+    if (record.amountCap < input.amount) throw new PayvoraError('SPT_AMOUNT_EXCEEDED')
+    if (record.used) throw new PayvoraError('TOKEN_INVALID', { reason: 'used' })
+    record.used = true
+    this.spt.set(input.token, record)
+    const intent: PaymentIntentResult & { metadata: Record<string, string>; idempotencyKey: string } = {
+      id: createId('pi'),
+      status: 'succeeded',
+      amount: input.amount,
+      currency: input.currency,
+      metadata: input.metadata,
+      idempotencyKey: input.idempotencyKey,
+    }
+    this.paymentIntents.set(intent.id, intent)
+    return intent
+  }
+
+  async refundPayment(input: { paymentIntentId: string; amount?: number; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }> {
+    const intent = this.paymentIntents.get(input.paymentIntentId)
+    const amount = input.amount ?? intent?.amount ?? 0
+    const id = createId('re')
+    this.refunds.push({ id, paymentIntentId: input.paymentIntentId, amount })
+    return { id, status: 'succeeded', amount }
+  }
+
+  completeCheckout(sessionId: string): StripeEvent {
+    const session = this.sessions.get(sessionId)
+    if (!session) throw new PayvoraError('STRIPE_ERROR', { sessionId }, 'Checkout session not found')
+    session.status = 'complete'
+    if (session.mode === 'subscription' && !session.subscriptionId) {
+      const price = this.prices.get(session.priceId)!
+      const subscriptionId = createId('sub')
+      session.subscriptionId = subscriptionId
+      this.subscriptions.set(subscriptionId, {
+        id: subscriptionId,
+        customer: session.customerId,
+        status: 'active',
+        cancel_at_period_end: false,
+        current_period_end: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+        metadata: session.subscriptionMetadata,
+        items: { data: [{ price: { id: price.id, unit_amount: price.unitAmount, recurring: { interval: price.interval ?? 'month' } } }] },
+      })
+    }
+    if (session.mode === 'payment' && !session.paymentIntentId) {
+      const intentId = createId('pi')
+      session.paymentIntentId = intentId
+      this.paymentIntents.set(intentId, {
+        id: intentId,
+        status: 'succeeded',
+        amount: session.amountTotal,
+        currency: session.currency,
+        metadata: session.metadata,
+        idempotencyKey: `checkout:${session.id}`,
+      })
+    }
+    return {
+      id: `evt_${session.id}_completed`,
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: session.id,
+          object: 'checkout.session',
+          mode: session.mode,
+          customer: session.customerId,
+          subscription: session.subscriptionId ?? null,
+          payment_intent: session.paymentIntentId ?? null,
+          metadata: session.metadata,
+          amount_subtotal: session.amountSubtotal,
+          amount_total: session.amountTotal,
+          currency: session.currency,
+          status: 'complete',
+        },
+      },
+    }
+  }
+
+  emitRenewal(subscriptionId: string): StripeEvent {
+    const subscription = this.subscriptions.get(subscriptionId)
+    if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId }, 'Subscription not found')
+    this.renewalCount += 1
+    const price = subscription.items.data[0]?.price
+    return {
+      id: `evt_renew_${subscriptionId}_${this.renewalCount}`,
+      type: 'invoice.paid',
+      data: {
+        object: {
+          id: createId('in'),
+          billing_reason: 'subscription_cycle',
+          subscription: subscriptionId,
+          amount_paid: price?.unit_amount ?? 0,
+          currency: 'usd',
+          metadata: {},
+        },
+      },
+    }
+  }
+
+  emitSubscriptionUpdated(subscriptionId: string, patch: { cancel_at_period_end?: boolean; status?: string; current_period_end?: number }): StripeEvent {
+    const subscription = this.subscriptions.get(subscriptionId)
+    if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId }, 'Subscription not found')
+    if (patch.cancel_at_period_end !== undefined) subscription.cancel_at_period_end = patch.cancel_at_period_end
+    if (patch.status) subscription.status = patch.status
+    if (patch.current_period_end !== undefined) subscription.current_period_end = patch.current_period_end
+    return {
+      id: createId('evt'),
+      type: 'customer.subscription.updated',
+      data: { object: { ...subscription, object: 'subscription' } },
+    }
+  }
+
+  emitSubscriptionDeleted(subscriptionId: string): StripeEvent {
+    const subscription = this.subscriptions.get(subscriptionId)
+    if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId }, 'Subscription not found')
+    subscription.status = 'canceled'
+    return {
+      id: createId('evt'),
+      type: 'customer.subscription.deleted',
+      data: { object: { ...subscription, object: 'subscription', status: 'canceled' } },
+    }
+  }
+
+  grantSpt(input: { amountCap: number; currency: string; profileId: string; expiresAt?: string }): string {
+    const token = createId('spt')
+    this.spt.set(token, { token, amountCap: input.amountCap, currency: input.currency, profileId: input.profileId, expiresAt: input.expiresAt ?? null, used: false })
+    return token
+  }
+
+  issueMppCredential(challengeId: string, amount: number, currency: string, profileId: string): string {
+    const token = createId('spt')
+    this.spt.set(token, { token, amountCap: amount, currency, profileId, expiresAt: null, used: false, challengeId })
+    return token
+  }
+}

@@ -1,0 +1,179 @@
+import { isPayvoraError, PayvoraError } from '../errors.js'
+import { createId } from '../ids.js'
+import type { Payvora } from '../server/payvora.js'
+
+export interface AuthenticatedPrincipal {
+  accountId?: string
+  isOwner?: boolean
+  isAdmin?: boolean
+}
+
+export interface PayvoraHandlerOptions {
+  payvora: Payvora
+  authenticate?: (request: Request) => Promise<AuthenticatedPrincipal | null>
+  basePath?: string
+}
+
+export function createPayvoraHandler(options: PayvoraHandlerOptions): (request: Request) => Promise<Response> {
+  const base = (options.basePath ?? '').replace(/\/$/, '')
+  return async (request) => {
+    const correlationId = request.headers.get('x-correlation-id') ?? createId('cor')
+    try {
+      const url = new URL(request.url)
+      const path = url.pathname.startsWith(base) ? url.pathname.slice(base.length) || '/' : url.pathname
+      const body = await readBody(request)
+      const response = await route(options, request, path, body)
+      response.headers.set('x-correlation-id', correlationId)
+      return response
+    } catch (error) {
+      const payvoraError = isPayvoraError(error) ? error : new PayvoraError('INVALID_INPUT', {}, error instanceof Error ? error.message : 'Request failed')
+      return json({ code: payvoraError.code, message: payvoraError.message, retryable: payvoraError.retryable, correlation_id: correlationId, ...payvoraError.details }, payvoraError.httpStatus, correlationId)
+    }
+  }
+}
+
+async function route(options: PayvoraHandlerOptions, request: Request, path: string, body: any): Promise<Response> {
+  const { payvora } = options
+  const method = request.method.toUpperCase()
+  if (method === 'GET' && path === '/health') {
+    const report = await payvora.doctor()
+    return json(report, report.ok ? 200 : 503)
+  }
+  if (method === 'GET' && path === '/v1/plans') return json(await payvora.catalog.listPublicPlans())
+  if (method === 'GET' && path === '/v1/credit-packages') return json(await payvora.catalog.listCreditPackages(true))
+  if (method === 'GET' && path === '/v1/one-time-prices') return json(await payvora.catalog.listOneTimePrices(true))
+  if (method === 'GET' && path === '/v1/services') return json(await payvora.services.list())
+  if (method === 'GET' && path === '/v1/payment-capabilities') return json(payvora.discovery.paymentCapabilities())
+  if (method === 'GET' && path === '/llms.txt') return new Response(await payvora.discovery.merchantLlms(), { headers: { 'content-type': 'text/plain; charset=utf-8' } })
+  if (method === 'GET' && path === '/openapi.json') return json(payvora.discovery.openapi())
+  const service = match(path, '/v1/services/:serviceId')
+  if (method === 'GET' && service) {
+    const found = await payvora.services.get(service.serviceId)
+    if (!found) throw new PayvoraError('SERVICE_NOT_FOUND')
+    return json(found)
+  }
+  if (method === 'POST' && path === '/internal/webhooks/stripe') {
+    const signature = request.headers.get('stripe-signature') ?? ''
+    return json(await payvora.webhooks.handleRaw(typeof body === 'string' ? body : JSON.stringify(body), signature))
+  }
+  if (method === 'POST' && path === '/v1/discounts/validate') return json(await payvora.discounts.validate(body))
+  if (method === 'POST' && path === '/v1/quotes') return json(await payvora.quotes.create(body), 201)
+  if (method === 'POST' && path === '/v1/orders') {
+    const idempotencyKey = request.headers.get('idempotency-key') ?? body.idempotencyKey
+    if (!idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'Idempotency-Key' })
+    return json(await payvora.orders.create({ quoteId: body.quoteId, idempotencyKey }), 201)
+  }
+
+  const orderPay = match(path, '/v1/orders/:orderId/pay/:channel')
+  if (method === 'POST' && orderPay) {
+    const accessToken = bearer(request)
+    const idempotencyKey = request.headers.get('idempotency-key') ?? body.idempotencyKey ?? `pay:${orderPay.orderId}:${orderPay.channel}`
+    if (orderPay.channel === 'checkout') {
+      return json(await payvora.orders.payCheckout({ orderId: orderPay.orderId, accessToken, successUrl: body.successUrl, cancelUrl: body.cancelUrl, idempotencyKey }), 201, undefined, true)
+    }
+    if (orderPay.channel === 'spt') {
+      return json(await payvora.orders.paySpt({ orderId: orderPay.orderId, accessToken, sharedPaymentToken: body.shared_payment_token ?? body.sharedPaymentToken, idempotencyKey }), 200, undefined, true)
+    }
+    if (orderPay.channel === 'mpp') {
+      const credential = paymentCredential(request) ?? body.paymentCredential
+      const result = await payvora.orders.payMpp({ orderId: orderPay.orderId, accessToken, paymentCredential: credential, challengeId: body.challengeId })
+      if (result.status === 402) {
+        const header = `Payment method="stripe", intent="charge", amount="${result.amountMinor}", currency="${result.currency}", profile="${result.profileId}", challenge="${result.challengeId}"`
+        return json(result, 402, undefined, true, { 'www-authenticate': header })
+      }
+      return json(result, result.status, undefined, true)
+    }
+  }
+  const orderResult = match(path, '/v1/orders/:orderId/result')
+  if (method === 'GET' && orderResult) {
+    const order = await payvora.orders.get({ orderId: orderResult.orderId, accessToken: bearer(request) })
+    if (order.fulfillmentStatus !== 'succeeded') throw new PayvoraError('RESULT_NOT_READY', { fulfillmentStatus: order.fulfillmentStatus })
+    return json({ orderId: order.id, result: order.result }, 200, undefined, true)
+  }
+  const orderRefund = match(path, '/v1/orders/:orderId/refund-request')
+  if (method === 'POST' && orderRefund) {
+    return json(await payvora.orders.requestRefund({ orderId: orderRefund.orderId, accessToken: bearer(request), reason: body.reason }), 202, undefined, true)
+  }
+  const order = match(path, '/v1/orders/:orderId')
+  if (method === 'GET' && order) return json(publicOrder(await payvora.orders.get({ orderId: order.orderId, accessToken: bearer(request) })), 200, undefined, true)
+
+  const principal = await requireOwner(options, request, body.accountId)
+  const account = match(path, '/v1/accounts/:accountId')
+  if (method === 'GET' && account) {
+    if (account.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    const billing = await payvora.accounts.get(account.accountId)
+    if (!billing) throw new PayvoraError('ACCOUNT_NOT_FOUND')
+    return json(billing)
+  }
+  const settings = match(path, '/v1/accounts/:accountId/settings')
+  if (method === 'PATCH' && settings) {
+    if (settings.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    return json(await payvora.accounts.updateSettings({ accountId: settings.accountId, autoPurchaseExtraCredits: Boolean(body.autoPurchaseExtraCredits) }))
+  }
+  if (method === 'POST' && path === '/v1/checkout/subscription') return json(await payvora.checkout.createSubscription({ ...body, accountId: principal.accountId, idempotencyKey: request.headers.get('idempotency-key') ?? body.idempotencyKey }), 201)
+  if (method === 'POST' && path === '/v1/checkout/credit-package') return json(await payvora.checkout.createCreditPackage({ ...body, accountId: principal.accountId }), 201)
+  if (method === 'POST' && path === '/v1/checkout/one-time') return json(await payvora.checkout.createOneTime({ ...body, accountId: principal.accountId }), 201)
+  if (method === 'POST' && path === '/v1/credits/debit') return json(await payvora.credits.tryDebit({ ...body, accountId: principal.accountId }))
+  if (method === 'POST' && path === '/v1/credits/debit-with-top-up') return json(await payvora.credits.tryDebitWithAutoTopUp({ ...body, accountId: principal.accountId }))
+  if (method === 'POST' && path === '/v1/portal') return json(await payvora.portal.createSession({ accountId: principal.accountId!, returnUrl: body.returnUrl }))
+  if (method === 'POST' && path === '/v1/subscriptions/change') return json(await payvora.subscriptions.change({ ...body, accountId: principal.accountId }))
+  if (method === 'POST' && path === '/v1/subscriptions/cancel-scheduled-downgrade') return json(await payvora.subscriptions.cancelScheduledDowngrade(principal.accountId!))
+  throw new PayvoraError('INVALID_INPUT', { path, method }, 'Route not found')
+}
+
+async function requireOwner(options: PayvoraHandlerOptions, request: Request, bodyAccountId?: string): Promise<AuthenticatedPrincipal> {
+  if (!options.authenticate) throw new PayvoraError('UNAUTHORIZED')
+  const principal = await options.authenticate(request)
+  if (!principal?.accountId) throw new PayvoraError('UNAUTHORIZED')
+  if (!principal.isOwner && !principal.isAdmin) throw new PayvoraError('NOT_OWNER')
+  if (bodyAccountId && bodyAccountId !== principal.accountId && !principal.isAdmin) throw new PayvoraError('NOT_OWNER')
+  return principal
+}
+
+function bearer(request: Request): string {
+  const header = request.headers.get('authorization') ?? ''
+  if (!header.toLowerCase().startsWith('bearer ')) throw new PayvoraError('UNAUTHORIZED')
+  return header.slice(7).trim()
+}
+
+function paymentCredential(request: Request): string | undefined {
+  const header = request.headers.get('authorization') ?? ''
+  if (header.toLowerCase().startsWith('payment ')) return header.slice(8).trim()
+  return undefined
+}
+
+function publicOrder(order: any) {
+  return { orderId: order.id, paymentStatus: order.paymentStatus, fulfillmentStatus: order.fulfillmentStatus, orderStatus: order.orderStatus, totalMinor: order.totalMinor, currency: order.currency, result: order.fulfillmentStatus === 'succeeded' ? order.result : null }
+}
+
+function match(path: string, pattern: string): Record<string, string> | null {
+  const pathParts = path.split('/').filter(Boolean)
+  const patternParts = pattern.split('/').filter(Boolean)
+  if (pathParts.length !== patternParts.length) return null
+  const params: Record<string, string> = {}
+  for (let index = 0; index < patternParts.length; index += 1) {
+    const part = patternParts[index]!
+    if (part.startsWith(':')) params[part.slice(1)] = decodeURIComponent(pathParts[index]!)
+    else if (part !== pathParts[index]) return null
+  }
+  return params
+}
+
+async function readBody(request: Request): Promise<any> {
+  if (request.method === 'GET' || request.method === 'HEAD') return {}
+  const text = await request.text()
+  if (!text) return {}
+  if (request.headers.get('stripe-signature')) return text
+  try {
+    return JSON.parse(text)
+  } catch {
+    return { raw: text }
+  }
+}
+
+function json(body: unknown, status = 200, correlationId?: string, noStore = false, extra: Record<string, string> = {}): Response {
+  const headers: Record<string, string> = { 'content-type': 'application/json; charset=utf-8', ...extra }
+  if (correlationId) headers['x-correlation-id'] = correlationId
+  if (noStore) headers['cache-control'] = 'no-store'
+  return new Response(JSON.stringify(body), { status, headers })
+}

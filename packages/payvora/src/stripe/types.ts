@@ -1,0 +1,86 @@
+export interface StripeEvent {
+  id: string
+  type: string
+  data: { object: Record<string, any> }
+}
+
+export interface StripeSubscription {
+  id: string
+  customer: string
+  status: string
+  cancel_at_period_end: boolean
+  current_period_end: number
+  metadata: Record<string, string>
+  items: { data: Array<{ price: { id: string; unit_amount: number; recurring?: { interval: string } } }> }
+}
+
+export interface CheckoutSessionResult {
+  id: string
+  url: string
+}
+
+export interface CreatedPrice {
+  id: string
+  unitAmount: number
+}
+
+export interface SptRecord {
+  token: string
+  amountCap: number
+  currency: string
+  profileId: string
+  expiresAt: string | null
+  used: boolean
+  challengeId?: string
+}
+
+export interface PaymentIntentResult {
+  id: string
+  status: 'succeeded' | 'failed' | 'requires_action' | 'processing'
+  amount: number
+  currency: string
+}
+
+export interface StripePort {
+  ensureProduct(input: { name: string; existingId?: string | null; metadata?: Record<string, string> }): Promise<{ id: string }>
+  ensureRecurringPrice(input: {
+    productId: string
+    unitAmount: number
+    currency: string
+    interval: 'month' | 'year'
+    lookupKey: string
+  }): Promise<CreatedPrice>
+  ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string }): Promise<CreatedPrice>
+  deactivatePrice(priceId: string): Promise<void>
+  createCustomer(input: { accountId: string; email?: string }): Promise<{ id: string }>
+  createCheckoutSession(input: {
+    mode: 'subscription' | 'payment'
+    customerId: string
+    priceId: string
+    quantity?: number
+    successUrl: string
+    cancelUrl: string
+    metadata: Record<string, string>
+    subscriptionMetadata?: Record<string, string>
+    promotionCodeId?: string
+    idempotencyKey: string
+  }): Promise<CheckoutSessionResult>
+  createPortalSession(input: { customerId: string; returnUrl: string }): Promise<{ url: string }>
+  retrieveSubscription(subscriptionId: string): Promise<StripeSubscription>
+  updateSubscription(input: {
+    subscriptionId: string
+    priceId?: string
+    cancelAtPeriodEnd?: boolean
+    billingCycleAnchor?: 'now'
+    prorationBehavior?: 'none'
+    metadata?: Record<string, string>
+    creditGrant?: 'full' | 'none'
+  }): Promise<{ subscription: StripeSubscription; invoiceEvent?: StripeEvent }>
+  payOffSession(input: { customerId: string; priceId: string; quantity: number; metadata: Record<string, string>; idempotencyKey: string }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }>
+  createCoupon(input: { percentOff?: number; amountOffCents?: number; currency?: string; duration: 'once' }): Promise<{ id: string }>
+  createPromotionCode(input: { couponId: string; code: string }): Promise<{ id: string; code: string }>
+  deactivatePromotionCode(promotionCodeId: string): Promise<void>
+  verifySpt(token: string): Promise<SptRecord>
+  confirmSptPayment(input: { token: string; amount: number; currency: string; idempotencyKey: string; metadata: Record<string, string> }): Promise<PaymentIntentResult>
+  refundPayment(input: { paymentIntentId: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }>
+}

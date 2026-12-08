@@ -1,0 +1,83 @@
+# Host integration
+
+Payvora runs inside an existing Node application. The host owns accounts, authentication, and product behavior. Payvora owns prices, subscriptions, credits, orders, and Stripe calls.
+
+## 1. Database
+
+Set `PAYVORA_DATABASE_URL` to the host database, or pass `storage.databaseUrl` to `createPayvora`. Supported schemes:
+
+- `sqlite:./payvora.sqlite` or `sqlite::memory:` for tests
+- `postgres://` or `postgresql://` when the optional `pg` package is installed
+
+Call `payvora.migrate()` or `payvora migrate` once per deploy. Importing the package does not change schema. Tables are prefixed `payvora_`. Keep host tables separate and store only Payvora ids (`plan.id`, `orderId`) on host rows.
+
+## 2. Stripe
+
+Pass the merchant's secret key and webhook signing secret. Use `mode: 'fake'` in tests and local demos. Use `mode: 'test'` with `sk_test_` keys for Stripe test mode. Live mode throws `LIVE_MODE_NOT_AUTHORIZED` until `liveAuthorized: true` or `PAYVORA_LIVE_AUTHORIZED=true`.
+
+Channels default to Checkout. Add `spt` and `mpp` only after the Stripe account has a business profile id (`profile_...`, not `acct_...`).
+
+Mount `POST /internal/webhooks/stripe` with the raw request body. The HTTP adapter reads `stripe-signature` and verifies it before any credit grant.
+
+## 3. Process API
+
+```ts
+import { createPayvora } from 'payvora/server'
+import { createPayvoraHandler } from 'payvora/http'
+
+const payvora = createPayvora({
+  storage: { databaseUrl: process.env.PAYVORA_DATABASE_URL! },
+  stripe: {
+    secretKey: process.env.PAYVORA_STRIPE_SECRET_KEY,
+    webhookSecret: process.env.PAYVORA_STRIPE_WEBHOOK_SECRET,
+    mode: 'test',
+    channels: ['checkout'],
+  },
+})
+await payvora.migrate()
+
+const handler = createPayvoraHandler({
+  payvora,
+  authenticate: async (request) => {
+    const accountId = await hostAccountId(request)
+    return accountId ? { accountId, isOwner: true } : null
+  },
+})
+```
+
+Owner routes (checkout, debit, portal, subscription changes) require `isOwner` or `isAdmin`. Members can be denied. Payvora does not read your session cookie format.
+
+When the host decides a user action spent credits, call:
+
+```ts
+await payvora.credits.tryDebit({
+  accountId,
+  amount: 40,
+  reason: 'image.generate',
+  idempotencyKey: jobId,
+})
+```
+
+Use `tryDebitWithAutoTopUp` when a shortfall should buy whole top-up packs from the active plan. Both calls are idempotent on `idempotencyKey`.
+
+## 4. Catalog
+
+Admin code in the host calls `catalog.upsertPlan`, `catalog.syncPlan`, `catalog.upsertCreditPackage`, `catalog.syncCreditPackage`, and `catalog.upsertOneTimePrice`. Public clients should read `catalog.listPublicPlans()`, which returns only active plans whose monthly and yearly Stripe prices exist.
+
+A plan stores three USD cent amounts, matching a common catalog shape:
+
+- full monthly list
+- discounted monthly charge
+- annual per-month display (the yearly Stripe price is that figure times 12)
+
+`creditsPerPeriod` is the monthly credit grant. Yearly checkout grants `creditsPerPeriod * 12`.
+
+## 5. Guest and agent buyers
+
+`registerService` publishes a paid capability. `quotes.create` freezes the price. `orders.create` returns an access token once. Later retries with the same idempotency key do not return the token again. Pay with Checkout, SPT, or MPP. Fulfillment runs only after a succeeded payment.
+
+`payvora/buyer` is an HTTP client for that merchant API. `payvora/mcp` exposes read and checkout tools. It does not accept card numbers or shared payment tokens as tool arguments. `pay_order` returns a Checkout URL.
+
+## 6. Checks
+
+`payvora doctor --json` reports migration, Stripe config, webhook secret, and the live-mode gate. `payvora init --json` prints a plan and writes nothing. `payvora init --apply` writes example files only when they are absent.

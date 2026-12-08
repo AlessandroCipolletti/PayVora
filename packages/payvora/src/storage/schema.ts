@@ -1,0 +1,248 @@
+export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS payvora_schema_migrations (
+  version INTEGER PRIMARY KEY,
+  applied_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_plans (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  credits_per_period INTEGER NOT NULL,
+  display_order INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  currency TEXT NOT NULL DEFAULT 'usd',
+  full_monthly_list_amount_cents INTEGER NOT NULL DEFAULT 0,
+  discounted_monthly_amount_cents INTEGER NOT NULL DEFAULT 0,
+  annual_display_monthly_amount_cents INTEGER NOT NULL DEFAULT 0,
+  stripe_product_id TEXT,
+  top_up_pack_credits INTEGER NOT NULL DEFAULT 1000,
+  top_up_pack_amount_cents INTEGER,
+  stripe_top_up_price_id TEXT,
+  top_up_synced_amount_cents INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_plan_prices (
+  id TEXT PRIMARY KEY,
+  plan_id TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  interval TEXT NOT NULL,
+  promotional_amount_cents INTEGER NOT NULL,
+  list_amount_cents INTEGER NOT NULL,
+  stripe_price_id TEXT,
+  synced_amount_cents INTEGER,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(plan_id, currency, interval)
+);
+CREATE TABLE IF NOT EXISTS payvora_credit_packages (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  credits_amount INTEGER NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'usd',
+  is_active INTEGER NOT NULL DEFAULT 1,
+  display_order INTEGER NOT NULL DEFAULT 0,
+  stripe_product_id TEXT,
+  stripe_price_id TEXT,
+  synced_amount_cents INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_one_time_prices (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  amount_cents INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  credits_granted INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  stripe_product_id TEXT,
+  stripe_price_id TEXT,
+  synced_amount_cents INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_accounts (
+  account_id TEXT PRIMARY KEY,
+  stripe_customer_id TEXT,
+  stripe_subscription_id TEXT,
+  plan_id TEXT,
+  status TEXT NOT NULL DEFAULT 'none',
+  billing_interval TEXT,
+  current_period_end TEXT,
+  cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+  credits_balance INTEGER NOT NULL DEFAULT 0,
+  auto_purchase_extra_credits INTEGER NOT NULL DEFAULT 1,
+  pending_downgrade_plan_id TEXT,
+  pending_downgrade_interval TEXT,
+  user_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_credit_ledger (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  balance_after INTEGER NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  reason TEXT,
+  metadata_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_payment_logs (
+  id TEXT PRIMARY KEY,
+  account_id TEXT,
+  order_id TEXT,
+  type TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  provider_object_id TEXT,
+  metadata_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_audit_logs (
+  id TEXT PRIMARY KEY,
+  account_id TEXT,
+  actor_type TEXT,
+  action TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_webhook_inbox (
+  event_id TEXT PRIMARY KEY,
+  event_type TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  handled_at TEXT
+);
+CREATE TABLE IF NOT EXISTS payvora_discount_codes (
+  id TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  usage_mode TEXT NOT NULL,
+  percent_off INTEGER,
+  amount_off_cents INTEGER,
+  currency TEXT,
+  stripe_coupon_id TEXT,
+  stripe_promotion_code_id TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  expires_at TEXT,
+  max_redemptions INTEGER,
+  applies_to_subscription INTEGER NOT NULL DEFAULT 1,
+  applies_to_credit_package INTEGER NOT NULL DEFAULT 1,
+  restricted_plan_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_discount_redemptions (
+  id TEXT PRIMARY KEY,
+  discount_code_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  user_id TEXT,
+  context TEXT NOT NULL,
+  stripe_checkout_session_id TEXT NOT NULL UNIQUE,
+  subtotal_cents INTEGER NOT NULL,
+  discount_amount_cents INTEGER NOT NULL,
+  amount_paid_cents INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_idempotency (
+  scope TEXT NOT NULL,
+  key TEXT NOT NULL,
+  request_digest TEXT NOT NULL,
+  response_json TEXT NOT NULL,
+  status INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (scope, key)
+);
+CREATE TABLE IF NOT EXISTS payvora_services (
+  id TEXT PRIMARY KEY,
+  version TEXT NOT NULL,
+  description TEXT NOT NULL,
+  input_schema_json TEXT NOT NULL,
+  pricing_json TEXT NOT NULL,
+  fulfillment_mode TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_quotes (
+  id TEXT PRIMARY KEY,
+  service_id TEXT NOT NULL,
+  service_version TEXT NOT NULL,
+  input_json TEXT NOT NULL,
+  input_digest TEXT NOT NULL,
+  amount_subtotal_minor INTEGER NOT NULL,
+  tax_minor INTEGER NOT NULL,
+  amount_total_minor INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  consumed_by_order_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_orders (
+  id TEXT PRIMARY KEY,
+  quote_id TEXT NOT NULL UNIQUE,
+  access_token_hash TEXT NOT NULL,
+  idempotency_key TEXT,
+  payment_status TEXT NOT NULL,
+  fulfillment_status TEXT NOT NULL,
+  order_status TEXT NOT NULL,
+  total_minor INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  result_json TEXT,
+  refunded_minor INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_payment_attempts (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  state TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  stripe_payment_intent_id TEXT,
+  checkout_session_id TEXT,
+  idempotency_key TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_challenges (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL,
+  attempt_id TEXT NOT NULL,
+  binding_digest TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  state TEXT NOT NULL,
+  receipt_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_outbox (
+  id TEXT PRIMARY KEY,
+  aggregate_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  published_at TEXT
+);
+CREATE TABLE IF NOT EXISTS payvora_jobs (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payvora_ledger_account ON payvora_credit_ledger(account_id);
+CREATE INDEX IF NOT EXISTS idx_payvora_attempts_order ON payvora_payment_attempts(order_id);
+CREATE INDEX IF NOT EXISTS idx_payvora_payments_account ON payvora_payment_logs(account_id);
+`

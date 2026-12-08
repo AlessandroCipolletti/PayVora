@@ -1,0 +1,102 @@
+{
+  "name": "payvora",
+  "version": "0.1.0",
+  "description": "Open-source payment SDK for plans, credits, Stripe Checkout, and agent-payable one-time purchases. Self-hosted. No Payvora account.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AlessandroCipolletti/Payvora.git",
+    "directory": "packages/payvora"
+  },
+  "bugs": {
+    "url": "https://github.com/AlessandroCipolletti/Payvora/issues"
+  },
+  "homepage": "https://github.com/AlessandroCipolletti/Payvora#readme",
+  "keywords": [
+    "stripe",
+    "payments",
+    "payment-sdk",
+    "agentic-commerce",
+    "ai-agents",
+    "machine-payments",
+    "mpp",
+    "shared-payment-token",
+    "paid-api",
+    "checkout",
+    "typescript",
+    "credits",
+    "subscriptions"
+  ],
+  "bin": {
+    "payvora": "bin/payvora.js"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "capabilities.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "exports": {
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "import": "./dist/server/index.js",
+      "default": "./dist/server/index.js"
+    },
+    "./http": {
+      "types": "./dist/http/index.d.ts",
+      "import": "./dist/http/index.js",
+      "default": "./dist/http/index.js"
+    },
+    "./stripe": {
+      "types": "./dist/stripe/index.d.ts",
+      "import": "./dist/stripe/index.js",
+      "default": "./dist/stripe/index.js"
+    },
+    "./types": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/types/index.js",
+      "default": "./dist/types/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js",
+      "default": "./dist/testing/index.js"
+    },
+    "./manifest": {
+      "types": "./dist/manifest/index.d.ts",
+      "import": "./dist/manifest/index.js",
+      "default": "./dist/manifest/index.js"
+    },
+    "./buyer": {
+      "types": "./dist/buyer/index.d.ts",
+      "import": "./dist/buyer/index.js",
+      "default": "./dist/buyer/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp/index.d.ts",
+      "import": "./dist/mcp/index.js",
+      "default": "./dist/mcp/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && node --experimental-strip-types --test --test-reporter=spec test/**/*.test.ts"
+  },
+  "optionalDependencies": {
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3"
+  }
+}

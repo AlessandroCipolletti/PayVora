@@ -1,0 +1,103 @@
+export interface ErrorSpec {
+  httpStatus: number
+  retryable: boolean
+  message: string
+}
+
+export const ERRORS = {
+  MIGRATION_REQUIRED: {
+    httpStatus: 503,
+    retryable: true,
+    message: 'Database schema is not migrated. Run payvora migrate.',
+  },
+  UNSUPPORTED_DATABASE: {
+    httpStatus: 400,
+    retryable: false,
+    message: 'Unsupported database URL. Use sqlite: or postgres: schemes.',
+  },
+  STORAGE_DRIVER_MISSING: {
+    httpStatus: 500,
+    retryable: false,
+    message: 'PostgreSQL driver pg is not installed.',
+  },
+  INVALID_AMOUNT: { httpStatus: 422, retryable: false, message: 'Amount must be a positive safe integer.' },
+  INVALID_INPUT: { httpStatus: 422, retryable: false, message: 'Input failed validation.' },
+  PLAN_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Plan not found.' },
+  PRICE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Price not found.' },
+  PACKAGE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Credit package not found.' },
+  ACCOUNT_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Billing account not found.' },
+  STRIPE_NOT_CONFIGURED: { httpStatus: 503, retryable: false, message: 'Stripe is not configured.' },
+  STRIPE_ERROR: { httpStatus: 502, retryable: true, message: 'Stripe request failed.' },
+  INSUFFICIENT_CREDITS: { httpStatus: 402, retryable: false, message: 'Not enough credits.' },
+  INSUFFICIENT_CREDITS_RECOVERABLE: {
+    httpStatus: 402,
+    retryable: true,
+    message: 'Not enough credits. Top-up did not complete.',
+  },
+  TOP_UP_NOT_CONFIGURED: { httpStatus: 409, retryable: false, message: 'Plan has no Stripe top-up price.' },
+  AUTO_TOP_UP_NOT_ALLOWED: {
+    httpStatus: 409,
+    retryable: false,
+    message: 'Automatic top-up is not allowed while the subscription is set to cancel.',
+  },
+  CREDIT_PACK_PURCHASE_NOT_ALLOWED: {
+    httpStatus: 409,
+    retryable: false,
+    message: 'Credit packs require an active subscription that renews.',
+  },
+  WEBHOOK_SIGNATURE_INVALID: { httpStatus: 400, retryable: false, message: 'Stripe webhook signature is invalid.' },
+  WEBHOOK_SECRET_MISSING: { httpStatus: 500, retryable: false, message: 'Webhook signing secret is not configured.' },
+  DISCOUNT_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Discount code not found.' },
+  DISCOUNT_INACTIVE: { httpStatus: 409, retryable: false, message: 'Discount code is inactive.' },
+  DISCOUNT_EXPIRED: { httpStatus: 409, retryable: false, message: 'Discount code is expired.' },
+  DISCOUNT_ALREADY_USED: { httpStatus: 409, retryable: false, message: 'Discount code was already used.' },
+  DISCOUNT_CODE_NOT_APPLICABLE: { httpStatus: 409, retryable: false, message: 'Discount code does not apply.' },
+  NOT_OWNER: { httpStatus: 403, retryable: false, message: 'Only the billing owner can do this.' },
+  UNAUTHORIZED: { httpStatus: 401, retryable: false, message: 'Authentication is required.' },
+  QUOTE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Quote not found.' },
+  QUOTE_EXPIRED: { httpStatus: 410, retryable: false, message: 'Quote expired. Request a new quote.' },
+  QUOTE_CONSUMED: { httpStatus: 409, retryable: false, message: 'Quote was already used.' },
+  BUDGET_EXCEEDED: { httpStatus: 409, retryable: false, message: 'Quote total exceeds the maximum budget.' },
+  ORDER_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Order not found.' },
+  CHANNEL_CONFLICT: { httpStatus: 409, retryable: true, message: 'Another payment attempt is still open.' },
+  CHANNEL_UNAVAILABLE: { httpStatus: 409, retryable: false, message: 'Payment channel is not enabled.' },
+  PAYMENT_PENDING: { httpStatus: 202, retryable: true, message: 'Payment outcome is not final yet.' },
+  TOKEN_EXPIRED: { httpStatus: 409, retryable: false, message: 'Payment credential expired.' },
+  TOKEN_INVALID: { httpStatus: 422, retryable: false, message: 'Payment credential is invalid.' },
+  SPT_AMOUNT_EXCEEDED: { httpStatus: 422, retryable: false, message: 'Shared payment token does not cover this amount.' },
+  IDEMPOTENCY_CONFLICT: { httpStatus: 409, retryable: false, message: 'Idempotency key was reused with a different request.' },
+  SERVICE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Service not found.' },
+  HANDLER_NOT_REGISTERED: { httpStatus: 409, retryable: true, message: 'Fulfillment handler is not registered in this process.' },
+  RESULT_NOT_READY: { httpStatus: 409, retryable: true, message: 'Result is not ready.' },
+  REFUND_EXCEEDS_PAYMENT: { httpStatus: 409, retryable: false, message: 'Refund exceeds the amount collected.' },
+  LIVE_MODE_NOT_AUTHORIZED: {
+    httpStatus: 403,
+    retryable: false,
+    message: 'Live Stripe mode requires PAYVORA_LIVE_AUTHORIZED=true.',
+  },
+  FEATURE_NOT_AVAILABLE: { httpStatus: 501, retryable: false, message: 'This feature is not available.' },
+  CHALLENGE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Payment challenge not found.' },
+} as const satisfies Record<string, ErrorSpec>
+
+export type ErrorCode = keyof typeof ERRORS
+
+export class PayvoraError extends Error {
+  readonly code: ErrorCode
+  readonly httpStatus: number
+  readonly retryable: boolean
+  readonly details: Record<string, unknown>
+
+  constructor(code: ErrorCode, details: Record<string, unknown> = {}, message?: string) {
+    const spec = ERRORS[code]
+    super(message ?? spec.message)
+    this.name = 'PayvoraError'
+    this.code = code
+    this.httpStatus = spec.httpStatus
+    this.retryable = spec.retryable
+    this.details = details
+  }
+}
+
+export function isPayvoraError(error: unknown): error is PayvoraError {
+  return error instanceof PayvoraError
+}

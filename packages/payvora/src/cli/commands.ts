@@ -1,0 +1,124 @@
+import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { configFromEnv, redactConfig, resolveConfig } from '../config.js'
+import { readManifest } from '../manifest/index.js'
+import { Payvora } from '../server/payvora.js'
+
+export const PACKAGE_VERSION = '0.1.0'
+
+const TOPICS: Record<string, string> = {
+  configuration: 'Set PAYVORA_DATABASE_URL to sqlite:./payvora.sqlite or a postgres URL. Set PAYVORA_STRIPE_SECRET_KEY and PAYVORA_STRIPE_WEBHOOK_SECRET. Fake mode: PAYVORA_STRIPE_MODE=fake. Run payvora migrate before serving traffic. Do not put secrets in client bundles.',
+  checkout: 'Sync a plan, then call checkout.createSubscription or POST /v1/checkout/subscription. Treat the browser return URL as untrusted. Credits are granted from the signed webhook checkout.session.completed.',
+  mpp: 'MPP is a Stripe charge challenge on POST /v1/orders/{id}/pay/mpp. A missing credential returns 402 and WWW-Authenticate. Retry with Authorization: Payment. Live enablement requires a Stripe business profile and PAYVORA_LIVE_AUTHORIZED=true. Crypto modes are not supported.',
+  spt: 'POST /v1/orders/{id}/pay/spt with a merchant-scoped shared payment token. Payvora does not collect card numbers. The token is not returned in MCP tool descriptions.',
+  credits: 'Plans include creditsPerPeriod. tryDebit spends them. tryDebitWithAutoTopUp buys whole top-up packs when the plan has a synced top-up price and the subscription is renewing.',
+  limitations: 'Payvora does not create Stripe accounts, hold funds, or issue payer wallets. Feature gates and paywall UI stay in the host app. Live MPP/SPT eligibility is a Stripe account property, not an SDK guarantee.',
+}
+
+export async function infoCommand() {
+  const manifest = readManifest()
+  return { name: 'payvora', version: PACKAGE_VERSION, manifestVersion: manifest.version, needsAccount: false, hostedControlPlane: false }
+}
+
+export async function doctorCommand(env: NodeJS.ProcessEnv = process.env) {
+  const payvora = new Payvora(configFromEnv(env))
+  try {
+    return await payvora.doctor()
+  } finally {
+    await payvora.close()
+  }
+}
+
+export async function migrateCommand(env: NodeJS.ProcessEnv = process.env) {
+  const payvora = new Payvora(configFromEnv(env))
+  try {
+    return await payvora.migrate()
+  } finally {
+    await payvora.close()
+  }
+}
+
+export async function migrateStatusCommand(env: NodeJS.ProcessEnv = process.env) {
+  const payvora = new Payvora(configFromEnv(env))
+  try {
+    await payvora.readyPromise()
+    const version = await payvora.store.schemaVersion()
+    return { version, migrated: version >= 1, requiredVersion: 1 }
+  } finally {
+    await payvora.close()
+  }
+}
+
+export async function inspectCommand(cwd = process.cwd()) {
+  const packagePath = path.join(cwd, 'package.json')
+  if (!existsSync(packagePath)) return { cwd, packageManager: null, framework: null, hasPayvora: false }
+  const pkg = JSON.parse(readFileSync(packagePath, 'utf8'))
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies }
+  const framework = deps.next ? 'next' : deps.express ? 'express' : deps.fastify ? 'fastify' : deps.hono ? 'hono' : 'node'
+  return { cwd, packageManager: existsSync(path.join(cwd, 'pnpm-lock.yaml')) ? 'pnpm' : existsSync(path.join(cwd, 'yarn.lock')) ? 'yarn' : 'npm', framework, hasPayvora: Boolean(deps.payvora) }
+}
+
+export async function initCommand(options: { cwd?: string; dryRun?: boolean; apply?: boolean }) {
+  const cwd = options.cwd ?? process.cwd()
+  const inspection = await inspectCommand(cwd)
+  const files = [
+    { path: 'payvora.host.example.ts', contents: EXAMPLE_HOST },
+    { path: '.env.payvora.example', contents: ENV_EXAMPLE },
+  ]
+  const plan = { dryRun: options.dryRun !== false && !options.apply, inspection, files: files.map((file) => file.path), manualSteps: ['Create a Stripe account', 'Set webhook endpoint to /internal/webhooks/stripe', 'Run payvora migrate', 'Do not set PAYVORA_LIVE_AUTHORIZED until a human approves live charges'] }
+  if (!options.apply) return plan
+  for (const file of files) {
+    const target = path.join(cwd, file.path)
+    if (existsSync(target)) continue
+    mkdirSync(path.dirname(target), { recursive: true })
+    writeFileSync(target, file.contents)
+  }
+  return { ...plan, dryRun: false, wrote: files.map((file) => file.path).filter((file) => existsSync(path.join(cwd, file))) }
+}
+
+export function docsCommand(topic: string) {
+  const body = TOPICS[topic]
+  if (!body) return { ok: false, topic, topics: Object.keys(TOPICS) }
+  return { ok: true, topic, markdown: body }
+}
+
+export async function reconcileCommand(env: NodeJS.ProcessEnv = process.env) {
+  const config = resolveConfig(configFromEnv(env))
+  const payvora = new Payvora({ storage: { databaseUrl: config.databaseUrl }, stripe: config.stripe, now: config.now })
+  try {
+    return { ...(await payvora.reconcile({ dryRun: true })), config: redactConfig(config) }
+  } finally {
+    await payvora.close()
+  }
+}
+
+const ENV_EXAMPLE = `PAYVORA_DATABASE_URL=sqlite:./payvora.sqlite
+PAYVORA_STRIPE_MODE=fake
+PAYVORA_STRIPE_SECRET_KEY=sk_test_replace_me
+PAYVORA_STRIPE_WEBHOOK_SECRET=whsec_replace_me
+PAYVORA_STRIPE_BUSINESS_PROFILE_ID=
+PAYVORA_CHANNELS=checkout
+PAYVORA_CURRENCY=usd
+PAYVORA_LIVE_AUTHORIZED=false
+`
+
+const EXAMPLE_HOST = `import { createPayvora } from 'payvora/server'
+import { createPayvoraHandler } from 'payvora/http'
+
+const payvora = createPayvora({
+  storage: { databaseUrl: process.env.PAYVORA_DATABASE_URL! },
+  stripe: {
+    secretKey: process.env.PAYVORA_STRIPE_SECRET_KEY,
+    webhookSecret: process.env.PAYVORA_STRIPE_WEBHOOK_SECRET,
+    mode: process.env.PAYVORA_STRIPE_MODE === 'fake' ? 'fake' : 'test',
+    channels: ['checkout'],
+  },
+})
+
+await payvora.migrate()
+
+export const handler = createPayvoraHandler({
+  payvora,
+  authenticate: async () => ({ accountId: 'acct_demo', isOwner: true }),
+})
+`

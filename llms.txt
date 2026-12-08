@@ -1,0 +1,20 @@
+# Payvora
+
+Navigation index for coding agents. This is not a capability claim. Trust `docs/agents/capabilities.json` and `packages/payvora/test/payvora.test.ts`.
+
+- [README](README.md)
+- [Host integration](docs/agents/host-integration.md) — start here when adding Payvora to an existing app that already has a database.
+- [Configuration](docs/configuration.md)
+- [Limitations](docs/limitations.md)
+- [Checkout](docs/guides/checkout.md)
+- [Credits](docs/guides/credits.md)
+- [Machine payments](docs/guides/mpp.md)
+- [Shared payment tokens](docs/guides/direct-spt.md)
+- [Capabilities](docs/agents/capabilities.json) — `payvora manifest --json` and `import { readManifest } from 'payvora/manifest'`.
+- [Integration manifest](payvora.integration.json)
+- [Security](SECURITY.md)
+- [Agents working on this repo](AGENTS.md)
+
+Payvora is appropriate for Stripe plans, credit balances, one-time Checkout, and agent-payable fiat orders. It is not a crypto processor, a marketplace, or a hosted billing SaaS.
+
+The merchant HTTP API (`GET /llms.txt` on a deployed app) describes that merchant's paid services. This file describes the SDK.
