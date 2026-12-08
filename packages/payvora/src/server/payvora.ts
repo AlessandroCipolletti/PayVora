@@ -1182,20 +1182,30 @@ export class Payvora {
     openapi: () => buildOpenApi(),
   }
 
-  async doctor(): Promise<{ ok: boolean; checks: Array<{ id: string; ok: boolean; code?: string; detail?: string }> }> {
+  async doctor(): Promise<{ ok: boolean; checks: Array<{ id: string; ok: boolean; level?: 'pass' | 'warn' | 'fail'; code?: string; detail?: string }>; config: Record<string, unknown> }> {
     await this.ready
-    const checks: Array<{ id: string; ok: boolean; code?: string; detail?: string }> = []
+    const checks: Array<{ id: string; ok: boolean; level?: 'pass' | 'warn' | 'fail'; code?: string; detail?: string }> = []
     const version = await this.store.schemaVersion()
     checks.push({
       id: 'migrations',
       ok: version >= REQUIRED_SCHEMA_VERSION,
+      level: version >= REQUIRED_SCHEMA_VERSION ? 'pass' : 'fail',
       code: version >= REQUIRED_SCHEMA_VERSION ? undefined : 'MIGRATION_REQUIRED',
       detail: `version ${version}/${REQUIRED_SCHEMA_VERSION}`,
     })
-    checks.push({ id: 'stripe', ok: this.config.stripe.mode === 'fake' || Boolean(this.config.stripe.secretKey), code: this.stripe ? undefined : 'STRIPE_NOT_CONFIGURED' })
-    checks.push({ id: 'webhook_secret', ok: this.config.stripe.mode === 'fake' || Boolean(this.config.stripe.webhookSecret), code: this.config.stripe.webhookSecret ? undefined : 'WEBHOOK_SECRET_MISSING' })
-    checks.push({ id: 'live_gate', ok: this.config.stripe.mode !== 'live' || this.config.liveAuthorized, code: this.config.stripe.mode === 'live' && !this.config.liveAuthorized ? 'LIVE_MODE_NOT_AUTHORIZED' : undefined })
-    return { ok: checks.every((check) => check.ok), checks }
+    checks.push({ id: 'stripe', ok: this.config.stripe.mode === 'fake' || Boolean(this.config.stripe.secretKey), level: this.stripe ? 'pass' : 'fail', code: this.stripe ? undefined : 'STRIPE_NOT_CONFIGURED' })
+    checks.push({ id: 'webhook_secret', ok: this.config.stripe.mode === 'fake' || Boolean(this.config.stripe.webhookSecret), level: this.config.stripe.webhookSecret || this.config.stripe.mode === 'fake' ? 'pass' : 'fail', code: this.config.stripe.webhookSecret ? undefined : 'WEBHOOK_SECRET_MISSING' })
+    checks.push({ id: 'live_gate', ok: this.config.stripe.mode !== 'live' || this.config.liveAuthorized, level: this.config.stripe.mode === 'live' && !this.config.liveAuthorized ? 'fail' : 'pass', code: this.config.stripe.mode === 'live' && !this.config.liveAuthorized ? 'LIVE_MODE_NOT_AUTHORIZED' : undefined })
+    checks.push({ id: 'channels', ok: true, level: 'pass', detail: this.config.stripe.channels.join(',') || 'none' })
+    const mppWithoutProfile = this.config.stripe.channels.includes('mpp') && !this.config.stripe.businessProfileId
+    checks.push({
+      id: 'business_profile',
+      ok: true,
+      level: mppWithoutProfile ? 'warn' : 'pass',
+      code: mppWithoutProfile ? 'BUSINESS_PROFILE_MISSING' : undefined,
+      detail: this.config.stripe.businessProfileId ? 'present' : 'absent',
+    })
+    return { ok: checks.every((check) => check.ok), checks, config: redactConfig(this.config) }
   }
 
   async reconcile(input: { dryRun: boolean } = { dryRun: true }): Promise<{ dryRun: boolean; findings: Array<{ code: string; detail: string }>; appliedDowngrades: string[]; expiredAttempts: string[] }> {

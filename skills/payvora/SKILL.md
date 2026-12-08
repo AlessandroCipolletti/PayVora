@@ -5,13 +5,14 @@ description: Integrate payvora for Stripe plans, credits, Checkout, or agent-pay
 
 # Payvora integration
 
-1. Read `docs/agents/capabilities.json`. Do not claim live Stripe or live MPP unless that file says they are tested.
-2. Inspect the host for an existing database URL, framework, and auth boundary. Do not overwrite an existing billing library.
-3. Add `payvora`. Configure `PAYVORA_DATABASE_URL` and Stripe test keys. Run `payvora migrate`.
-4. Call `createPayvora` from server code only. Mount `createPayvoraHandler` and pass `authenticate` that returns the host `accountId` and `isOwner`.
-5. Define plans with `catalog.upsertPlan` and `catalog.syncPlan`. Debit credits with an idempotency key when the host records usage.
-6. For a paid API, `registerService`, then quote and create orders. Keep access tokens out of logs.
-7. Run `payvora doctor --json`. Report human steps that remain: Stripe account, webhook endpoint, and `PAYVORA_LIVE_AUTHORIZED` for production.
-8. Stop if the user wants crypto, marketplace Connect payouts, or a hosted Payvora account. Those are unsupported.
+1. Read `llms.txt`, then `docs/agents/capabilities.json`. Do not claim live Stripe or live MPP unless that file says they are tested.
+2. Run `payvora inspect --json`. Note `hasFilevora` if present. Do not import Filevora from Payvora code.
+3. Run `payvora init` and, when the user wants files, `payvora init --apply`. Configure `PAYVORA_*` only.
+4. Run `payvora migrate`, `payvora migrate plan`, and `payvora doctor --json`.
+5. Call `createPayvora` from server code only. Mount `createPayvoraHandler` and pass `authenticate` that returns the host `accountId`, `isOwner`, and `isAdmin`.
+6. For owner billing, follow `docs/recipes/owner-billing.md`. For a paid API, follow `docs/recipes/paid-api.md`.
+7. Use `payvora/buyer` or `payvora buy` for the guest HTTP API. Use `payvora mcp` only for Checkout pay. Never put shared payment tokens in MCP arguments.
+8. Report human steps that remain: Stripe account, webhook endpoint, and `PAYVORA_LIVE_AUTHORIZED` for production.
+9. Stop if the user wants crypto, marketplace Connect payouts, a hosted Payvora account, or a guest cancel-before-stale route. Those are unsupported.
 
 Do not put secrets in client bundles, MCP arguments, or git.

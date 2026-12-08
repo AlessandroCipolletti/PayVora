@@ -25,7 +25,14 @@
     "init --apply",
     "docs --topic <topic>",
     "reconcile --json",
-    "manifest --json"
+    "reconcile --apply",
+    "manifest --json",
+    "migrate plan",
+    "config validate --json",
+    "discovery export --json",
+    "test --scenario <name>",
+    "buy <action> --base-url <url>",
+    "mcp"
   ],
   "env": [
     "PAYVORA_DATABASE_URL",
@@ -73,11 +80,21 @@
     "postgresPlaceholderSql": "tested",
     "mysqlSchemaSql": "tested",
     "reconcileDryRun": "tested",
+    "reconcileApply": "tested",
     "mcpReadTools": "tested",
+    "buyerClient": "tested",
+    "buyerCli": "tested",
+    "mcpStdio": "tested",
+    "inspect": "tested",
+    "initApply": "tested",
+    "configValidate": "tested",
+    "testScenario": "tested",
+    "recipesCi": "tested",
+    "openapiRoutes": "tested",
     "liveStripeNetwork": "unsupported",
     "hostedControlPlane": "unsupported",
     "payerWalletIssuance": "unsupported",
     "cryptoPayments": "unsupported"
   },
-  "notes": "Live Stripe network calls and live MPP eligibility are not claimed. FakeStripe plus a mocked Stripe HTTP client are what the tests run. MySQL is supported via optional mysql2; live MySQL round-trips run when PAYVORA_MYSQL_URL is set. reconcile --apply expires attempting attempts older than 15 minutes that have no PaymentIntent, and expires the Stripe Checkout Session. A processing attempt is reported and left in place."
+  "notes": "Live Stripe network calls and live MPP eligibility are not claimed. FakeStripe plus a mocked Stripe HTTP client are what the tests run. MySQL is supported via optional mysql2; live MySQL round-trips run when PAYVORA_MYSQL_URL is set. reconcile --apply expires attempting attempts older than 15 minutes that have no PaymentIntent, and expires the Stripe Checkout Session. A processing attempt is reported and left in place. Payvora does not depend on Filevora. A host may install both packages and share a database URL because table prefixes differ."
 }

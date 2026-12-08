@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AlessandroCipolletti/Payvora/schemas/integration.schema.json",
+  "type": "object",
+  "required": ["schema_version", "package", "package_version", "needs_account", "recipes", "validation"],
+  "additionalProperties": true,
+  "properties": {
+    "package": { "const": "payvora" },
+    "needs_account": { "const": false },
+    "recipes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "path", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "path": { "type": "string" },
+          "status": { "type": "string" }
+        }
+      }
+    }
+  }
+}

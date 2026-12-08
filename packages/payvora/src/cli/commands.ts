@@ -1,8 +1,11 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { configFromEnv, redactConfig, resolveConfig } from '../config.js'
+import { fileURLToPath } from 'node:url'
+import { createBuyer } from '../buyer/client.js'
+import { configFromEnv, redactConfig, resolveConfig, validateConfigEnv } from '../config.js'
 import { readManifest } from '../manifest/index.js'
 import { Payvora, REQUIRED_SCHEMA_VERSION } from '../server/payvora.js'
+import { runScenario, SCENARIOS } from './scenarios.js'
 
 export const PACKAGE_VERSION = '0.1.0'
 
@@ -17,6 +20,9 @@ const TOPICS: Record<string, string> = {
   subscriptions: 'Owner portal creates a Stripe Customer Portal session. subscriptions.change upgrades immediately or schedules a downgrade with a Stripe subscription schedule. Without a subscription it returns Checkout. Reconcile --apply lands due downgrades.',
   admin: 'Admin HTTP under /v1/admin requires isAdmin. List accounts, payments, audit, and discount redemptions with q/cursor/limit. POST /v1/admin/credits/grant writes an audit row.',
   limitations: 'Payvora does not create Stripe accounts, hold funds, or issue payer wallets. Feature gates and paywall UI stay in the host app. Live MPP/SPT eligibility is a Stripe account property, not an SDK guarantee.',
+  buyer: 'payvora buy talks to a merchant HTTP API. Use services, quote, order, status, checkout, spt, mpp, result, and refund with --base-url. Owner subscription, portal, and admin routes stay on the host session.',
+  mcp: 'payvora mcp serves Checkout-only tools over stdio. pay_order returns a Checkout URL. Do not put shared payment tokens or Payment credentials in tool arguments.',
+  install: 'Run payvora inspect, then payvora init, payvora migrate, and payvora doctor. Configure PAYVORA_* only. Payvora does not depend on Filevora. A host may install both.',
 }
 
 export async function infoCommand() {
@@ -53,37 +59,173 @@ export async function migrateStatusCommand(env: NodeJS.ProcessEnv = process.env)
   }
 }
 
+export async function migratePlanCommand(env: NodeJS.ProcessEnv = process.env) {
+  const status = await migrateStatusCommand(env)
+  return {
+    ...status,
+    applyNeeded: !status.migrated,
+    plan: status.migrated ? 'Schema is current. No migrate is required.' : `Run payvora migrate to reach schema ${status.requiredVersion}.`,
+  }
+}
+
+export function configValidateCommand(env: NodeJS.ProcessEnv = process.env) {
+  return validateConfigEnv(env)
+}
+
+export async function discoveryExportCommand(env: NodeJS.ProcessEnv = process.env) {
+  const config = resolveConfig(configFromEnv(env))
+  const payvora = new Payvora({ storage: { databaseUrl: config.databaseUrl }, stripe: config.stripe, currency: config.currency, liveAuthorized: config.liveAuthorized, verifiedChannels: config.verifiedChannels, now: config.now })
+  try {
+    await payvora.readyPromise()
+    const services = await payvora.services.list()
+    return {
+      services: services.map((service) => ({ id: service.id, version: service.version, description: service.description })),
+      paymentCapabilities: payvora.discovery.paymentCapabilities(),
+      config: redactConfig(config),
+    }
+  } finally {
+    await payvora.close()
+  }
+}
+
+export async function scenarioCommand(name: string) {
+  return runScenario(name)
+}
+
+export function scenarioNames() {
+  return [...SCENARIOS]
+}
+
+export async function buyCommand(input: {
+  action: string
+  baseUrl?: string
+  fetchImpl?: typeof fetch
+  accessToken?: string
+  token?: string
+  credential?: string
+  serviceId?: string
+  quoteId?: string
+  orderId?: string
+  idempotencyKey?: string
+  input?: Record<string, unknown>
+  successUrl?: string
+  cancelUrl?: string
+  challengeId?: string
+  reason?: string
+}) {
+  if (!input.baseUrl) return { ok: false, code: 'INVALID_INPUT', message: 'Missing --base-url' }
+  const buyer = createBuyer({ baseUrl: input.baseUrl, fetchImpl: input.fetchImpl })
+  const key = input.idempotencyKey ?? `buy-${input.action}`
+  switch (input.action) {
+    case 'services':
+      return buyer.listServices()
+    case 'capabilities':
+      return buyer.paymentCapabilities()
+    case 'quote':
+      return buyer.quote({ serviceId: input.serviceId ?? '', input: input.input ?? {} })
+    case 'order':
+      return buyer.createOrder(input.quoteId ?? '', key)
+    case 'status':
+      return buyer.getOrder(input.orderId ?? '', input.accessToken ?? '')
+    case 'checkout':
+      return buyer.payCheckout(input.orderId ?? '', input.accessToken ?? '', { successUrl: input.successUrl ?? 'https://app.test/success', cancelUrl: input.cancelUrl ?? 'https://app.test/cancel' }, key)
+    case 'spt':
+      return buyer.paySpt(input.orderId ?? '', input.accessToken ?? '', input.token ?? '', key)
+    case 'mpp':
+      return buyer.payMpp(input.orderId ?? '', input.accessToken ?? '', { credential: input.credential, challengeId: input.challengeId })
+    case 'result':
+      return buyer.getResult(input.orderId ?? '', input.accessToken ?? '')
+    case 'refund':
+      return buyer.requestRefund(input.orderId ?? '', input.accessToken ?? '', input.reason)
+    default:
+      return { ok: false, code: 'INVALID_INPUT', message: `Unknown buy action ${input.action}` }
+  }
+}
+
 export async function inspectCommand(cwd = process.cwd()) {
   const packagePath = path.join(cwd, 'package.json')
-  if (!existsSync(packagePath)) return { cwd, packageManager: null, framework: null, hasPayvora: false }
+  const envFile = existsSync(path.join(cwd, '.env'))
+  const envExample = existsSync(path.join(cwd, '.env.payvora.example'))
+  const databaseUrlSet = Boolean(process.env.PAYVORA_DATABASE_URL) || envFileContains(path.join(cwd, '.env'), 'PAYVORA_DATABASE_URL')
+  if (!existsSync(packagePath)) {
+    return { cwd, packageManager: null, framework: null, hasPayvora: false, hasFilevora: false, envFile, envExample, databaseUrlSet, next: ['payvora init', 'payvora migrate', 'payvora doctor'] }
+  }
   const pkg = JSON.parse(readFileSync(packagePath, 'utf8'))
   const deps = { ...pkg.dependencies, ...pkg.devDependencies }
   const framework = deps.next ? 'next' : deps.express ? 'express' : deps.fastify ? 'fastify' : deps.hono ? 'hono' : 'node'
-  return { cwd, packageManager: existsSync(path.join(cwd, 'pnpm-lock.yaml')) ? 'pnpm' : existsSync(path.join(cwd, 'yarn.lock')) ? 'yarn' : 'npm', framework, hasPayvora: Boolean(deps.payvora) }
+  const hasPayvora = Boolean(deps.payvora)
+  return {
+    cwd,
+    packageManager: existsSync(path.join(cwd, 'pnpm-lock.yaml')) ? 'pnpm' : existsSync(path.join(cwd, 'yarn.lock')) ? 'yarn' : 'npm',
+    framework,
+    hasPayvora,
+    hasFilevora: Boolean(deps.filevora),
+    envFile,
+    envExample,
+    databaseUrlSet,
+    next: [...(hasPayvora ? [] : ['pnpm add payvora']), 'payvora init', 'payvora migrate', 'payvora doctor'],
+  }
 }
 
-export async function initCommand(options: { cwd?: string; dryRun?: boolean; apply?: boolean }) {
+function envFileContains(file: string, key: string): boolean {
+  if (!existsSync(file)) return false
+  return readFileSync(file, 'utf8').split('\n').some((line) => line.trim().startsWith(`${key}=`))
+}
+
+export async function initCommand(options: { cwd?: string; dryRun?: boolean; apply?: boolean; force?: boolean }) {
   const cwd = options.cwd ?? process.cwd()
   const inspection = await inspectCommand(cwd)
   const files = [
-    { path: 'payvora.host.example.ts', contents: EXAMPLE_HOST },
+    { path: 'payvora.host.example.ts', contents: hostExample(inspection.framework) },
     { path: '.env.payvora.example', contents: ENV_EXAMPLE },
+    { path: 'README.payvora.md', contents: README_POINTER },
   ]
   const plan = { dryRun: options.dryRun !== false && !options.apply, inspection, files: files.map((file) => file.path), manualSteps: ['Create a Stripe account', 'Set webhook endpoint to /internal/webhooks/stripe', 'Run payvora migrate', 'Do not set PAYVORA_LIVE_AUTHORIZED until a human approves live charges'] }
   if (!options.apply) return plan
+  const wrote: string[] = []
   for (const file of files) {
     const target = path.join(cwd, file.path)
-    if (existsSync(target)) continue
+    if (existsSync(target) && !options.force) continue
     mkdirSync(path.dirname(target), { recursive: true })
     writeFileSync(target, file.contents)
+    wrote.push(file.path)
   }
-  return { ...plan, dryRun: false, wrote: files.map((file) => file.path).filter((file) => existsSync(path.join(cwd, file))) }
+  return { ...plan, dryRun: false, wrote }
+}
+
+const DOC_FILES: Record<string, string> = {
+  configuration: 'docs/configuration.md',
+  checkout: 'docs/guides/checkout.md',
+  mpp: 'docs/guides/mpp.md',
+  spt: 'docs/guides/direct-spt.md',
+  credits: 'docs/guides/credits.md',
+  discounts: 'docs/guides/discounts-portal.md',
+  orders: 'docs/guides/guest-orders.md',
+  subscriptions: 'docs/guides/discounts-portal.md',
+  admin: 'docs/agents/host-integration.md',
+  limitations: 'docs/limitations.md',
+  buyer: 'docs/agents/buyer.md',
+  mcp: 'docs/agents/mcp.md',
+  install: 'docs/agents/install.md',
 }
 
 export function docsCommand(topic: string) {
-  const body = TOPICS[topic]
+  const relative = DOC_FILES[topic]
+  const loaded = relative ? readDoc(relative) : null
+  const body = loaded ?? TOPICS[topic]
   if (!body) return { ok: false, topic, topics: Object.keys(TOPICS) }
-  return { ok: true, topic, markdown: body }
+  return { ok: true, topic, markdown: body, source: loaded ? relative : 'builtin' }
+}
+
+function readDoc(relative: string): string | null {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const candidates = [path.resolve(process.cwd(), relative), path.resolve(here, '../../../../', relative), path.resolve(here, '../../../', relative)]
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue
+    const text = readFileSync(candidate, 'utf8').trim()
+    return text.length > 2500 ? `${text.slice(0, 2500)}\n\n…` : text
+  }
+  return null
 }
 
 export async function reconcileCommand(env: NodeJS.ProcessEnv = process.env, options: { apply?: boolean } = {}) {
@@ -106,8 +248,30 @@ PAYVORA_CURRENCY=usd
 PAYVORA_LIVE_AUTHORIZED=false
 `
 
-const EXAMPLE_HOST = `import { createPayvora } from 'payvora/server'
+const README_POINTER = `# Payvora in this app
+
+Start at docs/agents/host-integration.md in the Payvora repository, then llms.txt.
+Run \`payvora migrate\` and \`payvora doctor --json\` before serving traffic.
+Payvora and Filevora are separate packages. They can share a database URL because their tables use different prefixes.
+`
+
+function hostExample(framework: string | null): string {
+  const mount = framework === 'next'
+    ? 'Export `handler` from a Next.js route that forwards Request to Response.'
+    : framework === 'express'
+      ? 'Mount `handler` on an Express route by converting the Node request into a Web Request.'
+      : framework === 'fastify'
+        ? 'Register a Fastify route that calls `handler` with a Web Request.'
+        : framework === 'hono'
+          ? 'Return `handler(c.req.raw)` from a Hono route.'
+          : 'Call `handler` from `node:http` by converting the Node request into a Web Request.'
+  return `import { createPayvora } from 'payvora/server'
 import { createPayvoraHandler } from 'payvora/http'
+
+// ${mount}
+// Nest-style hosts: adapt the incoming request to a Web Request, call handler,
+// and pass authenticate that returns { accountId, isOwner, isAdmin } from the host session.
+// Do not import Filevora here. Mount Filevora on its own routes if the host uses both.
 
 const payvora = createPayvora({
   storage: { databaseUrl: process.env.PAYVORA_DATABASE_URL! },
@@ -123,6 +287,7 @@ await payvora.migrate()
 
 export const handler = createPayvoraHandler({
   payvora,
-  authenticate: async () => ({ accountId: 'acct_demo', isOwner: true }),
+  authenticate: async () => ({ accountId: 'acct_demo', isOwner: true, isAdmin: false }),
 })
 `
+}

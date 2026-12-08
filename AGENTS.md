@@ -15,7 +15,7 @@ pnpm --filter ./packages/payvora test
 node packages/payvora/bin/payvora.js --help
 ```
 
-`pnpm run ci` typechecks, runs ESLint, and runs the package tests. The tests compile TypeScript and then execute against `dist/`. They use SQLite and `FakeStripe`. They do not call Stripe. GitHub Actions runs the same checks on every push and pull request to `main`.
+`pnpm run ci` typechecks, runs ESLint, and runs the package tests. `pnpm run recipes` runs the advertised FakeStripe scenarios and examples. The tests compile TypeScript and then execute against `dist/`. They use SQLite and `FakeStripe`. They do not call Stripe. GitHub Actions runs the same checks on every push and pull request to `main`.
 
 ## Layout
 
@@ -35,4 +35,4 @@ node packages/payvora/bin/payvora.js --help
 
 ## Milestones in this tree
 
-Phase 1 catalog, credits, Checkout, and webhooks. Phase 2 discounts, portal, and subscription changes. Phase 3 guest quotes and orders. Phase 4 SPT and MPP. Phase 5 CLI, MCP, buyer client, and docs. All of that lives in this repository only.
+Phase 1 catalog, credits, Checkout, and webhooks. Phase 2 discounts, portal, and subscription changes. Phase 3 guest quotes and orders. Phase 4 SPT and MPP. Phase 5 CLI, MCP, buyer client, recipes, and docs. That completes the library. Publishing is still a maintainer action. Do not depend on Filevora. A host may install both.

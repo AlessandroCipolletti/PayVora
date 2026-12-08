@@ -43,3 +43,13 @@ export async function start(port = Number(process.env.PORT ?? 8787)) {
 if (process.argv.includes('--listen')) {
   await start()
 }
+
+if (process.argv.includes('--check')) {
+  const server = await start(0)
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Payvora example did not bind a port')
+  const response = await fetch(`http://127.0.0.1:${address.port}/health`)
+  if (!response.ok) throw new Error(`Health check failed with ${response.status}`)
+  await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+  console.log(JSON.stringify({ ok: true, recipe: 'node-sqlite' }))
+}

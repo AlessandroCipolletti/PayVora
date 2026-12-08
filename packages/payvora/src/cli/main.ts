@@ -1,4 +1,5 @@
-import { docsCommand, doctorCommand, infoCommand, initCommand, inspectCommand, migrateCommand, migrateStatusCommand, reconcileCommand } from './commands.js'
+import { buyCommand, configValidateCommand, discoveryExportCommand, docsCommand, doctorCommand, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, reconcileCommand, scenarioCommand } from './commands.js'
+import { serveMcp } from '../mcp/stdio.js'
 
 function flag(argv: string[], name: string): boolean {
   return argv.includes(name)
@@ -9,10 +10,16 @@ function option(argv: string[], name: string): string | undefined {
   return index >= 0 ? argv[index + 1] : undefined
 }
 
+const HELP = [
+  'payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconcile|manifest|config validate|discovery export|test|buy|mcp',
+  'Flags: --json --apply --force --cwd dir --topic name --scenario name --base-url url',
+  'Buy flags: --access-token --token --credential --service-id --quote-id --order-id --idempotency-key --success-url --cancel-url --challenge-id --reason --input json',
+].join('\n')
+
 export async function main(argv: string[]): Promise<number> {
   const args = argv.slice(2)
   const command = args[0] ?? 'info'
-  const json = flag(args, '--json') || command !== 'docs'
+  const json = flag(args, '--json') || (command !== 'docs' && command !== 'mcp')
   try {
     if (command === 'info') return print(await infoCommand(), 0, json)
     if (command === 'doctor') {
@@ -20,22 +27,36 @@ export async function main(argv: string[]): Promise<number> {
       return print(report, report.ok ? 0 : 1, json)
     }
     if (command === 'migrate' && args[1] === 'status') return print(await migrateStatusCommand(), 0, json)
+    if (command === 'migrate' && args[1] === 'plan') return print(await migratePlanCommand(), 0, json)
     if (command === 'migrate') return print(await migrateCommand(), 0, json)
     if (command === 'inspect') return print(await inspectCommand(option(args, '--cwd')), 0, json)
     if (command === 'init') {
-      return print(
-        await initCommand({ cwd: option(args, '--cwd'), dryRun: !flag(args, '--apply'), apply: flag(args, '--apply') }),
-        0,
-        json,
-      )
+      return print(await initCommand({ cwd: option(args, '--cwd'), dryRun: !flag(args, '--apply'), apply: flag(args, '--apply'), force: flag(args, '--force') }), 0, json)
     }
     if (command === 'docs') return print(docsCommand(option(args, '--topic') ?? 'configuration'), 0, flag(args, '--json'))
     if (command === 'reconcile') return print(await reconcileCommand(process.env, { apply: flag(args, '--apply') }), 0, json)
     if (command === 'manifest') return print((await import('../manifest/index.js')).readManifest(), 0, true)
+    if (command === 'config' && args[1] === 'validate') {
+      const report = configValidateCommand()
+      return print(report, report.ok ? 0 : 1, json)
+    }
+    if (command === 'discovery' && args[1] === 'export') return print(await discoveryExportCommand(), 0, json)
+    if (command === 'test') {
+      const name = option(args, '--scenario')
+      if (!name) return print({ code: 'INVALID_INPUT', message: 'Missing --scenario' }, 1, true)
+      return print(await scenarioCommand(name), 0, json)
+    }
+    if (command === 'buy') {
+      const result = await buyFromArgs(args)
+      const failed = Boolean(result && typeof result === 'object' && 'ok' in result && (result as { ok?: boolean }).ok === false)
+      return print(result, failed ? 1 : 0, json)
+    }
+    if (command === 'mcp') {
+      await serveMcp()
+      return 0
+    }
     if (command === '--help' || command === 'help') {
-      console.log(
-        'payvora info|doctor|migrate|migrate status|inspect|init|docs|reconcile|manifest [--json] [--apply] [--cwd dir] [--topic name]',
-      )
+      console.log(HELP)
       return 0
     }
     return print({ code: 'INVALID_INPUT', message: `Unknown command ${command}` }, 1, true)
@@ -44,6 +65,26 @@ export async function main(argv: string[]): Promise<number> {
     const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'INVALID_INPUT'
     return print({ code, message }, 1, true)
   }
+}
+
+async function buyFromArgs(args: string[]) {
+  const rawInput = option(args, '--input')
+  return buyCommand({
+    action: args[1] ?? '',
+    baseUrl: option(args, '--base-url') ?? process.env.PAYVORA_BUYER_BASE_URL,
+    accessToken: option(args, '--access-token') ?? process.env.PAYVORA_ORDER_ACCESS_TOKEN,
+    token: option(args, '--token') ?? process.env.PAYVORA_SPT_TOKEN,
+    credential: option(args, '--credential') ?? process.env.PAYVORA_PAYMENT_CREDENTIAL,
+    serviceId: option(args, '--service-id'),
+    quoteId: option(args, '--quote-id'),
+    orderId: option(args, '--order-id'),
+    idempotencyKey: option(args, '--idempotency-key'),
+    successUrl: option(args, '--success-url'),
+    cancelUrl: option(args, '--cancel-url'),
+    challengeId: option(args, '--challenge-id'),
+    reason: option(args, '--reason'),
+    input: rawInput ? JSON.parse(rawInput) as Record<string, unknown> : undefined,
+  })
 }
 
 function print(value: unknown, code: number, asJson: boolean): number {

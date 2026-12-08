@@ -99,4 +99,10 @@ Direct SPT confirms one PaymentIntent under the order lock. A pending outcome st
 
 ## 7. Checks
 
-`payvora doctor --json` reports migration, Stripe config, webhook secret, and the live-mode gate. `payvora init --json` prints a plan and writes nothing. `payvora init --apply` writes example files only when they are absent. `payvora reconcile --apply` applies downgrades whose period has ended, expires `attempting` payment attempts older than 15 minutes that have no PaymentIntent, and expires those Stripe Checkout Sessions. Attempts already in `processing` are reported and left in place.
+`payvora doctor --json` reports migration, Stripe config, webhook secret, the live-mode gate, configured channels, and a redacted config summary. MPP without a business profile is a warning. `payvora init --json` prints a plan and writes nothing. `payvora init --apply` writes example files only when they are absent. `payvora reconcile --apply` applies downgrades whose period has ended, expires `attempting` payment attempts older than 15 minutes that have no PaymentIntent, and expires those Stripe Checkout Sessions. Attempts already in `processing` are reported and left in place.
+
+`payvora buy` calls the merchant guest API. `payvora mcp` serves Checkout-only pay tools on stdio. See [Buyer](buyer.md), [MCP](mcp.md), and [recipes](../recipes/owner-billing.md).
+
+## 8. Another host, including one that also uses Filevora
+
+A future Boostrad or Paddle cutover is a separate project. Follow [cutover checklist](cutover-checklist.md). Payvora does not depend on Filevora. The same process may install both; see [coexistence](coexistence-filevora.md).

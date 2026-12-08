@@ -1,0 +1,43 @@
+# Payvora full index
+
+This file points at the same agent documents as `llms.txt`. It is a reading list, not a capability claim. Trust `docs/agents/capabilities.json`.
+
+## Install and operate
+
+- docs/agents/install.md
+- docs/agents/init.md
+- docs/agents/doctor.md
+- docs/agents/testing.md
+- docs/agents/troubleshooting.md
+- docs/agents/production-checklist.md
+- docs/releasing.md
+
+## Integrate
+
+- docs/agents/host-integration.md
+- docs/agents/cutover-checklist.md
+- docs/agents/coexistence-filevora.md
+- docs/agents/buyer.md
+- docs/agents/mcp.md
+- docs/agents/feedback-and-contributions.md
+
+## Product guides
+
+- docs/configuration.md
+- docs/limitations.md
+- docs/guides/checkout.md
+- docs/guides/guest-orders.md
+- docs/guides/credits.md
+- docs/guides/mpp.md
+- docs/guides/direct-spt.md
+- docs/guides/discounts-portal.md
+
+## Recipes
+
+- docs/recipes/node-sqlite.md
+- docs/recipes/paid-api.md
+- docs/recipes/buyer-http.md
+- docs/recipes/mcp-checkout.md
+- docs/recipes/owner-billing.md
+
+Payvora and Filevora are independent. A host may run both. Payvora does not import Filevora.

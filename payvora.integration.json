@@ -13,8 +13,11 @@
   },
   "recipes": [
     { "id": "node-sqlite", "path": "examples/node-minimal", "status": "supported" },
-    { "id": "paid-api", "path": "examples/paid-api", "status": "supported" }
+    { "id": "paid-api", "path": "examples/paid-api", "status": "supported" },
+    { "id": "buyer-http", "path": "examples/buyer-http", "status": "supported" },
+    { "id": "mcp-checkout", "path": "examples/mcp-checkout", "status": "supported" },
+    { "id": "owner-billing", "path": "examples/owner-billing", "status": "supported" }
   ],
   "manual_steps": ["stripe_account_setup", "production_webhook_registration", "live_authorization"],
-  "validation": { "command": "payvora doctor --json" }
+  "validation": { "command": "pnpm run recipes" }
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -9,9 +10,10 @@ import { createBuyer } from '../dist/buyer/index.js'
 import { createMcpServer } from '../dist/mcp/index.js'
 import { readManifest } from '../dist/manifest/index.js'
 import { createTestPayvora, signStripeHeader } from '../dist/testing/index.js'
-import { doctorCommand, infoCommand, initCommand, migrateCommand, migrateStatusCommand, reconcileCommand } from '../dist/cli/commands.js'
+import { buyCommand, configValidateCommand, discoveryExportCommand, doctorCommand, docsCommand, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, reconcileCommand, scenarioCommand } from '../dist/cli/commands.js'
+import { SCENARIOS } from '../dist/cli/scenarios.js'
 import { main as cliMain } from '../dist/cli/main.js'
-import { createPayvora, defineService } from '../dist/server/index.js'
+import { HTTP_ROUTES, createPayvora, defineService } from '../dist/server/index.js'
 import { isMysqlUrl, mysqlConnectionUrl, toPg } from '../dist/storage/driver.js'
 import { schemaSql } from '../dist/storage/schema.js'
 import { PayvoraError } from '../dist/errors.js'
@@ -888,4 +890,186 @@ test('http owner routes, bad webhook, live gate, manifest, cli, mcp', async () =
   else process.env.PAYVORA_DATABASE_URL = previous
 
   await payvora.close()
+})
+
+test('phase 5 agent surfaces', async () => {
+  const root = path.resolve(import.meta.dirname, '../../..')
+  const fixture = mkdtempSync(path.join(tmpdir(), 'payvora-p5-'))
+  writeFileSync(path.join(fixture, 'package.json'), JSON.stringify({ dependencies: { payvora: '0.1.0', filevora: '0.1.0', express: '4.0.0' } }))
+  writeFileSync(path.join(fixture, 'pnpm-lock.yaml'), '')
+  const inspected = await inspectCommand(fixture)
+  assert.equal(inspected.framework, 'express')
+  assert.equal(inspected.hasPayvora, true)
+  assert.equal(inspected.hasFilevora, true)
+  assert.equal(inspected.packageManager, 'pnpm')
+  const dry = await initCommand({ cwd: fixture, dryRun: true })
+  assert.equal(dry.dryRun, true)
+  const applied = await initCommand({ cwd: fixture, apply: true })
+  assert.equal(applied.dryRun, false)
+  assert.ok(readFileSync(path.join(fixture, '.env.payvora.example'), 'utf8').includes('PAYVORA_DATABASE_URL'))
+  assert.equal(readFileSync(path.join(fixture, '.env.payvora.example'), 'utf8').includes('FILEVORA_'), false)
+  writeFileSync(path.join(fixture, 'payvora.host.example.ts'), 'keep')
+  const skipped = await initCommand({ cwd: fixture, apply: true })
+  assert.equal(readFileSync(path.join(fixture, 'payvora.host.example.ts'), 'utf8'), 'keep')
+  assert.equal('wrote' in skipped && skipped.wrote.includes('payvora.host.example.ts'), false)
+  await initCommand({ cwd: fixture, apply: true, force: true })
+  assert.match(readFileSync(path.join(fixture, 'payvora.host.example.ts'), 'utf8'), /authenticate/)
+  rmSync(fixture, { recursive: true, force: true })
+
+  const docs = docsCommand('buyer')
+  if (!docs.ok) throw new Error('buyer docs missing')
+  assert.match(docs.markdown ?? '', /payvora buy/)
+
+  const missing = configValidateCommand({})
+  assert.equal(missing.ok, false)
+  const exportDir = mkdtempSync(path.join(tmpdir(), 'payvora-export-'))
+  const exportEnv = { PAYVORA_DATABASE_URL: `sqlite:${exportDir}/payvora.sqlite`, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_SECRET_KEY: 'sk_test_hidden', PAYVORA_CHANNELS: 'checkout' }
+  const valid = configValidateCommand(exportEnv)
+  assert.equal(valid.ok, true)
+  await migrateCommand(exportEnv)
+  const exported = await discoveryExportCommand(exportEnv)
+  assert.equal(JSON.stringify(exported).includes('sk_test_hidden'), false)
+  const stripeConfig = exported.config.stripe as { hasSecretKey: boolean }
+  assert.equal(stripeConfig.hasSecretKey, true)
+  rmSync(exportDir, { recursive: true, force: true })
+
+  const bare = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, autoMigrate: true, stripe: { mode: 'fake', channels: ['checkout', 'mpp'] } })
+  await bare.migrate()
+  const report = await bare.doctor()
+  assert.equal(report.checks.find((check) => check.id === 'business_profile')?.level, 'warn')
+  await bare.close()
+
+  for (const scenario of SCENARIOS) {
+    const result = await scenarioCommand(scenario)
+    assert.equal(result.ok, true)
+  }
+  assert.equal(await cliMain(['node', 'payvora', 'test', '--scenario', 'credit-debit']), 0)
+
+  const databaseDir = mkdtempSync(path.join(tmpdir(), 'payvora-reconcile-'))
+  const databaseUrl = `sqlite:${databaseDir}/payvora.sqlite`
+  const stalePay = await createTestPayvora({ databaseUrl })
+  await stalePay.payvora.registerService({
+    id: 'doc',
+    version: '1.0',
+    description: 'Document',
+    inputSchema: { type: 'object', additionalProperties: true },
+    pricing: { type: 'fixed', amountMinor: 500, currency: 'usd' },
+    fulfillment: { mode: 'sync', handler: async () => ({ ok: true }) },
+  })
+  const quote = await stalePay.payvora.quotes.create({ serviceId: 'doc', input: { name: 'stale' } })
+  const order = await stalePay.payvora.orders.create({ quoteId: quote.id, idempotencyKey: 'reconcile-order' })
+  await stalePay.payvora.orders.payCheckout({ orderId: order.orderId, accessToken: order.accessToken!, ...urls, idempotencyKey: 'reconcile-pay' })
+  const staleAt = new Date(Date.now() - 20 * 60 * 1000).toISOString()
+  await stalePay.payvora.store.db.run('UPDATE payvora_payment_attempts SET updated_at=? WHERE order_id=?', [staleAt, order.orderId])
+  await stalePay.payvora.close()
+  const appliedReconcile = await reconcileCommand({ ...process.env, PAYVORA_DATABASE_URL: databaseUrl, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }, { apply: true })
+  assert.ok(appliedReconcile.expiredAttempts.length >= 1)
+  rmSync(databaseDir, { recursive: true, force: true })
+
+  const planDir = mkdtempSync(path.join(tmpdir(), 'payvora-plan-'))
+  const planEnv = { PAYVORA_DATABASE_URL: `sqlite:${planDir}/payvora.sqlite`, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
+  const before = await migratePlanCommand(planEnv)
+  assert.equal(before.applyNeeded, true)
+  await migrateCommand(planEnv)
+  const plan = await migratePlanCommand(planEnv)
+  assert.equal(plan.applyNeeded, false)
+  rmSync(planDir, { recursive: true, force: true })
+
+  const { payvora: guest, stripe } = await createTestPayvora()
+  await guest.registerService({
+    id: 'doc',
+    version: '1.0',
+    description: 'Document',
+    inputSchema: { type: 'object', additionalProperties: true },
+    pricing: { type: 'fixed', amountMinor: 500, currency: 'usd' },
+    fulfillment: { mode: 'sync', handler: async () => ({ ok: true }) },
+  })
+  const handler = createPayvoraHandler({ payvora: guest })
+  const fetchImpl: typeof fetch = async (input, init) => handler(new Request(input, init))
+  const buyer = createBuyer({ baseUrl: 'http://merchant.test', fetchImpl })
+  const service = await buyer.getService('doc')
+  assert.equal(service.status, 200)
+  const buyQuote = await buyCommand({ action: 'quote', baseUrl: 'http://merchant.test', fetchImpl, serviceId: 'doc', input: { name: 'buy-cli' } })
+  if (!('status' in buyQuote)) throw new Error('quote failed')
+  assert.equal(buyQuote.status, 201)
+  const buyOrder = await buyCommand({ action: 'order', baseUrl: 'http://merchant.test', fetchImpl, quoteId: buyQuote.body.id, idempotencyKey: 'buy-cli-order' })
+  if (!('status' in buyOrder)) throw new Error('order failed')
+  assert.equal(buyOrder.status, 201)
+  const quoted = await buyer.quote({ serviceId: 'doc', input: { name: 'phase5' } })
+  const created = await buyer.createOrder(quoted.body.id, 'phase5-order')
+  const checkout = await buyCommand({ action: 'checkout', baseUrl: 'http://merchant.test', fetchImpl, orderId: created.body.orderId, accessToken: created.body.accessToken, idempotencyKey: 'phase5-pay' })
+  if (!('status' in checkout)) throw new Error('checkout failed')
+  assert.equal(checkout.status, 201)
+  const token = stripe.grantSpt({ amountCap: 500, currency: 'usd', profileId: 'profile_test' })
+  const quotedPaid = await buyer.quote({ serviceId: 'doc', input: { name: 'phase5-paid' } })
+  const paidOrder = await buyer.createOrder(quotedPaid.body.id, 'phase5-paid-order')
+  const spt = await buyer.paySpt(paidOrder.body.orderId, paidOrder.body.accessToken, token, 'phase5-spt')
+  assert.equal(spt.status, 200)
+  const result = await buyer.getResult(paidOrder.body.orderId, paidOrder.body.accessToken)
+  assert.equal(result.status, 200)
+  const refund = await buyer.requestRefund(paidOrder.body.orderId, paidOrder.body.accessToken, 'customer')
+  assert.equal(refund.status, 202)
+  assert.equal(await cliMain(['node', 'payvora', 'buy']), 1)
+
+  const mcp = createMcpServer(guest)
+  const tools = await mcp.handle({ id: 1, method: 'tools/list' })
+  const toolText = JSON.stringify(tools)
+  assert.equal(toolText.includes('sharedPaymentToken'), false)
+  assert.equal(toolText.includes('paymentCredential'), false)
+  const described = await mcp.handle({ id: 2, method: 'tools/call', params: { name: 'describe_service', arguments: { serviceId: 'doc' } } })
+  assert.match(JSON.stringify(described), /Document/)
+  const toolBody = (response: { result?: { content?: Array<{ text?: string }> } }) => JSON.parse(response.result?.content?.[0]?.text ?? '{}') as Record<string, any>
+  const mcpQuote = toolBody(await mcp.handle({ id: 3, method: 'tools/call', params: { name: 'create_quote', arguments: { serviceId: 'doc', input: { name: 'mcp-flow' } } } }))
+  const mcpOrder = toolBody(await mcp.handle({ id: 4, method: 'tools/call', params: { name: 'create_order', arguments: { quoteId: mcpQuote.id, idempotencyKey: 'mcp-flow-order' } } }))
+  const mcpStatus = toolBody(await mcp.handle({ id: 5, method: 'tools/call', params: { name: 'get_order_status', arguments: { orderId: mcpOrder.orderId, accessToken: mcpOrder.accessToken } } }))
+  assert.equal(mcpStatus.paymentStatus, 'unpaid')
+  assert.equal(JSON.stringify(mcpStatus).includes('accessToken'), false)
+  const early = await mcp.handle({ id: 6, method: 'tools/call', params: { name: 'get_result', arguments: { orderId: mcpOrder.orderId, accessToken: mcpOrder.accessToken } } })
+  assert.match(JSON.stringify(early), /RESULT_NOT_READY/)
+  const mcpPay = toolBody(await mcp.handle({ id: 7, method: 'tools/call', params: { name: 'pay_order', arguments: { orderId: mcpOrder.orderId, accessToken: mcpOrder.accessToken, successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel', idempotencyKey: 'mcp-flow-pay' } } }))
+  assert.match(String(mcpPay.url), /checkout\.stripe\.test/)
+  await guest.webhooks.handleEvent(stripe.completeCheckout(mcpPay.sessionId))
+  const mcpResult = toolBody(await mcp.handle({ id: 8, method: 'tools/call', params: { name: 'get_result', arguments: { orderId: mcpOrder.orderId, accessToken: mcpOrder.accessToken } } }))
+  assert.equal(mcpResult.result.ok, true)
+  const openapi = guest.discovery.openapi() as { paths: Record<string, unknown> }
+  for (const route of HTTP_ROUTES) assert.ok(openapi.paths[route.path], route.path)
+  await guest.close()
+
+  const child = spawn(process.execPath, ['dist/cli/main.js', 'mcp'], {
+    cwd: path.resolve(import.meta.dirname, '..'),
+    env: { ...process.env, PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' })}\n`)
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })}\n`)
+  child.stdin.end()
+  let output = ''
+  child.stdout.setEncoding('utf8')
+  child.stdout.on('data', (chunk) => {
+    output += chunk
+  })
+  const exitCode = await new Promise<number>((resolve) => child.on('close', (code) => resolve(code ?? 1)))
+  assert.equal(exitCode, 0)
+  assert.match(output, /pay_order/)
+  assert.equal(output.includes('sharedPaymentToken'), false)
+
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> }
+  assert.equal(pkg.dependencies?.filevora, undefined)
+  assert.equal(pkg.optionalDependencies?.filevora, undefined)
+  assert.match(readFileSync(path.join(root, 'docs/agents/coexistence-filevora.md'), 'utf8'), /independent/)
+  const caps = JSON.parse(readFileSync(path.join(root, 'docs/agents/capabilities.json'), 'utf8')) as { schemaVersion: number; name: string; package: string; hostedControlPlane: string; imports: string[]; cli: string[]; env: string[]; features: Record<string, string> }
+  for (const key of ['schemaVersion', 'name', 'package', 'version', 'hostedControlPlane', 'imports', 'cli', 'env', 'features']) assert.ok(key in caps, key)
+  assert.equal(caps.hostedControlPlane, 'unsupported')
+  for (const value of Object.values(caps.features)) assert.ok(['tested', 'supported', 'unsupported'].includes(value), value)
+  const integration = JSON.parse(readFileSync(path.join(root, 'payvora.integration.json'), 'utf8')) as { package: string; needs_account: boolean; recipes: Array<{ id: string; path: string; status: string }>; validation: { command: string } }
+  assert.equal(integration.package, 'payvora')
+  assert.equal(integration.needs_account, false)
+  assert.equal(integration.validation.command, 'pnpm run recipes')
+  for (const recipe of integration.recipes) assert.ok(recipe.id && recipe.path && recipe.status)
+  const configSchema = JSON.parse(readFileSync(path.join(root, 'schemas/config.schema.json'), 'utf8')) as { required: string[]; properties: { stripe: { properties: { mode: { enum: string[] }; channels: { items: { enum: string[] } } } } } }
+  assert.ok(configSchema.required.includes('storage'))
+  assert.deepEqual(configSchema.properties.stripe.properties.mode.enum, ['fake', 'test', 'live'])
+  assert.deepEqual(configSchema.properties.stripe.properties.channels.items.enum, ['checkout', 'spt', 'mpp'])
+  const recipes = spawnSync(process.execPath, ['--experimental-strip-types', 'scripts/recipes.ts'], { cwd: root, encoding: 'utf8' })
+  assert.equal(recipes.status, 0, recipes.stderr || recipes.stdout)
 })

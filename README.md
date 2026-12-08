@@ -61,6 +61,12 @@ Debit throws `ACCOUNT_NOT_FOUND` until a subscription checkout has created the a
 
 Read [docs/agents/host-integration.md](docs/agents/host-integration.md) before wiring this into an existing app. Coding agents should start at [llms.txt](llms.txt).
 
+## Install with an agent
+
+`llms.txt` → `payvora inspect` → `payvora init` → `payvora migrate` → `payvora doctor` → a recipe under `docs/recipes/`. A later host cutover is described in [docs/agents/cutover-checklist.md](docs/agents/cutover-checklist.md). Payvora does not depend on Filevora; both can be installed in one project. See [docs/agents/coexistence-filevora.md](docs/agents/coexistence-filevora.md).
+
+Publishing steps for maintainers are in [docs/releasing.md](docs/releasing.md). Agents must not publish.
+
 ## Commands
 
 ```bash

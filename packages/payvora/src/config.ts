@@ -109,6 +109,25 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): PayvoraConf
   }
 }
 
+export function validateConfigEnv(env: NodeJS.ProcessEnv = process.env): { ok: boolean; issues: string[] } {
+  const issues: string[] = []
+  if (!env.PAYVORA_DATABASE_URL) issues.push('PAYVORA_DATABASE_URL is required')
+  if (env.PAYVORA_CURRENCY && !/^[A-Za-z]{3}$/.test(env.PAYVORA_CURRENCY)) issues.push('PAYVORA_CURRENCY must be a 3-letter code')
+  if (env.PAYVORA_STRIPE_MODE && !['fake', 'test', 'live'].includes(env.PAYVORA_STRIPE_MODE)) issues.push('PAYVORA_STRIPE_MODE must be fake, test, or live')
+  if (env.PAYVORA_LIVE_AUTHORIZED && !['true', 'false'].includes(env.PAYVORA_LIVE_AUTHORIZED)) issues.push('PAYVORA_LIVE_AUTHORIZED must be true or false')
+  const channels = (env.PAYVORA_CHANNELS ?? 'checkout').split(',').map((part) => part.trim()).filter(Boolean)
+  for (const channel of channels) {
+    if (!CHANNELS.has(channel as PaymentChannel)) issues.push(`Unknown payment channel: ${channel}`)
+  }
+  if (issues.length) return { ok: false, issues }
+  try {
+    resolveConfig(configFromEnv(env))
+    return { ok: true, issues: [] }
+  } catch (error) {
+    return { ok: false, issues: [error instanceof Error ? error.message : 'Invalid config'] }
+  }
+}
+
 export function redactConfig(config: ResolvedConfig): Record<string, unknown> {
   return {
     databaseUrl: config.databaseUrl.startsWith('sqlite:') ? config.databaseUrl : 'redacted',

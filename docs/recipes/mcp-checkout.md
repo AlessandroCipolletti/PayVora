@@ -1,0 +1,10 @@
+# MCP Checkout
+
+`examples/mcp-checkout` calls `pay_order` and receives a Checkout URL. The tool schema does not accept a shared payment token or a Payment credential.
+
+```bash
+node --experimental-strip-types examples/mcp-checkout/run.ts
+PAYVORA_DATABASE_URL=sqlite:./payvora.sqlite PAYVORA_STRIPE_MODE=fake payvora mcp
+```
+
+`payvora mcp` speaks JSON-RPC on stdin and stdout. There is no guest cancel route. Abandoned Checkout attempts expire through `payvora reconcile --apply` after 15 minutes when they have no PaymentIntent.

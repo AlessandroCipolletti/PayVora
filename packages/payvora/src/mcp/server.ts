@@ -1,3 +1,4 @@
+import { isPayvoraError, PayvoraError } from '../errors.js'
 import type { Payvora } from '../server/payvora.js'
 
 const TOOLS = [
@@ -16,18 +17,43 @@ export function createMcpServer(payvora: Payvora) {
   return {
     tools: TOOLS,
     async handle(message: { id?: unknown; method?: string; params?: any }) {
-      if (message.method === 'initialize') {
-        return { jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'payvora', version: '0.1.0' } } }
+      try {
+        if (message.method === 'initialize') {
+          return { jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'payvora', version: '0.1.0' } } }
+        }
+        if (message.method === 'tools/list') return { jsonrpc: '2.0', id: message.id, result: { tools: TOOLS } }
+        if (message.method === 'tools/call') {
+          const name = message.params?.name as string
+          const args = message.params?.arguments ?? {}
+          const text = JSON.stringify(await callTool(payvora, name, args))
+          return { jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text }] } }
+        }
+        return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } }
+      } catch (error) {
+        const known = isPayvoraError(error) ? error : null
+        return {
+          jsonrpc: '2.0',
+          id: message.id,
+          error: {
+            code: -32000,
+            message: known?.message ?? (error instanceof Error ? error.message : 'Tool failed'),
+            data: known ? { code: known.code } : undefined,
+          },
+        }
       }
-      if (message.method === 'tools/list') return { jsonrpc: '2.0', id: message.id, result: { tools: TOOLS } }
-      if (message.method === 'tools/call') {
-        const name = message.params?.name as string
-        const args = message.params?.arguments ?? {}
-        const text = JSON.stringify(await callTool(payvora, name, args))
-        return { jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text }] } }
-      }
-      return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } }
     },
+  }
+}
+
+function publicOrder(order: { id: string; paymentStatus: string; fulfillmentStatus: string; orderStatus: string; totalMinor: number; currency: string; result: unknown }) {
+  return {
+    orderId: order.id,
+    paymentStatus: order.paymentStatus,
+    fulfillmentStatus: order.fulfillmentStatus,
+    orderStatus: order.orderStatus,
+    totalMinor: order.totalMinor,
+    currency: order.currency,
+    result: order.fulfillmentStatus === 'succeeded' ? order.result : null,
   }
 }
 
@@ -44,12 +70,13 @@ async function callTool(payvora: Payvora, name: string, args: any) {
     case 'create_order':
       return payvora.orders.create({ quoteId: args.quoteId, idempotencyKey: args.idempotencyKey })
     case 'get_order_status':
-      return payvora.orders.get({ orderId: args.orderId, accessToken: args.accessToken })
+      return publicOrder(await payvora.orders.get({ orderId: args.orderId, accessToken: args.accessToken }))
     case 'pay_order':
       return payvora.orders.payCheckout({ orderId: args.orderId, accessToken: args.accessToken, successUrl: args.successUrl, cancelUrl: args.cancelUrl, idempotencyKey: args.idempotencyKey })
     case 'get_result': {
       const order = await payvora.orders.get({ orderId: args.orderId, accessToken: args.accessToken })
-      return { orderId: order.id, fulfillmentStatus: order.fulfillmentStatus, result: order.result }
+      if (order.fulfillmentStatus !== 'succeeded') throw new PayvoraError('RESULT_NOT_READY', { fulfillmentStatus: order.fulfillmentStatus })
+      return { orderId: order.id, result: order.result }
     }
     case 'request_refund':
       return payvora.orders.requestRefund({ orderId: args.orderId, accessToken: args.accessToken, reason: args.reason })

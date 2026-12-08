@@ -18,6 +18,9 @@ export function createBuyer(options: BuyerOptions) {
   }
   return {
     listServices: () => call('GET', '/v1/services'),
+    getService: (serviceId: string) => call('GET', `/v1/services/${encodeURIComponent(serviceId)}`),
+    getResult: (orderId: string, accessToken: string) => call('GET', `/v1/orders/${orderId}/result`, undefined, { authorization: `Bearer ${accessToken}` }),
+    requestRefund: (orderId: string, accessToken: string, reason?: string) => call('POST', `/v1/orders/${orderId}/refund-request`, reason ? { reason } : {}, { authorization: `Bearer ${accessToken}` }),
     paymentCapabilities: () => call('GET', '/v1/payment-capabilities'),
     quote: (input: { serviceId: string; input: Record<string, unknown>; maxTotalMinor?: number }) => call('POST', '/v1/quotes', input),
     createOrder: (quoteId: string, idempotencyKey: string) => call('POST', '/v1/orders', { quoteId }, { 'idempotency-key': idempotencyKey }),
