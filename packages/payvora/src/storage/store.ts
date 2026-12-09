@@ -1,5 +1,6 @@
 import { createId, nowIso } from '../ids.js'
-import { schemaSql } from './schema.js'
+import { pruneBatch, quoteIdent } from './sql.js'
+import { runMigrations } from './migrations.js'
 import type { SqlDriver } from './driver.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow } from './rows.js'
 import { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAccount, mapCatalog, mapCatalogEntry, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm, mapAddon, mapAccountAddon, mapCreditDrip, mapPurchase, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
@@ -16,7 +17,7 @@ export class PayvoraStore {
     this.clock = clock
   }
 
-  private iso(): string {
+  iso(): string {
     return nowIso(this.clock())
   }
 
@@ -33,412 +34,10 @@ export class PayvoraStore {
     }
   }
 
-  private quoteIdent(name: string): string {
-    if (name !== 'interval') return name
-    if (this.db.dialect === 'mysql') return '`interval`'
-    if (this.db.dialect === 'postgres') return '"interval"'
-    return name
-  }
-
   async migrate(): Promise<void> {
-    await this.db.exec(schemaSql(this.db.dialect))
-    let version = await this.schemaVersion()
-    if (version < 1) {
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [1, this.iso()])
-      version = 1
-    }
-    if (version < 2) {
-      await this.addColumn('payvora_accounts', 'stripe_schedule_id', this.db.dialect === 'mysql' ? 'VARCHAR(64)' : 'TEXT')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [2, this.iso()])
-      version = 2
-    }
-    if (version < 3) {
-      await this.addColumn('payvora_payment_attempts', 'checkout_url', 'TEXT')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [3, this.iso()])
-      version = 3
-    }
-    if (version < 4) {
-      await this.addColumn('payvora_jobs', 'lease_until', 'TEXT')
-      await this.addColumn('payvora_jobs', 'lease_owner', 'TEXT')
-      await this.addColumn('payvora_jobs', 'attempt_token', 'INTEGER NOT NULL DEFAULT 0')
-      await this.addColumn('payvora_orders', 'dispute_status', 'TEXT')
-      await this.addColumn('payvora_payment_logs', 'plan_id', 'TEXT')
-      await this.addColumn('payvora_payment_logs', 'package_id', 'TEXT')
-      await this.addColumn('payvora_payment_logs', 'one_time_price_id', 'TEXT')
-      await this.addColumn('payvora_payment_logs', 'channel', 'TEXT')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [4, this.iso()])
-      version = 4
-    }
-    if (version < 5) {
-      await this.addColumn('payvora_quotes', 'one_time_price_id', 'TEXT')
-      await this.addColumn('payvora_quotes', 'account_id', 'TEXT')
-      await this.addColumn('payvora_quotes', 'quote_kind', 'TEXT')
-      await this.addColumn('payvora_challenges', 'purchase_id', 'TEXT')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [5, this.iso()])
-      version = 5
-    }
-    if (version < 6) {
-      await this.addColumn('payvora_webhook_inbox', 'status', "VARCHAR(32) NOT NULL DEFAULT 'received'")
-      await this.addColumn('payvora_webhook_inbox', 'error_message', 'TEXT')
-      await this.addColumn('payvora_accounts', 'email', 'TEXT')
-      await this.addColumn('payvora_accounts', 'name', 'TEXT')
-      await this.addColumn('payvora_accounts', 'metadata_json', 'TEXT')
-      await this.db.run(`UPDATE payvora_webhook_inbox SET status = CASE WHEN handled_at IS NULL THEN 'received' ELSE 'handled' END WHERE status IS NULL OR status = ''`)
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [6, this.iso()])
-      version = 6
-    }
-    if (version < 7) {
-      await this.addColumn('payvora_outbox', 'account_id', 'TEXT')
-      await this.addColumn('payvora_outbox', 'status', "VARCHAR(32) NOT NULL DEFAULT 'pending'")
-      await this.addColumn('payvora_outbox', 'attempts', 'INTEGER NOT NULL DEFAULT 0')
-      await this.addColumn('payvora_outbox', 'max_attempts', 'INTEGER NOT NULL DEFAULT 8')
-      await this.addColumn('payvora_outbox', 'next_attempt_at', 'TEXT')
-      await this.addColumn('payvora_outbox', 'last_error', 'TEXT')
-      await this.addColumn('payvora_outbox', 'lease_until', 'TEXT')
-      await this.addColumn('payvora_outbox', 'lease_owner', 'TEXT')
-      await this.addColumn('payvora_outbox', 'correlation_id', 'TEXT')
-      await this.db.run(`UPDATE payvora_outbox SET status='published' WHERE published_at IS NOT NULL AND (status IS NULL OR status='' OR status='pending')`)
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [7, this.iso()])
-      version = 7
-    }
-    if (version < 8) {
-      await this.addColumn('payvora_accounts', 'canceled_reason_code', 'TEXT')
-      await this.addColumn('payvora_accounts', 'canceled_custom_reason', 'TEXT')
-      await this.addColumn('payvora_accounts', 'canceled_at', 'TEXT')
-      await this.addColumn('payvora_accounts', 'paused_at', 'TEXT')
-      await this.addColumn('payvora_accounts', 'pause_starts_at', 'TEXT')
-      await this.addColumn('payvora_accounts', 'pause_ends_at', 'TEXT')
-      await this.addColumn('payvora_accounts', 'last_pause_used_at', 'TEXT')
-      await this.addColumn('payvora_accounts', 'last_save_offer_at', 'TEXT')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [8, this.iso()])
-      version = 8
-    }
-    if (version < 9) {
-      await this.addColumn('payvora_plans', 'rollover_policy_json', 'TEXT')
-      await this.addColumn('payvora_accounts', 'spending_limit_credits', 'INTEGER')
-      await this.addColumn('payvora_accounts', 'spending_limit_period', 'TEXT')
-      const balances = await this.db.all<{ account_id: string; credits_balance: number }>('SELECT account_id, credits_balance FROM payvora_accounts WHERE credits_balance > 0')
-      for (const row of balances) {
-        const existing = await this.db.get('SELECT id FROM payvora_credit_lots WHERE account_id=? LIMIT 1', [row.account_id])
-        if (existing) continue
-        const ts = this.iso()
-        await this.db.run(
-          `INSERT INTO payvora_credit_lots (id, account_id, bucket, initial_amount, remaining_amount, frozen, source_type, created_at, updated_at) VALUES (?, ?, 'plan', ?, ?, 0, 'backfill', ?, ?)`,
-          [createId('lot'), row.account_id, Number(row.credits_balance), Number(row.credits_balance), ts, ts],
-        )
-      }
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [9, this.iso()])
-      version = 9
-    }
-    if (version < 10) {
-      await this.addColumn('payvora_payment_logs', 'refunded_amount_cents', 'INTEGER NOT NULL DEFAULT 0')
-      await this.addColumn('payvora_payment_logs', 'disputed_amount_cents', 'INTEGER NOT NULL DEFAULT 0')
-      await this.addColumn('payvora_payment_logs', 'dispute_status', 'TEXT')
-      await this.addColumn('payvora_payment_logs', 'reporting_currency', 'TEXT')
-      await this.addColumn('payvora_payment_logs', 'reporting_amount_cents', 'INTEGER')
-      await this.addColumn('payvora_payment_logs', 'reporting_refunded_cents', 'INTEGER')
-      await this.addColumn('payvora_payment_logs', 'reporting_disputed_cents', 'INTEGER')
-      await this.addColumn('payvora_purchases', 'dispute_status', 'TEXT')
-      await this.addColumn('payvora_discount_codes', 'duration', "TEXT NOT NULL DEFAULT 'once'")
-      await this.addColumn('payvora_discount_codes', 'duration_in_months', 'INTEGER')
-      await this.addColumn('payvora_discount_codes', 'restricted_plan_ids_json', 'TEXT')
-      await this.addColumn('payvora_discount_codes', 'policy', "TEXT NOT NULL DEFAULT 'always'")
-      await this.addColumn('payvora_discount_codes', 'applies_to_one_time', 'INTEGER NOT NULL DEFAULT 0')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [10, this.iso()])
-      version = 10
-    }
-    if (version < 11) {
-      await this.addColumn('payvora_plans', 'overage_mode', "TEXT NOT NULL DEFAULT 'auto_top_up'")
-      await this.addColumn('payvora_plans', 'stripe_meter_id', 'TEXT')
-      await this.addColumn('payvora_plans', 'stripe_meter_event_name', 'TEXT')
-      await this.addColumn('payvora_plans', 'billing_threshold_minor', 'INTEGER')
-      await this.addColumn('payvora_accounts', 'overage_enabled', 'INTEGER NOT NULL DEFAULT 0')
-      await this.addColumn('payvora_accounts', 'metered_overage_credits', 'INTEGER NOT NULL DEFAULT 0')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [11, this.iso()])
-      version = 11
-    }
-    if (version < 12) {
-      await this.addColumn('payvora_plans', 'visibility', "TEXT NOT NULL DEFAULT 'public'")
-      await this.addColumn('payvora_plan_prices', 'interval_count', 'INTEGER NOT NULL DEFAULT 1')
-      await this.addColumn('payvora_accounts', 'manual_plan_label', 'TEXT')
-      await this.addColumn('payvora_accounts', 'manual_plan_expires_at', 'TEXT')
-      await this.addColumn('payvora_accounts', 'blocked_at', 'TEXT')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [12, this.iso()])
-      version = 12
-    }
-    if (version < 13) {
-      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_trials (
-        id TEXT PRIMARY KEY,
-        account_id TEXT NOT NULL,
-        status TEXT NOT NULL,
-        setup_intent_id TEXT,
-        payment_method_id TEXT,
-        card_fingerprint TEXT,
-        card_funding TEXT,
-        target_plan_id TEXT,
-        target_interval TEXT,
-        currency TEXT,
-        trial_credits INTEGER NOT NULL DEFAULT 0,
-        starts_at TEXT,
-        ends_at TEXT,
-        reminder_sent_at TEXT,
-        charge_attempts INTEGER NOT NULL DEFAULT 0,
-        next_charge_at TEXT,
-        last_decline_code TEXT,
-        step_down_plan_id TEXT,
-        auto_charge_discount_code TEXT,
-        cancel_reason TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`)
-      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_trial_signals (
-        id TEXT PRIMARY KEY,
-        account_id TEXT NOT NULL,
-        setup_intent_id TEXT,
-        card_fingerprint TEXT,
-        decline_code TEXT,
-        created_at TEXT NOT NULL
-      )`)
-      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_trials_account ON payvora_trials(account_id)')
-      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_trial_signals_account ON payvora_trial_signals(account_id)')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [13, this.iso()])
-      version = 13
-    }
-    if (version < 14) {
-      await this.addColumn('payvora_accounts', 'catalog_id', 'TEXT')
-      await this.addColumn('payvora_accounts', 'catalog_entry_id', 'TEXT')
-      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_catalogs (
-        id TEXT PRIMARY KEY,
-        version INTEGER NOT NULL UNIQUE,
-        name TEXT NOT NULL,
-        status TEXT NOT NULL,
-        parent_catalog_id TEXT,
-        is_overlay INTEGER NOT NULL DEFAULT 0,
-        overlay_starts_at TEXT,
-        overlay_ends_at TEXT,
-        config_hash TEXT,
-        metadata_json TEXT,
-        created_at TEXT NOT NULL,
-        published_at TEXT
-      )`)
-      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_catalog_entries (
-        id TEXT PRIMARY KEY,
-        catalog_id TEXT NOT NULL,
-        plan_id TEXT NOT NULL,
-        display_order INTEGER NOT NULL DEFAULT 0,
-        visibility TEXT NOT NULL DEFAULT 'public',
-        credits_per_period INTEGER NOT NULL,
-        prices_json TEXT NOT NULL,
-        overage_json TEXT,
-        topup_json TEXT,
-        rollover_policy_json TEXT,
-        discount_rules_json TEXT,
-        trial_config_json TEXT,
-        config_hash TEXT,
-        created_at TEXT NOT NULL,
-        UNIQUE(catalog_id, plan_id)
-      )`)
-      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_catalog_entries_catalog ON payvora_catalog_entries(catalog_id)')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [14, this.iso()])
-      version = 14
-    }
-    if (version < 15) {
-      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_voucher_batches (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        credits_amount INTEGER NOT NULL,
-        grant_mode TEXT NOT NULL,
-        expires_at TEXT,
-        disabled_at TEXT,
-        revoked_at TEXT,
-        metadata_json TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`)
-      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_vouchers (
-        id TEXT PRIMARY KEY,
-        batch_id TEXT NOT NULL,
-        code TEXT NOT NULL UNIQUE,
-        max_redemptions INTEGER NOT NULL,
-        redemption_count INTEGER NOT NULL DEFAULT 0,
-        recipient_hint TEXT,
-        disabled_at TEXT,
-        revoked_at TEXT,
-        created_at TEXT NOT NULL
-      )`)
-      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_voucher_redemptions (
-        id TEXT PRIMARY KEY,
-        voucher_id TEXT NOT NULL,
-        batch_id TEXT NOT NULL,
-        account_id TEXT NOT NULL,
-        lot_id TEXT,
-        credits_granted INTEGER NOT NULL,
-        ended_at TEXT,
-        revoked_at TEXT,
-        created_at TEXT NOT NULL,
-        UNIQUE(batch_id, account_id)
-      )`)
-      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_vouchers_batch ON payvora_vouchers(batch_id)')
-      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_voucher_redemptions_batch ON payvora_voucher_redemptions(batch_id)')
-      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_voucher_redemptions_account ON payvora_voucher_redemptions(account_id)')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [15, this.iso()])
-      version = 15
-    }
-    if (version < 16) {
-      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_credit_reservations (
-        id TEXT PRIMARY KEY,
-        account_id TEXT NOT NULL,
-        amount INTEGER NOT NULL,
-        captured_amount INTEGER NOT NULL DEFAULT 0,
-        status TEXT NOT NULL,
-        reason TEXT,
-        idempotency_key TEXT NOT NULL UNIQUE,
-        allocations_json TEXT NOT NULL,
-        expires_at TEXT,
-        settled_at TEXT,
-        metadata_json TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`)
-      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_reservations_account_status ON payvora_credit_reservations(account_id, status)')
-      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_reservations_status_expires ON payvora_credit_reservations(status, expires_at)')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [16, this.iso()])
-      version = 16
-    }
-    if (version < 17) {
-      await this.addColumn('payvora_accounts', 'credit_debt', 'INTEGER NOT NULL DEFAULT 0')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [17, this.iso()])
-      version = 17
-    }
-    if (version < 18) {
-      await this.addColumn('payvora_plans', 'annual_credit_release_mode', "TEXT NOT NULL DEFAULT 'upfront'")
-      await this.addColumn('payvora_catalog_entries', 'annual_credit_release_mode', "TEXT NOT NULL DEFAULT 'upfront'")
-      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_credit_drips (
-        id TEXT PRIMARY KEY,
-        account_id TEXT NOT NULL,
-        stripe_subscription_id TEXT,
-        plan_id TEXT NOT NULL,
-        catalog_entry_id TEXT,
-        credits_per_drip INTEGER NOT NULL,
-        total_drips INTEGER NOT NULL,
-        drips_issued INTEGER NOT NULL DEFAULT 0,
-        period_start TEXT NOT NULL,
-        period_end TEXT,
-        next_drip_at TEXT NOT NULL,
-        status TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`)
-      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_drips_status_next ON payvora_credit_drips(status, next_drip_at)')
-      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_drips_account_status ON payvora_credit_drips(account_id, status)')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [18, this.iso()])
-      version = 18
-    }
-    if (version < 19) {
-      await this.addColumn('payvora_accounts', 'seat_quantity', 'INTEGER NOT NULL DEFAULT 1')
-      await this.addColumn('payvora_plans', 'credits_scale_with_seats', 'INTEGER NOT NULL DEFAULT 0')
-      const intervalCol = this.quoteIdent('interval')
-      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_addons (
-        id TEXT PRIMARY KEY,
-        slug TEXT NOT NULL UNIQUE,
-        name TEXT NOT NULL,
-        description TEXT,
-        credits_per_period INTEGER NOT NULL DEFAULT 0,
-        currency TEXT NOT NULL DEFAULT 'usd',
-        amount_cents INTEGER NOT NULL,
-        ${intervalCol} TEXT NOT NULL,
-        interval_count INTEGER NOT NULL DEFAULT 1,
-        visibility TEXT NOT NULL DEFAULT 'public',
-        stripe_product_id TEXT,
-        stripe_price_id TEXT,
-        synced_amount_cents INTEGER,
-        is_active INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`)
-      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_account_addons (
-        id TEXT PRIMARY KEY,
-        account_id TEXT NOT NULL,
-        addon_id TEXT NOT NULL,
-        stripe_subscription_item_id TEXT,
-        quantity INTEGER NOT NULL DEFAULT 1,
-        status TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        UNIQUE(account_id, addon_id)
-      )`)
-      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_account_addons_account ON payvora_account_addons(account_id, status)')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [19, this.iso()])
-      version = 19
-    }
-    if (version < 20) {
-      await this.ensureIndex('payvora_webhook_inbox', 'CREATE INDEX IF NOT EXISTS idx_payvora_webhook_inbox_status_handled ON payvora_webhook_inbox(status, handled_at)')
-      await this.ensureIndex('payvora_outbox', 'CREATE INDEX IF NOT EXISTS idx_payvora_outbox_status_published ON payvora_outbox(status, published_at)')
-      await this.ensureIndex('payvora_challenges', 'CREATE INDEX IF NOT EXISTS idx_payvora_challenges_expires ON payvora_challenges(expires_at)')
-      await this.ensureIndex('payvora_credit_reservations', 'CREATE INDEX IF NOT EXISTS idx_payvora_reservations_status_settled ON payvora_credit_reservations(status, settled_at)')
-      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [20, this.iso()])
-      version = 20
-    }
-    await this.backfillPaymentLogKeys()
-    await this.backfillCatalogPrices()
-    this.migrated = true
+    await runMigrations(this)
   }
 
-  private jsonText(path: string): string {
-    if (this.db.dialect === 'postgres') return `(metadata_json::json->>'${path}')`
-    if (this.db.dialect === 'mysql') return `JSON_UNQUOTE(JSON_EXTRACT(metadata_json, '$.${path}'))`
-    return `json_extract(metadata_json, '$.${path}')`
-  }
-
-  private async backfillPaymentLogKeys(): Promise<void> {
-    const plan = this.jsonText('planId')
-    const pack = this.jsonText('packageId')
-    const price = this.jsonText('priceId')
-    const channelFromType = this.db.dialect === 'postgres' ? `substring(type from 7)` : `substr(type, 7)`
-    await this.db.run(
-      `UPDATE payvora_payment_logs SET plan_id = ${plan} WHERE plan_id IS NULL AND metadata_json IS NOT NULL AND ${plan} IS NOT NULL`,
-    )
-    await this.db.run(
-      `UPDATE payvora_payment_logs SET package_id = ${pack} WHERE package_id IS NULL AND metadata_json IS NOT NULL AND ${pack} IS NOT NULL`,
-    )
-    await this.db.run(
-      `UPDATE payvora_payment_logs SET one_time_price_id = ${price} WHERE one_time_price_id IS NULL AND metadata_json IS NOT NULL AND ${price} IS NOT NULL`,
-    )
-    await this.db.run(
-      `UPDATE payvora_payment_logs SET channel = CASE
-         WHEN type LIKE 'order_%' THEN ${channelFromType}
-         WHEN type = 'auto_top_up' THEN 'auto_top_up'
-         WHEN type IN ('initial', 'credit_package', 'one_time') THEN 'checkout'
-         WHEN type IN ('renewal', 'upgrade') THEN 'invoice'
-         ELSE channel
-       END
-       WHERE channel IS NULL AND type IS NOT NULL`,
-    )
-  }
-
-  private async addColumn(table: string, column: string, type: string): Promise<void> {
-    try {
-      await this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : ''
-      if (!/duplicate column|already exists/i.test(message)) throw error
-    }
-  }
-
-  private async ensureIndex(table: string, sql: string): Promise<void> {
-    if (this.db.dialect === 'sqlite') {
-      const exists = await this.db.get<{ ok: number }>('SELECT 1 AS ok FROM sqlite_master WHERE type=\'table\' AND name=?', [table])
-      if (!exists) return
-    }
-    const statement = this.db.dialect === 'mysql' ? sql.replace(/CREATE INDEX IF NOT EXISTS/g, 'CREATE INDEX') : sql
-    try {
-      await this.db.exec(statement)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : ''
-      if (!/already exists|duplicate|no such table/i.test(message)) throw error
-    }
-  }
 
   async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'annualCreditReleaseMode' | 'creditsScaleWithSeats' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility']; annualCreditReleaseMode?: PlanRow['annualCreditReleaseMode']; creditsScaleWithSeats?: boolean }): Promise<PlanRow> {
     const existing = await this.db.get<any>('SELECT * FROM payvora_plans WHERE slug = ?', [input.slug])
@@ -485,7 +84,7 @@ export class PayvoraStore {
   }
 
   async upsertPriceRow(planId: string, currency: string, interval: string, promotional: number, list: number, intervalCount = 1): Promise<void> {
-    const intervalCol = this.quoteIdent('interval')
+    const intervalCol = quoteIdent(this.db, 'interval')
     const existing = await this.db.get<any>(`SELECT * FROM payvora_plan_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
     const ts = this.iso()
     if (!existing) {
@@ -675,7 +274,7 @@ export class PayvoraStore {
   }
 
   async listPrices(planId: string): Promise<PriceRow[]> {
-    const rows = await this.db.all<any>(`SELECT * FROM payvora_plan_prices WHERE plan_id=? ORDER BY ${this.quoteIdent('interval')}`, [planId])
+    const rows = await this.db.all<any>(`SELECT * FROM payvora_plan_prices WHERE plan_id=? ORDER BY ${quoteIdent(this.db, 'interval')}`, [planId])
     return rows.map(mapPrice)
   }
 
@@ -1538,7 +1137,7 @@ export class PayvoraStore {
   }): Promise<string> {
     const id = createId('ctr')
     const ts = this.iso()
-    const intervalCol = this.quoteIdent('interval')
+    const intervalCol = quoteIdent(this.db, 'interval')
     await this.db.run(
       `INSERT INTO payvora_custom_contracts (
         id, account_id, plan_id, name, credits_per_period, unit_amount_minor, currency, ${intervalCol}, interval_count,
@@ -1798,7 +1397,7 @@ export class PayvoraStore {
   }
 
   async upsertPlanOveragePrice(planId: string, currency: string, interval: string, unitAmountMinor: number): Promise<OveragePriceRow> {
-    const intervalCol = this.quoteIdent('interval')
+    const intervalCol = quoteIdent(this.db, 'interval')
     const existing = await this.db.get<any>(`SELECT * FROM payvora_plan_overage_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
     const ts = this.iso()
     if (!existing) {
@@ -1951,24 +1550,6 @@ export class PayvoraStore {
 
   private async markCurrencyPriceSynced(table: string, id: string, stripePriceId: string, syncedAmountCents: number): Promise<void> {
     await this.db.run(`UPDATE ${table} SET stripe_price_id=?, synced_amount_cents=?, updated_at=? WHERE id=?`, [stripePriceId, syncedAmountCents, this.iso(), id])
-  }
-
-  private async backfillCatalogPrices(): Promise<void> {
-    const packs = await this.db.all<any>('SELECT id, currency, amount_cents FROM payvora_credit_packages')
-    for (const pack of packs) {
-      const existing = await this.db.get('SELECT id FROM payvora_credit_package_prices WHERE package_id=? AND currency=?', [pack.id, pack.currency])
-      if (!existing) await this.upsertPackagePrice(pack.id, pack.currency, Number(pack.amount_cents))
-    }
-    const offers = await this.db.all<any>('SELECT id, currency, amount_cents, credits_granted FROM payvora_one_time_prices')
-    for (const offer of offers) {
-      const existing = await this.db.get('SELECT id FROM payvora_one_time_amounts WHERE offer_id=? AND currency=?', [offer.id, offer.currency])
-      if (!existing) await this.upsertOneTimeAmount(offer.id, offer.currency, Number(offer.amount_cents), Number(offer.credits_granted ?? 0))
-    }
-    const plans = await this.db.all<any>('SELECT id, currency, top_up_pack_amount_cents, top_up_pack_credits FROM payvora_plans WHERE top_up_pack_amount_cents IS NOT NULL AND top_up_pack_amount_cents > 0')
-    for (const plan of plans) {
-      const existing = await this.db.get('SELECT id FROM payvora_plan_topup_prices WHERE plan_id=? AND currency=?', [plan.id, plan.currency])
-      if (!existing) await this.upsertPlanTopUp(plan.id, plan.currency, Number(plan.top_up_pack_amount_cents), Number(plan.top_up_pack_credits ?? 0))
-    }
   }
 
   async insertVoucherBatch(input: { name: string; kind: VoucherKind; creditsAmount: number; grantMode: VoucherGrantMode; expiresAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<VoucherBatchRow> {
@@ -2208,7 +1789,7 @@ export class PayvoraStore {
   }
 
   async upsertAddon(input: { id?: string; slug: string; name: string; description?: string | null; creditsPerPeriod: number; currency: string; amountCents: number; interval: string; intervalCount?: number; visibility?: 'public' | 'private'; isActive?: boolean }): Promise<AddonRow> {
-    const intervalCol = this.quoteIdent('interval')
+    const intervalCol = quoteIdent(this.db, 'interval')
     const existing = await this.getAddonBySlug(input.slug)
     const now = this.iso()
     const visibility = input.visibility ?? existing?.visibility ?? 'public'
@@ -2293,7 +1874,7 @@ export class PayvoraStore {
   }
 
   async pruneWebhookInbox(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
-    return this.pruneBatch(
+    return pruneBatch(this.db, 
       `SELECT COUNT(*) AS total FROM payvora_webhook_inbox WHERE status='handled' AND handled_at IS NOT NULL AND handled_at <= ?`,
       [cutoffIso],
       `DELETE FROM payvora_webhook_inbox WHERE event_id IN (SELECT event_id FROM (SELECT event_id FROM payvora_webhook_inbox WHERE status='handled' AND handled_at IS NOT NULL AND handled_at <= ? LIMIT ?) AS payvora_prune_batch)`,
@@ -2304,7 +1885,7 @@ export class PayvoraStore {
   }
 
   async prunePublishedOutbox(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
-    return this.pruneBatch(
+    return pruneBatch(this.db, 
       `SELECT COUNT(*) AS total FROM payvora_outbox WHERE status='published' AND published_at IS NOT NULL AND published_at <= ?`,
       [cutoffIso],
       `DELETE FROM payvora_outbox WHERE id IN (SELECT id FROM (SELECT id FROM payvora_outbox WHERE status='published' AND published_at IS NOT NULL AND published_at <= ? LIMIT ?) AS payvora_prune_batch)`,
@@ -2315,7 +1896,7 @@ export class PayvoraStore {
   }
 
   async pruneExpiredChallenges(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
-    return this.pruneBatch(
+    return pruneBatch(this.db, 
       `SELECT COUNT(*) AS total FROM payvora_challenges WHERE expires_at <= ?`,
       [cutoffIso],
       `DELETE FROM payvora_challenges WHERE id IN (SELECT id FROM (SELECT id FROM payvora_challenges WHERE expires_at <= ? LIMIT ?) AS payvora_prune_batch)`,
@@ -2326,7 +1907,7 @@ export class PayvoraStore {
   }
 
   async pruneSettledReservations(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
-    return this.pruneBatch(
+    return pruneBatch(this.db, 
       `SELECT COUNT(*) AS total FROM payvora_credit_reservations WHERE status IN ('captured', 'released', 'expired') AND settled_at IS NOT NULL AND settled_at <= ?`,
       [cutoffIso],
       `DELETE FROM payvora_credit_reservations WHERE id IN (SELECT id FROM (SELECT id FROM payvora_credit_reservations WHERE status IN ('captured', 'released', 'expired') AND settled_at IS NOT NULL AND settled_at <= ? LIMIT ?) AS payvora_prune_batch)`,
@@ -2334,19 +1915,6 @@ export class PayvoraStore {
       batchSize,
       dryRun,
     )
-  }
-
-  private async pruneBatch(countSql: string, countParams: unknown[], deleteSql: string, filterParams: unknown[], batchSize: number, dryRun: boolean): Promise<number> {
-    const row = await this.db.get<{ total: number | string | null }>(countSql, countParams)
-    const total = Number(row?.total ?? 0)
-    if (dryRun || total === 0) return total
-    let deleted = 0
-    while (deleted < total) {
-      const result = await this.db.run(deleteSql, [...filterParams, batchSize])
-      if (!result.changes) break
-      deleted += result.changes
-    }
-    return deleted
   }
 
   async removeAccountAddons(accountId: string): Promise<void> {
