@@ -23,6 +23,7 @@ export const ERRORS = {
   INVALID_AMOUNT: { httpStatus: 422, retryable: false, message: 'Amount must be a positive safe integer.' },
   INVALID_INPUT: { httpStatus: 422, retryable: false, message: 'Input failed validation.' },
   PLAN_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Plan not found.' },
+  ADDON_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Add-on not found.' },
   CATALOG_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Catalog not found.' },
   VOUCHER_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Voucher not found.' },
   VOUCHER_EXPIRED: { httpStatus: 422, retryable: false, message: 'Voucher has expired.' },

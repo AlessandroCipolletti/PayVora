@@ -16,7 +16,7 @@ import { createDomainBus } from './modules/events.js'
 import { createFulfillment, createOrders, createQuotes } from './modules/orders.js'
 import { createPurchases } from './modules/purchases.js'
 import { runDoctor, runReconcile } from './modules/reconcile.js'
-import { createSubscriptions } from './modules/subscriptions.js'
+import { createSubscriptions, syncSubscriptionItems } from './modules/subscriptions.js'
 import { createWebhooks } from './modules/webhooks.js'
 import { configFromEnv, redactConfig, resolveConfig, type LockAdapter, type PayvoraConfigInput, type ResolvedConfig, type PaymentChannel } from '../config.js'
 import { isPayvoraError, PayvoraError } from '../errors.js'
@@ -25,7 +25,7 @@ import { openDriver } from '../storage/driver.js'
 import { PayvoraStore, type AccountRow } from '../storage/store.js'
 import { FakeStripe } from '../stripe/fake.js'
 import { RealStripe } from '../stripe/real.js'
-import type { StripeEvent, StripePort } from '../stripe/types.js'
+import type { StripeEvent, StripePort, StripeSubscription } from '../stripe/types.js'
 import type { PayvoraDomainEvent, PayvoraDomainEventInput, PayvoraEventHandler } from '../types/index.js'
 import { createMemoryLock } from './modules/locks.js'
 import { paidPeriodEndUnix, subscriptionPeriodEndUnix } from './modules/period.js'
@@ -44,7 +44,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 18
+export const REQUIRED_SCHEMA_VERSION = 19
 
 const CONTRACT_ACCOUNT_RESET: Partial<AccountRow> = {
   cancelAtPeriodEnd: false,
@@ -682,11 +682,12 @@ export class Payvora {
     const interval = session.metadata.billingInterval === 'year' ? 'year' : 'month'
     let periodEnd: string | null = null
     let subscriptionStatus = 'active'
+    let liveSubscription: StripeSubscription | null = null
     if (session.subscription) {
-      const subscription = await this.requireStripe().retrieveSubscription(session.subscription)
-      const period = subscriptionPeriodEndUnix(subscription)
+      liveSubscription = await this.requireStripe().retrieveSubscription(session.subscription)
+      const period = subscriptionPeriodEndUnix(liveSubscription)
       periodEnd = period ? new Date(period * 1000).toISOString() : null
-      if (subscription.status === 'trialing') subscriptionStatus = 'trialing'
+      if (liveSubscription.status === 'trialing') subscriptionStatus = 'trialing'
     }
     const previous = await store.getAccount(accountId)
     const previousSubscriptionId = previous?.stripeSubscriptionId ?? null
@@ -722,6 +723,7 @@ export class Payvora {
         reason: 'subscription_checkout',
         periodStart: this.config.now().toISOString(),
         periodEnd,
+        ...(liveSubscription ? await syncSubscriptionItems(this as unknown as ModuleHost, accountId, liveSubscription) : { seatQuantity: Math.max(1, Number(session.metadata.quantity) || 1), addonCredits: 0 }),
       })
       if (subscriptionStatus === 'trialing') {
         await this.recordEvent({ type: 'trial.started', accountId, correlationId: String(session.id), data: { planId: plan.id, endsAt: periodEnd } })
@@ -925,6 +927,7 @@ export class Payvora {
           periodStart: this.config.now().toISOString(),
           periodEnd: period ? new Date(period * 1000).toISOString() : null,
           metadata: { billingReason: reason },
+          ...(await syncSubscriptionItems(this as unknown as ModuleHost, accountId, subscription)),
         })
       }
       await store.insertPayment({ accountId, type: lifecycle === 'subscription.upgraded' ? 'upgrade' : 'renewal', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, planId: plan.id, channel: 'invoice', metadata: { billingInterval: interval, grantKey: `invoice:${invoice.id}` } })
@@ -982,7 +985,14 @@ export class Payvora {
       status: subscription.status ?? account.status,
       currentPeriodEnd: period ? new Date(period * 1000).toISOString() : account.currentPeriodEnd,
     }
-    const priceId = subscription.items?.data?.[0]?.price?.id as string | undefined
+    let priceId: string | undefined
+    for (const item of subscription.items?.data ?? []) {
+      const candidate = item.price?.id as string | undefined
+      if (!candidate) continue
+      if (await store.findAddonByStripePriceId(candidate)) continue
+      priceId = candidate
+      break
+    }
     if (priceId) {
       const price = await store.findPlanPriceByStripePriceId(priceId)
       if (price) {
@@ -1000,9 +1010,11 @@ export class Payvora {
     const planChanged = Boolean((patch.planId && patch.planId !== account.planId) || (patch.billingInterval && patch.billingInterval !== account.billingInterval))
     await this.withEvents(() => store.transaction(async () => {
       await store.updateAccount(accountId, patch)
+      if (subscription.items?.data?.length) await syncSubscriptionItems(this as unknown as ModuleHost, accountId, subscription as StripeSubscription)
       if (nextStatus === 'canceled' || planChanged) {
         await store.cancelAccountCreditDrips(accountId)
       }
+      if (nextStatus === 'canceled') await store.removeAccountAddons(accountId)
       if (scheduled) {
         await this.recordEvent({
           type: 'subscription.cancel_scheduled',
@@ -1052,6 +1064,7 @@ export class Payvora {
         await this.mutateCredits({ accountId, amount: account.creditsBalance, reason: 'subscription_ended', idempotencyKey: `sub-end:${subscription.id}:${eventId}`, direction: 'debit', kind: 'expire' })
       }
       await store.cancelAccountCreditDrips(accountId)
+      await store.removeAccountAddons(accountId)
       await store.updateAccount(accountId, { status: 'canceled', stripeSubscriptionId: null, planId: null, billingInterval: null, cancelAtPeriodEnd: false, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
       await store.audit({ accountId, action: 'subscription_ended_credits_zeroed', payload: { subscriptionId: subscription.id } })
       await this.recordEvent({
@@ -1520,6 +1533,10 @@ export const HTTP_ROUTES = [
   { method: 'POST', path: '/v1/subscriptions/renew-early', auth: 'owner', summary: 'Renew a subscription early' },
   { method: 'POST', path: '/v1/subscriptions/save-offer', auth: 'owner', summary: 'Grant a retention save offer' },
   { method: 'POST', path: '/v1/subscriptions/cancel-scheduled-downgrade', auth: 'owner', summary: 'Cancel scheduled downgrade' },
+  { method: 'POST', path: '/v1/subscriptions/seats', auth: 'owner', summary: 'Update the seat quantity' },
+  { method: 'POST', path: '/v1/subscriptions/addons', auth: 'owner', summary: 'Attach a recurring add-on' },
+  { method: 'PATCH', path: '/v1/subscriptions/addons/{addonId}', auth: 'owner', summary: 'Update an add-on quantity' },
+  { method: 'DELETE', path: '/v1/subscriptions/addons/{addonId}', auth: 'owner', summary: 'Detach a recurring add-on' },
   { method: 'GET', path: '/v1/admin/discounts', auth: 'admin', summary: 'List discount codes' },
   { method: 'POST', path: '/v1/admin/catalogs', auth: 'admin', summary: 'Create a draft catalog' },
   { method: 'POST', path: '/v1/admin/catalogs/{catalogId}/entries', auth: 'admin', summary: 'Add or replace a draft catalog entry' },
@@ -1582,6 +1599,8 @@ export const HTTP_ROUTES = [
   { method: 'POST', path: '/v1/accounts/{accountId}/tax-ids', auth: 'owner', summary: 'Add a customer tax ID' },
   { method: 'DELETE', path: '/v1/accounts/{accountId}/tax-ids/{taxId}', auth: 'owner', summary: 'Delete a customer tax ID' },
   { method: 'POST', path: '/v1/admin/refunds', auth: 'admin', summary: 'Refund an order, purchase, invoice, or payment' },
+  { method: 'GET', path: '/v1/admin/addons', auth: 'admin', summary: 'List recurring add-ons' },
+  { method: 'POST', path: '/v1/admin/addons', auth: 'admin', summary: 'Create or update a recurring add-on' },
   { method: 'POST', path: '/v1/admin/catalog/plans', auth: 'admin', summary: 'Create or update a plan' },
   { method: 'POST', path: '/v1/admin/catalog/plans/{planId}/overage-prices', auth: 'admin', summary: 'Set a metered overage price' },
   { method: 'POST', path: '/v1/admin/catalog/plans/{planId}/prices', auth: 'admin', summary: 'Set a plan price' },

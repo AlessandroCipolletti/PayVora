@@ -23,6 +23,9 @@ export type PayvoraDomainEvent =
   | EventEnvelope<'subscription.reactivated', { stripeSubscriptionId: string | null }>
   | EventEnvelope<'subscription.paused', { stripeSubscriptionId: string | null }>
   | EventEnvelope<'subscription.resumed', { stripeSubscriptionId: string | null }>
+  | EventEnvelope<'subscription.seats_updated', { quantity: number; previousQuantity: number }>
+  | EventEnvelope<'subscription.addon_attached', { addonId: string; quantity: number }>
+  | EventEnvelope<'subscription.addon_detached', { addonId: string }>
   | EventEnvelope<'subscription.past_due', { stripeSubscriptionId: string | null }>
   | EventEnvelope<'subscription.recovered', { stripeSubscriptionId: string | null }>
   | EventEnvelope<'invoice.paid', { invoiceId: string; billingReason: string; amountMinor: number; currency: string }>

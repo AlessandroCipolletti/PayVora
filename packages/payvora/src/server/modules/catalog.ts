@@ -22,6 +22,7 @@ export function createCatalog(host: ModuleHost) {
       billingThresholdMinor?: number | null
       visibility?: 'public' | 'private'
       annualCreditReleaseMode?: 'upfront' | 'monthly_drip'
+      creditsScaleWithSeats?: boolean
     }): Promise<PlanRow> => {
       const store = await host.use()
       nonNegative(input.creditsPerPeriod)
@@ -49,6 +50,7 @@ export function createCatalog(host: ModuleHost) {
         billingThresholdMinor: input.billingThresholdMinor,
         visibility: input.visibility,
         annualCreditReleaseMode: input.annualCreditReleaseMode,
+        creditsScaleWithSeats: input.creditsScaleWithSeats,
       })
     },
     listPlans: async () => (await host.use()).listPlans(),
@@ -288,6 +290,45 @@ export function createCatalog(host: ModuleHost) {
       nonNegative(input.creditsGranted ?? offer.creditsGranted)
       return store.upsertOneTimeAmount(offer.id, input.currency.toLowerCase(), input.amountCents, input.creditsGranted ?? offer.creditsGranted)
     },
+    upsertAddon: async (input: { slug: string; name: string; description?: string | null; creditsPerPeriod?: number; currency?: string; amountCents: number; interval: 'month' | 'year'; intervalCount?: number; visibility?: 'public' | 'private'; isActive?: boolean }) => {
+      const store = await host.use()
+      if (!input.slug || !input.name) throw new PayvoraError('INVALID_INPUT', { field: 'slug' })
+      if (input.interval !== 'month' && input.interval !== 'year') throw new PayvoraError('INVALID_INPUT', { field: 'interval' })
+      nonNegative(input.amountCents)
+      nonNegative(input.creditsPerPeriod ?? 0)
+      const intervalCount = input.intervalCount ?? 1
+      if (!Number.isSafeInteger(intervalCount) || intervalCount < 1) throw new PayvoraError('INVALID_INPUT', { field: 'intervalCount' })
+      return store.upsertAddon({
+        slug: input.slug,
+        name: input.name,
+        description: input.description,
+        creditsPerPeriod: input.creditsPerPeriod ?? 0,
+        currency: (input.currency ?? host.config.currency).toLowerCase(),
+        amountCents: input.amountCents,
+        interval: input.interval,
+        intervalCount,
+        visibility: input.visibility,
+        isActive: input.isActive,
+      })
+    },
+    listAddons: async (activeOnly = false) => (await host.use()).listAddons(activeOnly),
+    syncAddon: async (addonId: string) => {
+      const store = await host.use()
+      const stripe = host.requireStripe()
+      const addon = (await store.getAddon(addonId)) ?? (await store.getAddonBySlug(addonId))
+      if (!addon || !addon.isActive) throw new PayvoraError('ADDON_NOT_FOUND')
+      const product = await stripe.ensureProduct({ name: addon.name, existingId: addon.stripeProductId, metadata: { addon_id: addon.id, slug: addon.slug } })
+      const price = await stripe.ensureRecurringPrice({
+        productId: product.id,
+        unitAmount: addon.amountCents,
+        currency: addon.currency,
+        interval: addon.interval === 'year' ? 'year' : 'month',
+        intervalCount: addon.intervalCount,
+        lookupKey: `${addon.id}:${addon.currency}:${addon.interval}:${addon.intervalCount}:${addon.amountCents}`,
+      })
+      await store.markAddonStripe(addon.id, { stripeProductId: product.id, stripePriceId: price.id, syncedAmountCents: addon.amountCents })
+      return store.getAddon(addon.id)
+    },
     syncAll: async () => {
       const store = await host.use()
       const plans = []
@@ -302,7 +343,11 @@ export function createCatalog(host: ModuleHost) {
       for (const offer of await store.listOneTime(false)) {
         if (offer.isActive) oneTime.push((await host.catalog.syncOneTimePrice(offer.id))?.id)
       }
-      return { plans, packages, oneTime }
+      const addons = []
+      for (const addon of await store.listAddons()) {
+        if (addon.isActive) addons.push((await host.catalog.syncAddon(addon.id))?.id)
+      }
+      return { plans, packages, oneTime, addons }
     },
     deactivatePlan: async (planId: string) => host.deactivateCatalog('plan', planId),
     deactivateCreditPackage: async (packageId: string) => host.deactivateCatalog('package', packageId),

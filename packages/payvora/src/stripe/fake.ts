@@ -34,6 +34,7 @@ interface FakeSession {
   subscriptionId?: string
   paymentIntentId?: string
   additionalPriceId?: string
+  additionalLineItems?: Array<{ priceId: string; quantity: number }>
   billingThresholdMinor?: number | null
   trialPeriodDays?: number
 }
@@ -305,6 +306,7 @@ export class FakeStripe implements StripePort {
     additionalPriceId?: string
     billingThresholdMinor?: number | null
     trialPeriodDays?: number
+    additionalLineItems?: Array<{ priceId: string; quantity?: number }>
     idempotencyKey: string
   }): Promise<CheckoutSessionResult> {
     if (input.promotionCodeId && input.allowPromotionCodes) throw new PayvoraError('INVALID_INPUT', { field: 'allowPromotionCodes' })
@@ -319,7 +321,12 @@ export class FakeStripe implements StripePort {
       automaticTaxApplied = this.taxOutcome !== 'fail'
     }
     const quantity = input.quantity ?? 1
-    const amountSubtotal = price.unitAmount * quantity
+    const extras = (input.additionalLineItems ?? []).map((item) => ({ priceId: item.priceId, quantity: item.quantity ?? 1 }))
+    for (const extra of extras) {
+      if (!this.prices.has(extra.priceId)) throw new PayvoraError('PRICE_NOT_FOUND', { priceId: extra.priceId })
+    }
+    const extraAmount = extras.reduce((total, item) => total + (this.prices.get(item.priceId)?.unitAmount ?? 0) * item.quantity, 0)
+    const amountSubtotal = price.unitAmount * quantity + extraAmount
     const discount = this.discountFor(amountSubtotal, input.promotionCodeId)
     const id = createId('cs')
     const session: FakeSession = {
@@ -336,6 +343,7 @@ export class FakeStripe implements StripePort {
       automaticTaxApplied,
       paymentMethodCollection: input.mode === 'subscription' ? 'always' : undefined,
       additionalPriceId: input.additionalPriceId,
+      additionalLineItems: extras,
       billingThresholdMinor: input.billingThresholdMinor,
       trialPeriodDays: input.trialPeriodDays,
       amountSubtotal,
@@ -398,7 +406,14 @@ export class FakeStripe implements StripePort {
     if (input.priceId) {
       const price = this.prices.get(input.priceId)
       if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
-      subscription.items.data = [{ price: { id: price.id, unit_amount: price.unitAmount, currency: price.currency, recurring: price.interval ? { interval: price.interval } : undefined } }]
+      const base = subscription.items.data[0]
+      subscription.items.data = [{ id: base?.id ?? createId('si'), quantity: input.quantity ?? base?.quantity ?? 1, price: { id: price.id, unit_amount: price.unitAmount, currency: price.currency, recurring: price.interval ? { interval: price.interval } : undefined } }]
+    }
+    if (input.quantity && !input.priceId) {
+      const base = subscription.items.data[0]
+      if (!base) throw new PayvoraError('STRIPE_ERROR', { subscriptionId: input.subscriptionId }, 'Subscription has no items')
+      base.quantity = input.quantity
+      if (!base.id) base.id = createId('si')
     }
     if (input.meteredPriceId) {
       const metered = this.prices.get(input.meteredPriceId)
@@ -435,6 +450,36 @@ export class FakeStripe implements StripePort {
       }
     }
     return { subscription: structuredClone(subscription), invoiceEvent }
+  }
+
+  async addSubscriptionItem(input: { subscriptionId: string; priceId: string; quantity: number; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }> {
+    const subscription = this.subscriptions.get(input.subscriptionId)
+    if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId: input.subscriptionId }, 'Subscription not found')
+    const price = this.prices.get(input.priceId)
+    if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
+    const id = createId('si')
+    subscription.items.data.push({ id, quantity: input.quantity, price: { id: price.id, unit_amount: price.unitAmount, currency: price.currency, recurring: price.interval ? { interval: price.interval } : undefined } })
+    return { id }
+  }
+
+  async updateSubscriptionItem(input: { itemId: string; quantity: number; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }> {
+    for (const subscription of this.subscriptions.values()) {
+      const item = subscription.items.data.find((entry) => entry.id === input.itemId)
+      if (!item) continue
+      item.quantity = input.quantity
+      return { id: input.itemId }
+    }
+    throw new PayvoraError('STRIPE_ERROR', { itemId: input.itemId }, 'Subscription item not found')
+  }
+
+  async deleteSubscriptionItem(input: { itemId: string; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }> {
+    for (const subscription of this.subscriptions.values()) {
+      const index = subscription.items.data.findIndex((entry) => entry.id === input.itemId)
+      if (index < 0) continue
+      subscription.items.data.splice(index, 1)
+      return { id: input.itemId }
+    }
+    throw new PayvoraError('STRIPE_ERROR', { itemId: input.itemId }, 'Subscription item not found')
   }
 
   async cancelSubscription(input: { subscriptionId: string; invoiceNow?: boolean }): Promise<StripeSubscription> {
@@ -628,8 +673,13 @@ export class FakeStripe implements StripePort {
         billingThresholdMinor: session.billingThresholdMinor,
         items: {
           data: [
-            { price: { id: price.id, unit_amount: price.unitAmount, recurring: { interval: price.interval ?? 'month' } } },
-            ...(extra ? [{ price: { id: extra.id, unit_amount: extra.unitAmount, recurring: { interval: extra.interval ?? 'month' } } }] : []),
+            { id: createId('si'), quantity: session.quantity, price: { id: price.id, unit_amount: price.unitAmount, recurring: { interval: price.interval ?? 'month' } } },
+            ...(extra ? [{ id: createId('si'), quantity: 1, price: { id: extra.id, unit_amount: extra.unitAmount, recurring: { interval: extra.interval ?? 'month' } } }] : []),
+            ...(session.additionalLineItems ?? []).flatMap((item) => {
+              const addonPrice = this.prices.get(item.priceId)
+              if (!addonPrice) return []
+              return [{ id: createId('si'), quantity: item.quantity, price: { id: addonPrice.id, unit_amount: addonPrice.unitAmount, currency: addonPrice.currency, recurring: { interval: addonPrice.interval ?? 'month' } } }]
+            }),
           ],
         },
       })
@@ -673,7 +723,7 @@ export class FakeStripe implements StripePort {
     this.renewalCount += 1
     const price = subscription.items.data[0]?.price
     const invoiceId = createId('in')
-    const amount = price?.unit_amount ?? 0
+    const amount = subscription.items.data.reduce((total, item) => total + (item.price?.unit_amount ?? 0) * (item.quantity ?? 1), 0)
     const paymentIntentId = createId('pi')
     this.paymentIntents.set(paymentIntentId, { id: paymentIntentId, status: 'succeeded', amount, currency: 'usd', metadata: {}, idempotencyKey: invoiceId })
     const periodEnd = new Date(subscription.current_period_end * 1000).toISOString()

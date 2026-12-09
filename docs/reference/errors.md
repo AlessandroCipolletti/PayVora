@@ -10,6 +10,7 @@
 | `INVALID_AMOUNT` | 422 | no | Amount is not a positive safe integer |
 | `INVALID_INPUT` | 422 | no | Validation failed |
 | `PLAN_NOT_FOUND` | 404 | no | Plan id or slug is missing |
+| `ADDON_NOT_FOUND` | 404 | no | Add-on id or slug is missing |
 | `PRICE_NOT_FOUND` | 404 | no | Price is missing or not synced |
 | `PACKAGE_NOT_FOUND` | 404 | no | Credit package is missing |
 | `ACCOUNT_NOT_FOUND` | 404 | no | No billing account for that `accountId` |

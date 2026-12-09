@@ -11,7 +11,7 @@ export interface StripeSubscription {
   cancel_at_period_end: boolean
   current_period_end: number
   metadata: Record<string, string>
-  items: { data: Array<{ id?: string; price: { id: string; unit_amount: number; currency?: string; recurring?: { interval: string } }; current_period_end?: number }> }
+  items: { data: Array<{ id?: string; quantity?: number; price: { id: string; unit_amount: number; currency?: string; recurring?: { interval: string } }; current_period_end?: number }> }
   pause_collection?: { behavior: 'void'; resumes_at: number } | null
   billingThresholdMinor?: number | null
   collection_method?: string
@@ -83,6 +83,7 @@ export interface UpdateSubscriptionInput {
   couponId?: string
   meteredPriceId?: string
   billingThresholdMinor?: number | null
+  quantity?: number
 }
 
 export interface UpdateSubscriptionResult {
@@ -173,12 +174,16 @@ export interface StripePort {
     additionalPriceId?: string
     billingThresholdMinor?: number | null
     trialPeriodDays?: number
+    additionalLineItems?: Array<{ priceId: string; quantity?: number }>
     idempotencyKey: string
   }): Promise<CheckoutSessionResult>
   expireCheckoutSession(sessionId: string): Promise<void>
   createPortalSession(input: { customerId: string; returnUrl: string; configurationId?: string; features?: PortalFeatures }): Promise<{ url: string; configurationId?: string }>
   retrieveSubscription(subscriptionId: string): Promise<StripeSubscription>
   updateSubscription(input: UpdateSubscriptionInput): Promise<UpdateSubscriptionResult>
+  addSubscriptionItem(input: { subscriptionId: string; priceId: string; quantity: number; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }>
+  updateSubscriptionItem(input: { itemId: string; quantity: number; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }>
+  deleteSubscriptionItem(input: { itemId: string; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }>
   cancelSubscription(input: { subscriptionId: string; invoiceNow?: boolean }): Promise<StripeSubscription>
   previewUpcomingInvoice(input: { subscriptionId: string; priceId: string; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice'; billingCycleAnchor?: 'now' }): Promise<{ amountDue: number; currency: string; subtotal: number }>
   voidOpenInvoices(subscriptionId: string): Promise<string[]>

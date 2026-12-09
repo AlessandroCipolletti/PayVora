@@ -208,6 +208,7 @@ export class RealStripe implements StripePort {
     additionalPriceId?: string
     billingThresholdMinor?: number | null
     trialPeriodDays?: number
+    additionalLineItems?: Array<{ priceId: string; quantity?: number }>
     idempotencyKey: string
   }): Promise<{ id: string; url: string }> {
     const body: Record<string, unknown> = {
@@ -217,9 +218,11 @@ export class RealStripe implements StripePort {
       cancel_url: input.cancelUrl,
       client_reference_id: input.metadata.accountId ?? input.metadata.orderId,
       metadata: input.metadata,
-      line_items: input.additionalPriceId
-        ? [{ price: input.priceId, quantity: input.quantity ?? 1 }, { price: input.additionalPriceId }]
-        : [{ price: input.priceId, quantity: input.quantity ?? 1 }],
+      line_items: [
+        { price: input.priceId, quantity: input.quantity ?? 1 },
+        ...(input.additionalPriceId ? [{ price: input.additionalPriceId, quantity: 1 }] : []),
+        ...(input.additionalLineItems ?? []).map((item) => ({ price: item.priceId, quantity: item.quantity ?? 1 })),
+      ],
       billing_address_collection: 'required',
       tax_id_collection: { enabled: true, required: 'never' },
     }
@@ -287,11 +290,11 @@ export class RealStripe implements StripePort {
     if (input.couponId) body.discounts = [{ coupon: input.couponId }]
     if (input.pauseCollection) body.pause_collection = { behavior: 'void', resumes_at: input.pauseCollection.resumesAt }
     if (input.pauseCollection === null) body.pause_collection = ''
-    if (input.priceId || input.meteredPriceId) {
+    if (input.priceId || input.meteredPriceId || input.quantity) {
       const licensedId = input.priceId ?? current.items.data[0]?.price.id
       const licensedItem = current.items.data.find((item) => item.price.id === licensedId) ?? current.items.data[0]
       const items: Array<Record<string, unknown>> = []
-      if (licensedId) items.push({ id: licensedItem?.id, price: licensedId })
+      if (licensedId) items.push({ id: licensedItem?.id, price: input.priceId ? licensedId : undefined, quantity: input.quantity })
       if (input.meteredPriceId) {
         const existing = current.items.data.find((item) => item.price.id === input.meteredPriceId)
         items.push(existing?.id ? { id: existing.id, price: input.meteredPriceId } : { price: input.meteredPriceId })
@@ -334,6 +337,29 @@ export class RealStripe implements StripePort {
         }
       : undefined
     return { subscription: mapSubscription(subscription, ''), invoiceEvent }
+  }
+
+  async addSubscriptionItem(input: { subscriptionId: string; priceId: string; quantity: number; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }> {
+    const item = await this.request('POST', '/subscription_items', {
+      subscription: input.subscriptionId,
+      price: input.priceId,
+      quantity: input.quantity,
+      proration_behavior: input.prorationBehavior ?? 'none',
+    })
+    return { id: item.id }
+  }
+
+  async updateSubscriptionItem(input: { itemId: string; quantity: number; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }> {
+    const item = await this.request('POST', `/subscription_items/${input.itemId}`, {
+      quantity: input.quantity,
+      proration_behavior: input.prorationBehavior ?? 'none',
+    })
+    return { id: item.id }
+  }
+
+  async deleteSubscriptionItem(input: { itemId: string; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }> {
+    const item = await this.request('DELETE', `/subscription_items/${input.itemId}`, { proration_behavior: input.prorationBehavior ?? 'none' })
+    return { id: item.id ?? input.itemId }
   }
 
   async cancelSubscription(input: { subscriptionId: string; invoiceNow?: boolean }): Promise<StripeSubscription> {

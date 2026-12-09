@@ -49,6 +49,9 @@ Billing changes write a typed `PayvoraDomainEvent` in the same database transact
 | `subscription.reactivated` | The host clears a scheduled cancel |
 | `subscription.paused` | A skip-a-cycle pause is scheduled |
 | `subscription.resumed` | A pause is cleared or a skipped cycle is paid |
+| `subscription.seats_updated` | The seat quantity changes |
+| `subscription.addon_attached` | A recurring add-on is attached |
+| `subscription.addon_detached` | A recurring add-on is removed |
 | `subscription.past_due` | A subscription enters past-due status |
 | `subscription.recovered` | A past-due subscription returns to active |
 | `invoice.paid` | A renewal or upgrade invoice is paid |

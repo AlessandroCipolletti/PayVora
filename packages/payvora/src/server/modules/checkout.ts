@@ -5,7 +5,7 @@ import type { ModuleHost } from './host.js'
 
 export function createCheckout(host: ModuleHost) {
   return {
-    createSubscription: async (input: { accountId: string; planId: string; billingInterval: 'month' | 'year'; successUrl: string; cancelUrl: string; userId?: string; promotionCode?: string; allowPromotionCodes?: boolean; idempotencyKey?: string; currency?: string; trialPeriodDays?: number; cohortCatalogId?: string }) => {
+    createSubscription: async (input: { accountId: string; planId: string; billingInterval: 'month' | 'year'; successUrl: string; cancelUrl: string; userId?: string; promotionCode?: string; allowPromotionCodes?: boolean; idempotencyKey?: string; currency?: string; trialPeriodDays?: number; cohortCatalogId?: string; quantity?: number; addons?: Array<{ addonId: string; quantity?: number }> }) => {
       const store = await host.use()
       if (!host.channelEnabled('checkout')) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'checkout' })
       const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
@@ -21,6 +21,21 @@ export function createCheckout(host: ModuleHost) {
       if (input.trialPeriodDays != null && (!Number.isSafeInteger(input.trialPeriodDays) || input.trialPeriodDays < 1 || input.trialPeriodDays > 730)) {
         throw new PayvoraError('INVALID_INPUT', { field: 'trialPeriodDays' })
       }
+      const quantity = input.quantity ?? 1
+      if (!Number.isSafeInteger(quantity) || quantity < 1) throw new PayvoraError('INVALID_INPUT', { field: 'quantity' })
+      const additionalLineItems = []
+      for (const requested of input.addons ?? []) {
+        const addonQuantity = requested.quantity ?? 1
+        if (!Number.isSafeInteger(addonQuantity) || addonQuantity < 1) throw new PayvoraError('INVALID_INPUT', { field: 'quantity' })
+        const addon = (await store.getAddon(requested.addonId)) ?? (await store.getAddonBySlug(requested.addonId))
+        if (!addon?.isActive) throw new PayvoraError('ADDON_NOT_FOUND')
+        if (addon.interval !== input.billingInterval) {
+          throw new PayvoraError('INVALID_INPUT', { field: 'addons' }, 'Add-on interval must match the subscription interval')
+        }
+        const synced = addon.stripePriceId ? addon : await host.catalog.syncAddon(addon.id)
+        if (!synced?.stripePriceId) throw new PayvoraError('PRICE_NOT_FOUND')
+        additionalLineItems.push({ priceId: synced.stripePriceId, quantity: addonQuantity })
+      }
       const customerId = await host.ensureCustomer(account)
       const stripe = host.requireStripe()
       const overage = await overageLine(store, account, plan, input.billingInterval, price.currency)
@@ -35,19 +50,21 @@ export function createCheckout(host: ModuleHost) {
       }
       const idempotencyKey = input.idempotencyKey ?? createId('idem')
       const catalogMeta = terms?.metadata ?? {}
-      const metadata = { kind: 'subscription', accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval, userId: input.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '', ...catalogMeta }
+      const metadata = { kind: 'subscription', accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval, quantity: String(quantity), userId: input.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '', ...catalogMeta }
       const session = await stripe.createCheckoutSession({
         mode: 'subscription',
         customerId,
         priceId: price.stripePriceId,
+        quantity,
         successUrl: input.successUrl,
         cancelUrl: input.cancelUrl,
         metadata,
-        subscriptionMetadata: { accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval, ...catalogMeta },
+        subscriptionMetadata: { accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval, quantity: String(quantity), ...catalogMeta },
         promotionCodeId: discount?.stripePromotionCodeId ?? undefined,
         ...checkoutExtras(host, input.allowPromotionCodes, input.promotionCode),
         ...overage,
         trialPeriodDays: input.trialPeriodDays,
+        additionalLineItems,
         idempotencyKey,
       })
       return { id: session.id, url: session.url }

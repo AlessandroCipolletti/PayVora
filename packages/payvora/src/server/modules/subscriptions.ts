@@ -1,6 +1,6 @@
 import { PayvoraError } from '../../errors.js'
 import { nowIso } from '../../ids.js'
-import type { PriceRow } from '../../storage/store.js'
+import type { AccountRow, PayvoraStore, PriceRow } from '../../storage/store.js'
 import type { StripeSubscription } from '../../stripe/types.js'
 import { overageLine } from './checkout.js'
 import { resetUnbilledMeter } from './credits.js'
@@ -259,6 +259,86 @@ export function createSubscriptions(host: ModuleHost) {
       if (updated.invoiceEvent) await host.webhooks.handleEvent(updated.invoiceEvent)
       return { kind: 'renewed' as const, account: await host.billingView(account.accountId) }
     },
+    updateSeats: async (input: { accountId: string; quantity: number; prorationMode?: ProrationMode }) => {
+      if (!Number.isSafeInteger(input.quantity) || input.quantity < 1) throw new PayvoraError('INVALID_INPUT', { field: 'quantity' })
+      const store = await host.use()
+      const account = await liveAccount(store, input.accountId)
+      const behavior = prorationRequest(input.prorationMode ?? 'none').prorationBehavior
+      await host.requireStripe().updateSubscription({ subscriptionId: account.stripeSubscriptionId!, quantity: input.quantity, prorationBehavior: behavior, creditGrant: 'none' })
+      const previous = account.seatQuantity
+      const plan = account.planId ? await store.getPlan(account.planId) : null
+      await host.withEvents(() => store.transaction(async () => {
+        await store.updateAccount(account.accountId, { seatQuantity: input.quantity })
+        if (plan?.creditsScaleWithSeats) {
+          const perPeriod = await host.catalogs.perPeriodCredits(account.catalogEntryId ?? undefined, plan)
+          if (input.quantity > previous) {
+            const entry = account.catalogEntryId ? await store.getCatalogEntry(account.catalogEntryId) : null
+            const mode = entry && entry.planId === plan.id ? entry.annualCreditReleaseMode : plan.annualCreditReleaseMode
+            const unit = account.billingInterval === 'year' && mode !== 'monthly_drip' ? perPeriod * 12 : perPeriod
+            const delta = (input.quantity - previous) * unit
+            if (delta > 0) {
+              await host.credits.grant({ accountId: account.accountId, amount: delta, reason: 'seat_increase', idempotencyKey: `seats:${account.accountId}:${previous}:${input.quantity}:${host.config.now().toISOString()}`, kind: 'grant', metadata: { bucket: 'plan' } })
+            }
+          }
+          const drip = await store.getActiveCreditDrip(account.accountId)
+          if (drip) await store.updateCreditDrip(drip.id, { creditsPerDrip: perPeriod * input.quantity })
+        }
+        await store.audit({ accountId: account.accountId, action: 'seats_updated', payload: { quantity: input.quantity, previous } })
+        await host.recordEvent({ type: 'subscription.seats_updated', accountId: account.accountId, correlationId: account.stripeSubscriptionId!, data: { quantity: input.quantity, previousQuantity: previous } })
+      }))
+      return host.billingView(account.accountId)
+    },
+    attachAddon: async (input: { accountId: string; addonId: string; quantity?: number; prorationMode?: ProrationMode }) => {
+      const quantity = input.quantity ?? 1
+      if (!Number.isSafeInteger(quantity) || quantity < 1) throw new PayvoraError('INVALID_INPUT', { field: 'quantity' })
+      const store = await host.use()
+      const account = await liveAccount(store, input.accountId)
+      const addon = (await store.getAddon(input.addonId)) ?? (await store.getAddonBySlug(input.addonId))
+      if (!addon?.isActive) throw new PayvoraError('ADDON_NOT_FOUND')
+      if (account.billingInterval && addon.interval !== account.billingInterval) {
+        throw new PayvoraError('INVALID_INPUT', { field: 'addonId' }, 'Add-on interval must match the subscription interval')
+      }
+      const current = await store.getAccountAddon(account.accountId, addon.id)
+      if (current?.status === 'active') throw new PayvoraError('INVALID_INPUT', { field: 'addonId' }, 'Add-on is already attached')
+      const synced = addon.stripePriceId ? addon : await host.catalog.syncAddon(addon.id)
+      if (!synced?.stripePriceId) throw new PayvoraError('PRICE_NOT_FOUND')
+      const item = await host.requireStripe().addSubscriptionItem({ subscriptionId: account.stripeSubscriptionId!, priceId: synced.stripePriceId, quantity, prorationBehavior: prorationRequest(input.prorationMode ?? 'none').prorationBehavior })
+      await host.withEvents(() => store.transaction(async () => {
+        await store.upsertAccountAddon({ accountId: account.accountId, addonId: addon.id, stripeSubscriptionItemId: item.id, quantity, status: 'active' })
+        await store.audit({ accountId: account.accountId, action: 'addon_attached', payload: { addonId: addon.id, quantity } })
+        await host.recordEvent({ type: 'subscription.addon_attached', accountId: account.accountId, correlationId: item.id, data: { addonId: addon.id, quantity } })
+      }))
+      return { addonId: addon.id, quantity, itemId: item.id }
+    },
+    updateAddonQuantity: async (input: { accountId: string; addonId: string; quantity: number; prorationMode?: ProrationMode }) => {
+      if (!Number.isSafeInteger(input.quantity) || input.quantity < 1) throw new PayvoraError('INVALID_INPUT', { field: 'quantity' })
+      const store = await host.use()
+      const account = await liveAccount(store, input.accountId)
+      const addon = (await store.getAddon(input.addonId)) ?? (await store.getAddonBySlug(input.addonId))
+      if (!addon) throw new PayvoraError('ADDON_NOT_FOUND')
+      const current = await store.getAccountAddon(account.accountId, addon.id)
+      if (!current || current.status !== 'active' || !current.stripeSubscriptionItemId) throw new PayvoraError('ADDON_NOT_FOUND')
+      await host.requireStripe().updateSubscriptionItem({ itemId: current.stripeSubscriptionItemId, quantity: input.quantity, prorationBehavior: prorationRequest(input.prorationMode ?? 'none').prorationBehavior })
+      await store.upsertAccountAddon({ accountId: account.accountId, addonId: addon.id, stripeSubscriptionItemId: current.stripeSubscriptionItemId, quantity: input.quantity, status: 'active' })
+      return { addonId: addon.id, quantity: input.quantity }
+    },
+    detachAddon: async (input: { accountId: string; addonId: string; prorationMode?: ProrationMode }) => {
+      const store = await host.use()
+      const account = await liveAccount(store, input.accountId)
+      const addon = (await store.getAddon(input.addonId)) ?? (await store.getAddonBySlug(input.addonId))
+      if (!addon) throw new PayvoraError('ADDON_NOT_FOUND')
+      const current = await store.getAccountAddon(account.accountId, addon.id)
+      if (!current || current.status !== 'active') throw new PayvoraError('ADDON_NOT_FOUND')
+      if (current.stripeSubscriptionItemId) {
+        await host.requireStripe().deleteSubscriptionItem({ itemId: current.stripeSubscriptionItemId, prorationBehavior: prorationRequest(input.prorationMode ?? 'none').prorationBehavior })
+      }
+      await host.withEvents(() => store.transaction(async () => {
+        await store.upsertAccountAddon({ accountId: account.accountId, addonId: addon.id, stripeSubscriptionItemId: null, quantity: current.quantity, status: 'removed' })
+        await store.audit({ accountId: account.accountId, action: 'addon_detached', payload: { addonId: addon.id } })
+        await host.recordEvent({ type: 'subscription.addon_detached', accountId: account.accountId, correlationId: current.stripeSubscriptionItemId ?? addon.id, data: { addonId: addon.id } })
+      }))
+      return { addonId: addon.id, detached: true }
+    },
     grantSaveOffer: async (input: { accountId: string; credits: number; cooldownDays: number; idempotencyKey: string }) => {
       if (!Number.isFinite(input.cooldownDays) || input.cooldownDays < 0) throw new PayvoraError('INVALID_INPUT', { field: 'cooldownDays' })
       if (!input.idempotencyKey?.trim()) throw new PayvoraError('INVALID_INPUT', { field: 'idempotencyKey' })
@@ -329,6 +409,51 @@ export function createSubscriptions(host: ModuleHost) {
       return { applied }
     },
   }
+}
+
+export async function syncSubscriptionItems(host: ModuleHost, accountId: string, subscription: StripeSubscription): Promise<{ seatQuantity: number; addonCredits: number }> {
+  const store = await host.use()
+  let seatQuantity = 1
+  let baseSeen = false
+  const activeAddonIds = new Set<string>()
+  let addonCredits = 0
+  for (const item of subscription.items?.data ?? []) {
+    const addon = item.price?.id ? await store.findAddonByStripePriceId(item.price.id) : null
+    if (addon) {
+      const quantity = Math.max(1, item.quantity ?? 1)
+      await store.upsertAccountAddon({ accountId, addonId: addon.id, stripeSubscriptionItemId: item.id ?? null, quantity, status: 'active' })
+      activeAddonIds.add(addon.id)
+      addonCredits += addon.creditsPerPeriod * quantity
+      continue
+    }
+    if (!baseSeen) {
+      seatQuantity = Math.max(1, item.quantity ?? 1)
+      baseSeen = true
+    }
+  }
+  await store.updateAccount(accountId, { seatQuantity })
+  const account = await store.getAccount(accountId)
+  if (account?.planId) {
+    const plan = await store.getPlan(account.planId)
+    const drip = plan?.creditsScaleWithSeats ? await store.getActiveCreditDrip(accountId) : null
+    if (plan && drip) {
+      const perPeriod = await host.catalogs.perPeriodCredits(account.catalogEntryId ?? undefined, plan)
+      await store.updateCreditDrip(drip.id, { creditsPerDrip: perPeriod * seatQuantity })
+    }
+  }
+  for (const current of await store.listAccountAddons(accountId, 'active')) {
+    if (!activeAddonIds.has(current.addonId)) {
+      await store.upsertAccountAddon({ accountId, addonId: current.addonId, stripeSubscriptionItemId: current.stripeSubscriptionItemId, quantity: current.quantity, status: 'removed' })
+    }
+  }
+  return { seatQuantity, addonCredits }
+}
+
+async function liveAccount(store: PayvoraStore, accountId: string): Promise<AccountRow & { stripeSubscriptionId: string }> {
+  const account = await store.getAccount(accountId)
+  if (!account?.stripeSubscriptionId || (account.status !== 'active' && account.status !== 'trialing')) throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', {}, 'No active subscription')
+  if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
+  return account as AccountRow & { stripeSubscriptionId: string }
 }
 
 function prorationRequest(mode: ProrationMode): { prorationBehavior: 'none' | 'always_invoice'; billingCycleAnchor?: 'now' } {

@@ -233,6 +233,11 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
   if (method === 'POST' && path === '/v1/subscriptions/renew-early') return json(await payvora.subscriptions.renewEarly({ accountId: principal.accountId! }))
   if (method === 'POST' && path === '/v1/subscriptions/save-offer') return json(await payvora.subscriptions.grantSaveOffer({ ...body, accountId: principal.accountId }))
   if (method === 'POST' && path === '/v1/subscriptions/cancel-scheduled-downgrade') return json(await payvora.subscriptions.cancelScheduledDowngrade(principal.accountId!))
+  if (method === 'POST' && path === '/v1/subscriptions/seats') return json(await payvora.subscriptions.updateSeats({ accountId: principal.accountId!, quantity: body.quantity, prorationMode: body.prorationMode }))
+  if (method === 'POST' && path === '/v1/subscriptions/addons') return json(await payvora.subscriptions.attachAddon({ accountId: principal.accountId!, addonId: body.addonId, quantity: body.quantity, prorationMode: body.prorationMode }), 201)
+  const addonQuantity = match(path, '/v1/subscriptions/addons/:addonId')
+  if (method === 'PATCH' && addonQuantity) return json(await payvora.subscriptions.updateAddonQuantity({ accountId: principal.accountId!, addonId: addonQuantity.addonId, quantity: body.quantity, prorationMode: body.prorationMode }))
+  if (method === 'DELETE' && addonQuantity) return json(await payvora.subscriptions.detachAddon({ accountId: principal.accountId!, addonId: addonQuantity.addonId, prorationMode: body.prorationMode }))
   throw new PayvoraError('INVALID_INPUT', { path, method }, 'Route not found')
 }
 
@@ -308,6 +313,8 @@ async function adminRoute(options: PayvoraHandlerOptions, request: Request, path
   const block = match(path, '/v1/admin/accounts/:accountId/block')
   if (method === 'POST' && block) return json(await payvora.admin.blockAccount({ ...body, accountId: block.accountId }))
   if (method === 'POST' && path === '/v1/admin/refunds') return json(await payvora.admin.refund(body))
+  if (method === 'GET' && path === '/v1/admin/addons') return json(await payvora.catalog.listAddons())
+  if (method === 'POST' && path === '/v1/admin/addons') return json(await payvora.catalog.upsertAddon(body), 201)
   if (method === 'POST' && path === '/v1/admin/catalog/plans') return json(await payvora.catalog.upsertPlan(body), 201)
   const planOverage = match(path, '/v1/admin/catalog/plans/:planId/overage-prices')
   if (method === 'POST' && planOverage) return json(await payvora.catalog.upsertPlanOveragePrice({ ...body, planId: planOverage.planId }), 201)

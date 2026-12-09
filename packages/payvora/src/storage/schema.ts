@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS payvora_plans (
   billing_threshold_minor INTEGER,
   visibility TEXT NOT NULL DEFAULT 'public',
   annual_credit_release_mode TEXT NOT NULL DEFAULT 'upfront',
+  credits_scale_with_seats INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -152,6 +153,7 @@ CREATE TABLE IF NOT EXISTS payvora_accounts (
   catalog_id TEXT,
   catalog_entry_id TEXT,
   credit_debt INTEGER NOT NULL DEFAULT 0,
+  seat_quantity INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -585,6 +587,36 @@ CREATE TABLE IF NOT EXISTS payvora_credit_drips (
 );
 CREATE INDEX IF NOT EXISTS idx_payvora_drips_status_next ON payvora_credit_drips(status, next_drip_at);
 CREATE INDEX IF NOT EXISTS idx_payvora_drips_account_status ON payvora_credit_drips(account_id, status);
+CREATE TABLE IF NOT EXISTS payvora_addons (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT,
+  credits_per_period INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'usd',
+  amount_cents INTEGER NOT NULL,
+  interval TEXT NOT NULL,
+  interval_count INTEGER NOT NULL DEFAULT 1,
+  visibility TEXT NOT NULL DEFAULT 'public',
+  stripe_product_id TEXT,
+  stripe_price_id TEXT,
+  synced_amount_cents INTEGER,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_account_addons (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  addon_id TEXT NOT NULL,
+  stripe_subscription_item_id TEXT,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, addon_id)
+);
+CREATE INDEX IF NOT EXISTS idx_payvora_account_addons_account ON payvora_account_addons(account_id, status);
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_account ON payvora_purchases(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_intent ON payvora_purchases(stripe_payment_intent_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_attempts_order ON payvora_payment_attempts(order_id);

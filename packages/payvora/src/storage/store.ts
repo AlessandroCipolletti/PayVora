@@ -25,6 +25,7 @@ export interface PlanRow {
   billingThresholdMinor: number | null
   visibility: 'public' | 'private'
   annualCreditReleaseMode: 'upfront' | 'monthly_drip'
+  creditsScaleWithSeats: boolean
   createdAt: string
   updatedAt: string
 }
@@ -116,6 +117,7 @@ export interface AccountRow {
   catalogId: string | null
   catalogEntryId: string | null
   creditDebt: number
+  seatQuantity: number
 }
 
 export type CreditBucket = 'rollover' | 'plan' | 'promo' | 'topup' | 'trial'
@@ -153,13 +155,45 @@ export interface CreditDripRow {
   updatedAt: string
 }
 
-export type CreditReservationStatus = 'held' | 'captured' | 'released' | 'expired'
+export type AccountAddonStatus = 'active' | 'removed'
+
+export interface AddonRow {
+  id: string
+  slug: string
+  name: string
+  description: string | null
+  creditsPerPeriod: number
+  currency: string
+  amountCents: number
+  interval: string
+  intervalCount: number
+  visibility: 'public' | 'private'
+  stripeProductId: string | null
+  stripePriceId: string | null
+  syncedAmountCents: number | null
+  isActive: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AccountAddonRow {
+  id: string
+  accountId: string
+  addonId: string
+  stripeSubscriptionItemId: string | null
+  quantity: number
+  status: AccountAddonStatus
+  createdAt: string
+  updatedAt: string
+}
 
 export interface CreditReservationAllocation {
   lotId: string
   bucket: CreditBucket
   amount: number
 }
+
+export type CreditReservationStatus = 'held' | 'captured' | 'released' | 'expired'
 
 export interface CreditReservationRow {
   id: string
@@ -449,6 +483,7 @@ function mapPlan(row: any): PlanRow {
     billingThresholdMinor: row.billing_threshold_minor == null ? null : Number(row.billing_threshold_minor),
     visibility: row.visibility === 'private' ? 'private' : 'public',
     annualCreditReleaseMode: row.annual_credit_release_mode === 'monthly_drip' ? 'monthly_drip' : 'upfront',
+    creditsScaleWithSeats: bit(row.credits_scale_with_seats),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -537,6 +572,7 @@ function mapAccount(row: any): AccountRow {
     catalogId: row.catalog_id ?? null,
     catalogEntryId: row.catalog_entry_id ?? null,
     creditDebt: Number(row.credit_debt ?? 0),
+    seatQuantity: Math.max(1, Number(row.seat_quantity ?? 1)),
   }
 }
 
@@ -1073,6 +1109,43 @@ export class PayvoraStore {
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [18, this.iso()])
       version = 18
     }
+    if (version < 19) {
+      await this.addColumn('payvora_accounts', 'seat_quantity', 'INTEGER NOT NULL DEFAULT 1')
+      await this.addColumn('payvora_plans', 'credits_scale_with_seats', 'INTEGER NOT NULL DEFAULT 0')
+      const intervalCol = this.quoteIdent('interval')
+      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_addons (
+        id TEXT PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        description TEXT,
+        credits_per_period INTEGER NOT NULL DEFAULT 0,
+        currency TEXT NOT NULL DEFAULT 'usd',
+        amount_cents INTEGER NOT NULL,
+        ${intervalCol} TEXT NOT NULL,
+        interval_count INTEGER NOT NULL DEFAULT 1,
+        visibility TEXT NOT NULL DEFAULT 'public',
+        stripe_product_id TEXT,
+        stripe_price_id TEXT,
+        synced_amount_cents INTEGER,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`)
+      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_account_addons (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        addon_id TEXT NOT NULL,
+        stripe_subscription_item_id TEXT,
+        quantity INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(account_id, addon_id)
+      )`)
+      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_account_addons_account ON payvora_account_addons(account_id, status)')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [19, this.iso()])
+      version = 19
+    }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
     this.migrated = true
@@ -1119,7 +1192,7 @@ export class PayvoraStore {
     }
   }
 
-  async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'annualCreditReleaseMode' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility']; annualCreditReleaseMode?: PlanRow['annualCreditReleaseMode'] }): Promise<PlanRow> {
+  async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'annualCreditReleaseMode' | 'creditsScaleWithSeats' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility']; annualCreditReleaseMode?: PlanRow['annualCreditReleaseMode']; creditsScaleWithSeats?: boolean }): Promise<PlanRow> {
     const existing = await this.db.get<any>('SELECT * FROM payvora_plans WHERE slug = ?', [input.slug])
     const ts = this.iso()
     if (!existing) {
@@ -1150,6 +1223,9 @@ export class PayvoraStore {
     if (input.annualCreditReleaseMode !== undefined) {
       if (input.annualCreditReleaseMode !== 'upfront' && input.annualCreditReleaseMode !== 'monthly_drip') throw new Error('invalid annual credit release mode')
       await this.db.run('UPDATE payvora_plans SET annual_credit_release_mode=?, updated_at=? WHERE id=?', [input.annualCreditReleaseMode, this.iso(), (await this.getPlanBySlug(input.slug))!.id])
+    }
+    if (input.creditsScaleWithSeats !== undefined) {
+      await this.db.run('UPDATE payvora_plans SET credits_scale_with_seats=?, updated_at=? WHERE id=?', [input.creditsScaleWithSeats ? 1 : 0, this.iso(), (await this.getPlanBySlug(input.slug))!.id])
     }
     const plan = (await this.getPlanBySlug(input.slug))!
     await this.upsertPriceRow(plan.id, plan.currency, 'month', plan.discountedMonthlyAmountCents, plan.fullMonthlyListAmountCents)
@@ -1488,6 +1564,7 @@ export class PayvoraStore {
       catalogId: 'catalog_id',
       catalogEntryId: 'catalog_entry_id',
       creditDebt: 'credit_debt',
+      seatQuantity: 'seat_quantity',
     }
     const sets: string[] = []
     const values: unknown[] = []
@@ -2865,12 +2942,12 @@ export class PayvoraStore {
     return rows.map(mapCreditDrip)
   }
 
-  async updateCreditDrip(id: string, patch: Partial<Pick<CreditDripRow, 'dripsIssued' | 'nextDripAt' | 'status' | 'periodEnd'>>): Promise<CreditDripRow | null> {
+  async updateCreditDrip(id: string, patch: Partial<Pick<CreditDripRow, 'dripsIssued' | 'nextDripAt' | 'status' | 'periodEnd' | 'creditsPerDrip'>>): Promise<CreditDripRow | null> {
     const current = await this.getCreditDrip(id)
     if (!current) return null
     await this.db.run(
-      `UPDATE payvora_credit_drips SET drips_issued=?, next_drip_at=?, status=?, period_end=?, updated_at=? WHERE id=?`,
-      [patch.dripsIssued ?? current.dripsIssued, patch.nextDripAt ?? current.nextDripAt, patch.status ?? current.status, patch.periodEnd !== undefined ? patch.periodEnd : current.periodEnd, this.iso(), id],
+      `UPDATE payvora_credit_drips SET drips_issued=?, next_drip_at=?, status=?, period_end=?, credits_per_drip=?, updated_at=? WHERE id=?`,
+      [patch.dripsIssued ?? current.dripsIssued, patch.nextDripAt ?? current.nextDripAt, patch.status ?? current.status, patch.periodEnd !== undefined ? patch.periodEnd : current.periodEnd, patch.creditsPerDrip ?? current.creditsPerDrip, this.iso(), id],
     )
     return this.getCreditDrip(id)
   }
@@ -2880,6 +2957,119 @@ export class PayvoraStore {
     if (!rows.length) return 0
     await this.db.run("UPDATE payvora_credit_drips SET status='canceled', updated_at=? WHERE account_id=? AND status='active'", [this.iso(), accountId])
     return rows.length
+  }
+
+  async upsertAddon(input: { id?: string; slug: string; name: string; description?: string | null; creditsPerPeriod: number; currency: string; amountCents: number; interval: string; intervalCount?: number; visibility?: 'public' | 'private'; isActive?: boolean }): Promise<AddonRow> {
+    const intervalCol = this.quoteIdent('interval')
+    const existing = await this.getAddonBySlug(input.slug)
+    const now = this.iso()
+    const visibility = input.visibility ?? existing?.visibility ?? 'public'
+    const intervalCount = input.intervalCount ?? existing?.intervalCount ?? 1
+    if (!existing) {
+      const id = input.id ?? createId('add')
+      await this.db.run(
+        `INSERT INTO payvora_addons (id, slug, name, description, credits_per_period, currency, amount_cents, ${intervalCol}, interval_count, visibility, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, input.slug, input.name, input.description ?? null, input.creditsPerPeriod, input.currency, input.amountCents, input.interval, intervalCount, visibility, input.isActive === false ? 0 : 1, now, now],
+      )
+    } else {
+      await this.db.run(
+        `UPDATE payvora_addons SET name=?, description=?, credits_per_period=?, currency=?, amount_cents=?, ${intervalCol}=?, interval_count=?, visibility=?, is_active=?, updated_at=? WHERE id=?`,
+        [input.name, input.description === undefined ? existing.description : input.description, input.creditsPerPeriod, input.currency, input.amountCents, input.interval, intervalCount, visibility, input.isActive === undefined ? (existing.isActive ? 1 : 0) : input.isActive ? 1 : 0, now, existing.id],
+      )
+    }
+    return (await this.getAddonBySlug(input.slug))!
+  }
+
+  async getAddon(id: string): Promise<AddonRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_addons WHERE id=?', [id])
+    return row ? mapAddon(row) : null
+  }
+
+  async getAddonBySlug(slug: string): Promise<AddonRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_addons WHERE slug=?', [slug])
+    return row ? mapAddon(row) : null
+  }
+
+  async findAddonByStripePriceId(priceId: string): Promise<AddonRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_addons WHERE stripe_price_id=?', [priceId])
+    return row ? mapAddon(row) : null
+  }
+
+  async listAddons(activeOnly = false): Promise<AddonRow[]> {
+    const rows = await this.db.all<any>(activeOnly ? 'SELECT * FROM payvora_addons WHERE is_active=1 ORDER BY name, id' : 'SELECT * FROM payvora_addons ORDER BY name, id')
+    return rows.map(mapAddon)
+  }
+
+  async markAddonStripe(id: string, patch: { stripeProductId?: string | null; stripePriceId?: string | null; syncedAmountCents?: number | null }): Promise<void> {
+    const current = await this.getAddon(id)
+    if (!current) return
+    await this.db.run('UPDATE payvora_addons SET stripe_product_id=?, stripe_price_id=?, synced_amount_cents=?, updated_at=? WHERE id=?', [patch.stripeProductId === undefined ? current.stripeProductId : patch.stripeProductId, patch.stripePriceId === undefined ? current.stripePriceId : patch.stripePriceId, patch.syncedAmountCents === undefined ? current.syncedAmountCents : patch.syncedAmountCents, this.iso(), id])
+  }
+
+  async upsertAccountAddon(input: { accountId: string; addonId: string; stripeSubscriptionItemId?: string | null; quantity: number; status: AccountAddonStatus }): Promise<AccountAddonRow> {
+    const existing = await this.getAccountAddon(input.accountId, input.addonId)
+    const now = this.iso()
+    if (!existing) {
+      const id = createId('aad')
+      await this.db.run(
+        `INSERT INTO payvora_account_addons (id, account_id, addon_id, stripe_subscription_item_id, quantity, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, input.accountId, input.addonId, input.stripeSubscriptionItemId ?? null, input.quantity, input.status, now, now],
+      )
+    } else {
+      await this.db.run(
+        `UPDATE payvora_account_addons SET stripe_subscription_item_id=?, quantity=?, status=?, updated_at=? WHERE id=?`,
+        [input.stripeSubscriptionItemId === undefined ? existing.stripeSubscriptionItemId : input.stripeSubscriptionItemId, input.quantity, input.status, now, existing.id],
+      )
+    }
+    return (await this.getAccountAddon(input.accountId, input.addonId))!
+  }
+
+  async getAccountAddon(accountId: string, addonId: string): Promise<AccountAddonRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_account_addons WHERE account_id=? AND addon_id=?', [accountId, addonId])
+    return row ? mapAccountAddon(row) : null
+  }
+
+  async listAccountAddons(accountId: string, status?: AccountAddonStatus): Promise<AccountAddonRow[]> {
+    const rows = await this.db.all<any>(status ? 'SELECT * FROM payvora_account_addons WHERE account_id=? AND status=? ORDER BY created_at, id' : 'SELECT * FROM payvora_account_addons WHERE account_id=? ORDER BY created_at, id', status ? [accountId, status] : [accountId])
+    return rows.map(mapAccountAddon)
+  }
+
+  async removeAccountAddons(accountId: string): Promise<void> {
+    await this.db.run("UPDATE payvora_account_addons SET status='removed', updated_at=? WHERE account_id=? AND status='active'", [this.iso(), accountId])
+  }
+}
+
+function mapAddon(row: any): AddonRow {
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    description: row.description ?? null,
+    creditsPerPeriod: Number(row.credits_per_period),
+    currency: row.currency,
+    amountCents: Number(row.amount_cents),
+    interval: row.interval,
+    intervalCount: Number(row.interval_count ?? 1),
+    visibility: row.visibility === 'private' ? 'private' : 'public',
+    stripeProductId: row.stripe_product_id ?? null,
+    stripePriceId: row.stripe_price_id ?? null,
+    syncedAmountCents: row.synced_amount_cents == null ? null : Number(row.synced_amount_cents),
+    isActive: bit(row.is_active),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+function mapAccountAddon(row: any): AccountAddonRow {
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    addonId: row.addon_id,
+    stripeSubscriptionItemId: row.stripe_subscription_item_id ?? null,
+    quantity: Math.max(1, Number(row.quantity ?? 1)),
+    status: row.status === 'removed' ? 'removed' : 'active',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   }
 }
 

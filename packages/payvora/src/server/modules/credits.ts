@@ -485,7 +485,8 @@ async function recordMilestones(host: ModuleHost, store: PayvoraStore, account: 
   const plan = await store.getPlan(account.planId)
   if (!plan) return
   const yearly = account.billingInterval === 'year'
-  const allowance = yearly ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
+  const seats = plan.creditsScaleWithSeats ? Math.max(1, account.seatQuantity) : 1
+  const allowance = (yearly ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod) * seats
   if (allowance <= 0) return
   const length = (yearly ? 365 : 30) * 24 * 60 * 60 * 1000
   const start = new Date(Date.parse(account.currentPeriodEnd) - length).toISOString()
@@ -773,6 +774,8 @@ export async function releaseSubscriptionCredits(host: ModuleHost, input: {
   periodStart: string
   periodEnd: string | null
   metadata?: Record<string, unknown>
+  seatQuantity?: number
+  addonCredits?: number
 }): Promise<void> {
   const store = await host.use()
   if (await store.getLedger(input.idempotencyKey)) return
@@ -780,7 +783,10 @@ export async function releaseSubscriptionCredits(host: ModuleHost, input: {
   const perPeriod = await host.catalogs.perPeriodCredits(input.catalogEntryId || undefined, input.plan)
   const mode = input.interval === 'year' ? await annualReleaseMode(store, input.plan, input.catalogEntryId) : 'upfront'
   const drip = input.interval === 'year' && mode === 'monthly_drip'
-  const amount = drip ? perPeriod : input.interval === 'year' ? perPeriod * 12 : perPeriod
+  const seats = input.plan.creditsScaleWithSeats ? Math.max(1, input.seatQuantity ?? 1) : 1
+  const planAmount = (drip ? perPeriod : input.interval === 'year' ? perPeriod * 12 : perPeriod) * seats
+  const addonCredits = Math.max(0, input.addonCredits ?? 0)
+  const amount = planAmount + addonCredits
   if (amount > 0) {
     await host.credits.grant({
       accountId: input.accountId,
@@ -797,7 +803,7 @@ export async function releaseSubscriptionCredits(host: ModuleHost, input: {
     stripeSubscriptionId: input.subscriptionId ?? null,
     planId: input.plan.id,
     catalogEntryId: input.catalogEntryId || null,
-    creditsPerDrip: perPeriod,
+    creditsPerDrip: perPeriod * seats,
     totalDrips: 12,
     dripsIssued: 1,
     periodStart: input.periodStart,

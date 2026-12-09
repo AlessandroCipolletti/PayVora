@@ -250,6 +250,36 @@
         }
       }
     },
+    "/v1/subscriptions/seats": {
+      "post": {
+        "summary": "Update the seat quantity",
+        "operationId": "post_v1_subscriptions_seats",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Update the seat quantity" } }
+      }
+    },
+    "/v1/subscriptions/addons": {
+      "post": {
+        "summary": "Attach a recurring add-on",
+        "operationId": "post_v1_subscriptions_addons",
+        "tags": ["owner"],
+        "responses": { "201": { "description": "Attach a recurring add-on" } }
+      }
+    },
+    "/v1/subscriptions/addons/{addonId}": {
+      "patch": {
+        "summary": "Update an add-on quantity",
+        "operationId": "patch_v1_subscriptions_addons_addonId",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Update an add-on quantity" } }
+      },
+      "delete": {
+        "summary": "Detach a recurring add-on",
+        "operationId": "delete_v1_subscriptions_addons_addonId",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Detach a recurring add-on" } }
+      }
+    },
     "/v1/subscriptions/cancel": {
       "post": {
         "summary": "Cancel a subscription",
@@ -728,6 +758,20 @@
             "description": "Refund an order or purchase"
           }
         }
+      }
+    },
+    "/v1/admin/addons": {
+      "get": {
+        "summary": "List recurring add-ons",
+        "operationId": "get_v1_admin_addons",
+        "tags": ["admin"],
+        "responses": { "200": { "description": "List recurring add-ons" } }
+      },
+      "post": {
+        "summary": "Create or update a recurring add-on",
+        "operationId": "post_v1_admin_addons",
+        "tags": ["admin"],
+        "responses": { "201": { "description": "Create or update a recurring add-on" } }
       }
     },
     "/v1/admin/catalog/plans": {

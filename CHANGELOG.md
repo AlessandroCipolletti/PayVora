@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Seat subscriptions and recurring add-ons
+
+Schema 19 adds an optional seat count on a subscription and recurring add-ons as extra Stripe subscription items. Seat quantity defaults to 1. Credits stay unscaled unless the plan sets creditsScaleWithSeats. A seat increase grants only the extra credits. A decrease leaves the balance as it is. Add-on credits are granted at checkout and at each renewal, including the first grant of an annual monthly drip. Later drips stay the plan amount times the seat count. A Customer Portal quantity change updates the stored seats and add-ons without granting credits twice.
+
 ### Annual monthly credit drips
 
 Schema 18 adds an opt-in monthly credit drip for annual subscriptions. The default stays an upfront grant of the full year. A plan or catalog entry can instead release one twelfth at checkout and one twelfth on each later calendar month. Unused plan credits follow the plan rollover policy between drips. Drips wait while the account is paused, past due, blocked, or canceled, and a plan change or cancellation stops the old schedule.

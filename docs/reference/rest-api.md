@@ -56,6 +56,10 @@ Auth:
 | POST | `/v1/subscriptions/renew-early` | owner |
 | POST | `/v1/subscriptions/save-offer` | owner |
 | POST | `/v1/subscriptions/cancel-scheduled-downgrade` | owner |
+| POST | `/v1/subscriptions/seats` | owner |
+| POST | `/v1/subscriptions/addons` | owner |
+| PATCH | `/v1/subscriptions/addons/{addonId}` | owner |
+| DELETE | `/v1/subscriptions/addons/{addonId}` | owner |
 | GET | `/v1/accounts/{accountId}/credits/balance` | owner |
 | POST | `/v1/accounts/{accountId}/credits/reservations` | owner |
 | POST | `/v1/accounts/{accountId}/credits/reservations/{reservationId}/capture` | owner |
@@ -104,6 +108,8 @@ Auth:
 | POST | `/v1/accounts/{accountId}/tax-ids` | owner |
 | DELETE | `/v1/accounts/{accountId}/tax-ids/{taxId}` | owner |
 | POST | `/v1/admin/refunds` | admin |
+| GET | `/v1/admin/addons` | admin |
+| POST | `/v1/admin/addons` | admin |
 | POST | `/v1/admin/catalog/plans` | admin |
 | POST | `/v1/admin/catalog/plans/{planId}/prices` | admin |
 | POST | `/v1/admin/catalog/plans/{planId}/overage-prices` | admin |
