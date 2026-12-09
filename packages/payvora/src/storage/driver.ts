@@ -80,7 +80,11 @@ function isIgnorableDdlError(error: unknown): boolean {
   return /duplicate|already exists/i.test(message)
 }
 
-const sqliteTransaction = new AsyncLocalStorage<true>()
+function isNativeBindingError(error: unknown): boolean {
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code ?? '') : ''
+  const message = error instanceof Error ? error.message : String(error)
+  return /ERR_DLOPEN_FAILED|NODE_MODULE_VERSION/i.test(code) || /could not locate the bindings file|ERR_DLOPEN_FAILED|NODE_MODULE_VERSION/i.test(message)
+}
 
 interface SyncStatement {
   get(...params: Array<string | number | bigint | null | Uint8Array>): unknown
@@ -116,6 +120,7 @@ function sqliteRow<T>(row: unknown): T | undefined {
 class SqliteDriver implements SqlDriver {
   dialect = 'sqlite' as const
   readonly sqliteImplementation: SqliteImplementation
+  private readonly activeTx = new AsyncLocalStorage<true>()
   private queue: Promise<void> = Promise.resolve()
   private readonly db: SyncDatabase
   constructor(db: SyncDatabase, implementation: SqliteImplementation, file: boolean) {
@@ -149,17 +154,21 @@ class SqliteDriver implements SqlDriver {
   }
 
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    if (sqliteTransaction.getStore()) {
+    if (this.activeTx.getStore()) {
       return fn()
     }
-    return this.exclusive(() => sqliteTransaction.run(true, async () => {
+    return this.exclusive(() => this.activeTx.run(true, async () => {
       this.db.exec('BEGIN IMMEDIATE')
       try {
         const result = await fn()
         this.db.exec('COMMIT')
         return result
       } catch (error) {
-        this.db.exec('ROLLBACK')
+        try {
+          this.db.exec('ROLLBACK')
+        } catch {
+          // Prefer the original error.
+        }
         throw error
       }
     }))
@@ -362,7 +371,7 @@ export async function openDriver(databaseUrl: string, options?: { sqlite?: Sqlit
     try {
       return await openSqlite(databaseUrl, 'better-sqlite3')
     } catch (error) {
-      if (!isPayvoraError(error) || error.code !== 'STORAGE_DRIVER_MISSING') throw error
+      if ((!isPayvoraError(error) || error.code !== 'STORAGE_DRIVER_MISSING') && !isNativeBindingError(error)) throw error
       return openSqlite(databaseUrl, 'node:sqlite')
     }
   }

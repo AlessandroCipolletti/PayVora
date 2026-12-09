@@ -100,6 +100,29 @@ test('sqlite uses better-sqlite3 by default and can force the node fallback', as
   await current.close()
 })
 
+test('separate sqlite drivers do not share a transaction context', async () => {
+  const first = await openDriver('sqlite::memory:')
+  const second = await openDriver('sqlite::memory:')
+  try {
+    await first.exec('CREATE TABLE payvora_tx_probe (id TEXT PRIMARY KEY)')
+    await second.exec('CREATE TABLE payvora_tx_probe (id TEXT PRIMARY KEY)')
+    await first.transaction(async () => {
+      await first.run('INSERT INTO payvora_tx_probe (id) VALUES (?)', ['a'])
+      await assert.rejects(() =>
+        second.transaction(async () => {
+          await second.run('INSERT INTO payvora_tx_probe (id) VALUES (?)', ['b'])
+          throw new Error('second failed')
+        }),
+      )
+    })
+    assert.equal((await first.get<{ id: string }>('SELECT id FROM payvora_tx_probe WHERE id = ?', ['a']))?.id, 'a')
+    assert.equal(await second.get<{ id: string }>('SELECT id FROM payvora_tx_probe WHERE id = ?', ['b']), undefined)
+  } finally {
+    await first.close()
+    await second.close()
+  }
+})
+
 test('a nested sqlite transaction commits with its parent', async () => {
   const driver = await openDriver('sqlite::memory:')
   try {
