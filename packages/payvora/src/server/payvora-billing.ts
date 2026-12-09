@@ -1,0 +1,591 @@
+import type { ModuleHost } from './modules/host.js'
+import { disputeBlocksRefund } from './modules/helpers.js'
+import { applyClawback, releaseSubscriptionCredits, resetUnbilledMeter } from './modules/credits.js'
+import { clawbackMode, rememberedSourceIds } from './modules/money.js'
+import { syncSubscriptionItems } from './modules/subscriptions.js'
+import { PayvoraError } from '../errors.js'
+import { type AccountRow } from '../storage/store.js'
+import type { StripeSubscription } from '../stripe/types.js'
+import { subscriptionPeriodEndUnix } from './modules/period.js'
+
+const CONTRACT_ACCOUNT_RESET: Partial<AccountRow> = {
+  cancelAtPeriodEnd: false,
+  pendingDowngradePlanId: null,
+  pendingDowngradeInterval: null,
+  stripeScheduleId: null,
+  pausedAt: null,
+  pauseStartsAt: null,
+  pauseEndsAt: null,
+}
+
+export async function refundOrder(host: ModuleHost, input: { orderId: string; reason?: string; amountMinor?: number; actor?: string; creditClawback?: string }) {
+  const store = await host.use()
+  const order = await store.getOrder(input.orderId)
+  if (!order) throw new PayvoraError('ORDER_NOT_FOUND')
+  if (order.paymentStatus !== 'paid' && order.paymentStatus !== 'partially_refunded') throw new PayvoraError('INVALID_INPUT', {}, 'Order is not paid')
+  const attempts = await store.listAttempts(order.id)
+  const paid = attempts.find((attempt) => attempt.paymentIntentId)
+  if (!paid?.paymentIntentId) throw new PayvoraError('INVALID_INPUT', {}, 'No payment intent to refund')
+  if (disputeBlocksRefund(order.disputeStatus)) throw new PayvoraError('DISPUTE_OPEN', { status: order.disputeStatus })
+  const remaining = order.totalMinor - order.refundedMinor
+  const requested = input.amountMinor ?? remaining
+  if (requested <= 0 || requested > remaining) throw new PayvoraError('REFUND_EXCEEDS_PAYMENT', { remaining, requested })
+  const refund = await host.requireStripe().refundPayment({ paymentIntentId: paid.paymentIntentId, amount: requested, reason: input.reason, idempotencyKey: `refund:${order.id}:${order.refundedMinor}:${requested}` })
+  const refundedMinor = order.refundedMinor + refund.amount
+  const paymentStatus = refundedMinor >= order.totalMinor ? 'refunded' : 'partially_refunded'
+  const quote = await store.getQuote(order.quoteId)
+  const mode = clawbackMode(input.creditClawback, 'none')
+  await host.withEvents(() => store.transaction(async () => {
+    await store.updateOrder(order.id, { paymentStatus, refundedMinor, orderStatus: paymentStatus === 'refunded' ? 'closed' : order.orderStatus })
+    for (const log of await store.listPaymentsForOrder(order.id)) await store.setPaymentRefunded(log.id, log.refundedAmountCents + refund.amount)
+    await store.insertPayment({ accountId: quote?.accountId ?? null, orderId: order.id, type: 'refund', amountCents: -refund.amount, currency: order.currency, providerObjectId: refund.id, oneTimePriceId: quote?.oneTimePriceId ?? null, channel: paid.channel, metadata: { reason: input.reason ?? null, actor: input.actor ?? 'buyer' } })
+    if (input.actor === 'admin') await store.audit({ accountId: quote?.accountId ?? null, actorType: 'admin', action: 'admin_refund', payload: { orderId: order.id, amount: refund.amount } })
+    if (paymentStatus === 'refunded') {
+      await applyClawback(store, host as unknown as ModuleHost, { accountId: quote?.accountId ?? null, sourceIds: await rememberedSourceIds(store, order.id, paid.paymentIntentId), mode, idempotencyKey: `clawback:order:${order.id}` })
+    }
+    await host.recordEvent({
+      type: 'payment.refunded',
+      accountId: quote?.accountId ?? null,
+      correlationId: refund.id,
+      data: { orderId: order.id, purchaseId: null, amountMinor: refund.amount, currency: order.currency, refundId: refund.id },
+    })
+  }))
+  return { refundId: refund.id, status: refund.status, amount: refund.amount, refundedMinor, paymentStatus }
+}
+
+export async function refundPurchase(host: ModuleHost, input: { purchaseId: string; amountMinor?: number; reason?: string; creditClawback?: string }) {
+  const store = await host.use()
+  const purchase = await store.getPurchase(input.purchaseId)
+  if (!purchase) throw new PayvoraError('PURCHASE_NOT_FOUND')
+  if (purchase.state !== 'paid' && purchase.state !== 'partially_refunded') throw new PayvoraError('INVALID_INPUT', {}, 'Purchase is not paid')
+  if (!purchase.paymentIntentId) throw new PayvoraError('INVALID_INPUT', {}, 'No payment intent to refund')
+  if (disputeBlocksRefund(purchase.disputeStatus)) throw new PayvoraError('DISPUTE_OPEN', { status: purchase.disputeStatus })
+  const remaining = purchase.amountMinor - purchase.refundedMinor
+  const requested = input.amountMinor ?? remaining
+  if (requested <= 0 || requested > remaining) throw new PayvoraError('REFUND_EXCEEDS_PAYMENT', { remaining, requested })
+  const refund = await host.requireStripe().refundPayment({ paymentIntentId: purchase.paymentIntentId, amount: requested, reason: input.reason, idempotencyKey: `refund:${purchase.id}:${purchase.refundedMinor}:${requested}` })
+  const refundedMinor = purchase.refundedMinor + refund.amount
+  const state = refundedMinor >= purchase.amountMinor ? 'refunded' : 'partially_refunded'
+  const mode = clawbackMode(input.creditClawback, 'none')
+  const log = await store.findPaymentByProvider(purchase.paymentIntentId)
+  await host.withEvents(() => store.transaction(async () => {
+    await store.updatePurchase(purchase.id, { state, refundedMinor })
+    if (log) await store.setPaymentRefunded(log.id, log.refundedAmountCents + refund.amount)
+    await store.insertPayment({ accountId: purchase.accountId, type: 'refund', amountCents: -refund.amount, currency: purchase.currency, providerObjectId: refund.id, planId: purchase.kind === 'subscription' ? purchase.targetId : null, packageId: purchase.kind === 'credit_package' ? purchase.targetId : null, oneTimePriceId: purchase.kind === 'one_time_catalog' ? purchase.targetId : null, channel: purchase.channel, metadata: { purchaseId: purchase.id, reason: input.reason ?? null, actor: 'admin' } })
+    await store.audit({ accountId: purchase.accountId, actorType: 'admin', action: 'admin_refund', payload: { purchaseId: purchase.id, amount: refund.amount } })
+    if (state === 'refunded') {
+      await applyClawback(store, host as unknown as ModuleHost, { accountId: purchase.accountId, sourceIds: await rememberedSourceIds(store, null, purchase.paymentIntentId), mode, idempotencyKey: `clawback:purchase:${purchase.id}` })
+    }
+    await host.recordEvent({
+      type: 'payment.refunded',
+      accountId: purchase.accountId,
+      correlationId: refund.id,
+      data: { orderId: purchase.orderId ?? null, purchaseId: purchase.id, amountMinor: refund.amount, currency: purchase.currency, refundId: refund.id },
+    })
+  }))
+  return { refundId: refund.id, status: refund.status, amount: refund.amount, refundedMinor, state }
+}
+
+export async function refundPaymentLog(host: ModuleHost, input: { paymentLogId?: string; stripeInvoiceId?: string; paymentIntentId?: string; amountMinor?: number; reason?: string; creditClawback?: string }) {
+  const store = await host.use()
+  let log = input.paymentLogId ? await store.getPayment(input.paymentLogId) : null
+  if (!log && input.stripeInvoiceId) log = await store.findPaymentByProvider(input.stripeInvoiceId)
+  if (!log && input.paymentIntentId) log = await store.findPaymentByProvider(input.paymentIntentId)
+  if (!log && input.stripeInvoiceId) {
+    const invoice = await host.requireStripe().retrieveInvoice(input.stripeInvoiceId)
+    if (invoice.paymentIntentId) log = await store.findPaymentByProvider(invoice.paymentIntentId)
+  }
+  if (!log) throw new PayvoraError('INVALID_INPUT', { field: 'paymentLogId' }, 'Payment not found')
+  if (log.orderId && !input.paymentLogId) return host.refundOrder({ orderId: log.orderId, amountMinor: input.amountMinor, reason: input.reason, actor: 'admin', creditClawback: input.creditClawback })
+  if (disputeBlocksRefund(log.disputeStatus)) throw new PayvoraError('DISPUTE_OPEN', { status: log.disputeStatus })
+  const remaining = log.amountCents - log.refundedAmountCents
+  const requested = input.amountMinor ?? remaining
+  if (requested <= 0 || requested > remaining) throw new PayvoraError('REFUND_EXCEEDS_PAYMENT', { remaining, requested })
+  let paymentIntentId = input.paymentIntentId ?? (String(log.providerObjectId ?? '').startsWith('pi_') ? log.providerObjectId : null)
+  let chargeId: string | null = null
+  if (!paymentIntentId && input.stripeInvoiceId) {
+    const invoice = await host.requireStripe().retrieveInvoice(input.stripeInvoiceId)
+    paymentIntentId = invoice.paymentIntentId
+    chargeId = invoice.chargeId
+  }
+  if (!paymentIntentId && String(log.providerObjectId ?? '').startsWith('in_')) {
+    const invoice = await host.requireStripe().retrieveInvoice(log.providerObjectId)
+    paymentIntentId = invoice.paymentIntentId
+    chargeId = invoice.chargeId
+  }
+  if (!paymentIntentId && !chargeId) throw new PayvoraError('INVALID_INPUT', {}, 'No payment intent to refund')
+  const refund = await host.requireStripe().refundPayment({ paymentIntentId: paymentIntentId ?? undefined, chargeId: chargeId ?? undefined, amount: requested, reason: input.reason, idempotencyKey: `refund:${log.id}:${log.refundedAmountCents}:${requested}` })
+  const refundedAmountCents = log.refundedAmountCents + refund.amount
+  const full = refundedAmountCents >= log.amountCents
+  const mode = clawbackMode(input.creditClawback, 'none')
+  await host.withEvents(() => store.transaction(async () => {
+    await store.setPaymentRefunded(log.id, refundedAmountCents)
+    await store.insertPayment({ accountId: log.accountId, orderId: log.orderId, type: 'refund', amountCents: -refund.amount, currency: log.currency, providerObjectId: refund.id, planId: log.planId, packageId: log.packageId, oneTimePriceId: log.oneTimePriceId, channel: log.channel, metadata: { paymentLogId: log.id, reason: input.reason ?? null, actor: 'admin' } })
+    await store.audit({ accountId: log.accountId, actorType: 'admin', action: 'admin_refund', payload: { paymentLogId: log.id, amount: refund.amount } })
+    if (full) await applyClawback(store, host as unknown as ModuleHost, { accountId: log.accountId, sourceIds: await rememberedSourceIds(store, log.orderId, log.providerObjectId), mode, idempotencyKey: `clawback:log:${log.id}` })
+    await host.recordEvent({
+      type: 'payment.refunded',
+      accountId: log.accountId,
+      correlationId: refund.id,
+      data: { orderId: log.orderId, purchaseId: null, amountMinor: refund.amount, currency: log.currency, refundId: refund.id },
+    })
+  }))
+  return { refundId: refund.id, status: refund.status, amount: refund.amount, refundedAmountCents, paymentLogId: log.id }
+}
+
+export function reportingOf(host: ModuleHost, currency: string, amountCents: number, at: string): { currency: string; amountCents: number } | null {
+  const target = host.config.reportingCurrency
+  if (!target) return null
+  const from = currency.toLowerCase()
+  if (from === target) return { currency: target, amountCents }
+  const rate = host.config.fxRateProvider?.(from, target, at.slice(0, 10))
+  if (typeof rate !== 'number' || !Number.isFinite(rate)) return null
+  return { currency: target, amountCents: Math.round(amountCents * rate) }
+}
+
+export async function requirePackEligible(host: ModuleHost, accountId: string): Promise<AccountRow> {
+  const account = await (await host.use()).getAccount(accountId)
+  if (!account || account.status !== 'active' || account.cancelAtPeriodEnd || !account.stripeSubscriptionId) {
+    throw new PayvoraError('CREDIT_PACK_PURCHASE_NOT_ALLOWED')
+  }
+  return account
+}
+
+export async function ensureCustomer(host: ModuleHost, account: AccountRow): Promise<string> {
+  if (account.stripeCustomerId) return account.stripeCustomerId
+  const customer = await host.requireStripe().createCustomer({ accountId: account.accountId, email: account.email ?? undefined, name: account.name ?? undefined })
+  await (await host.use()).updateAccount(account.accountId, { stripeCustomerId: customer.id })
+  return customer.id
+}
+
+export async function syncCustomer(host: ModuleHost, input: { accountId: string; email?: string; name?: string; metadata?: Record<string, string> }, transfer: boolean) {
+  const store = await host.use()
+  const account = await store.getAccount(input.accountId)
+  if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
+  if (account.stripeCustomerId && (input.email !== undefined || input.name !== undefined)) {
+    const stripe = host.requireStripe()
+    if (transfer) {
+      const active = await stripe.listActiveSubscriptions(account.stripeCustomerId)
+      if (active.length > 1) throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', {}, 'Customer has more than one active Stripe subscription')
+    }
+    await stripe.updateCustomer({ customerId: account.stripeCustomerId, email: input.email, name: input.name })
+  }
+  const patch: Partial<AccountRow> = {}
+  if (input.email !== undefined) patch.email = input.email
+  if (input.name !== undefined) patch.name = input.name
+  if (input.metadata !== undefined) patch.metadata = input.metadata
+  if (Object.keys(patch).length) await store.updateAccount(account.accountId, patch)
+  return host.billingView(account.accountId)
+}
+
+export async function onCheckoutCompleted(host: ModuleHost, session: Record<string, any>): Promise<void> {
+  const kind = session.metadata?.kind
+  if (kind === 'subscription') await host.activateSubscription(session)
+  if (kind === 'custom_contract') await host.activateCustomCheckout(session)
+  if (kind === 'credit_package') await host.grantPackage(session)
+  if (kind === 'one_time') await host.grantOneTime(session)
+  if (kind === 'order') await host.markOrderPaid(session)
+  if (session.metadata?.purchaseId) await (await host.use()).updatePurchase(session.metadata.purchaseId, { state: 'paid', paymentIntentId: session.payment_intent ?? null, checkoutSessionId: session.id })
+}
+
+export async function activateSubscription(host: ModuleHost, session: Record<string, any>): Promise<void> {
+  const store = await host.use()
+  const accountId = session.metadata.accountId as string
+  const plan = await store.getPlan(session.metadata.planId)
+  if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
+  const interval = session.metadata.billingInterval === 'year' ? 'year' : 'month'
+  let periodEnd: string | null = null
+  let subscriptionStatus = 'active'
+  let liveSubscription: StripeSubscription | null = null
+  if (session.subscription) {
+    liveSubscription = await host.requireStripe().retrieveSubscription(session.subscription)
+    const period = subscriptionPeriodEndUnix(liveSubscription)
+    periodEnd = period ? new Date(period * 1000).toISOString() : null
+    if (liveSubscription.status === 'trialing') subscriptionStatus = 'trialing'
+  }
+  const previous = await store.getAccount(accountId)
+  const previousSubscriptionId = previous?.stripeSubscriptionId ?? null
+  await host.withEvents(() => store.transaction(async () => {
+    await store.ensureAccount(accountId, session.metadata.userId || undefined)
+    await store.updateAccount(accountId, {
+      stripeCustomerId: session.customer,
+      stripeSubscriptionId: session.subscription,
+      planId: plan.id,
+      status: subscriptionStatus,
+      billingInterval: interval,
+      currentPeriodEnd: periodEnd,
+      cancelAtPeriodEnd: false,
+      pendingDowngradePlanId: null,
+      pendingDowngradeInterval: null,
+      stripeScheduleId: null,
+      ...(session.metadata.catalogId ? { catalogId: session.metadata.catalogId, catalogEntryId: session.metadata.catalogEntryId || null } : {}),
+    })
+    await store.audit({ accountId, action: 'checkout_completed', payload: { sessionId: session.id, planId: plan.id, billingInterval: interval } })
+    await host.recordEvent({
+      type: 'subscription.created',
+      accountId,
+      correlationId: String(session.id),
+      data: { planId: plan.id, billingInterval: interval, stripeSubscriptionId: session.subscription ?? null },
+    })
+    await releaseSubscriptionCredits(host as unknown as ModuleHost, {
+      accountId,
+      plan,
+      interval,
+      catalogEntryId: session.metadata.catalogEntryId || null,
+      subscriptionId: session.subscription ?? null,
+      idempotencyKey: `checkout:${session.id}`,
+      reason: 'subscription_checkout',
+      periodStart: host.config.now().toISOString(),
+      periodEnd,
+      ...(liveSubscription ? await syncSubscriptionItems(host as unknown as ModuleHost, accountId, liveSubscription) : { seatQuantity: Math.max(1, Number(session.metadata.quantity) || 1), addonCredits: 0 }),
+    })
+    if (subscriptionStatus === 'trialing') {
+      await host.recordEvent({ type: 'trial.started', accountId, correlationId: String(session.id), data: { planId: plan.id, endsAt: periodEnd } })
+    }
+    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription ?? session.payment_intent, planId: plan.id, channel: session.metadata.channel || 'checkout', metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, planId: plan.id, grantKey: `checkout:${session.id}` } })
+  }))
+  await host.cancelReplacedSubscription(previousSubscriptionId, session.subscription)
+  await host.recordRedemption(session, 'subscription_initial')
+}
+
+export async function cancelReplacedSubscription(host: ModuleHost, previousSubscriptionId: string | null, currentSubscriptionId: string | null | undefined): Promise<void> {
+  if (!previousSubscriptionId || !currentSubscriptionId || previousSubscriptionId === currentSubscriptionId || !host.stripe) return
+  try {
+    await host.stripe.cancelSubscription({ subscriptionId: previousSubscriptionId })
+  } catch {
+    // The replaced subscription may already be canceled.
+  }
+}
+
+export async function grantPackage(host: ModuleHost, session: Record<string, any>): Promise<void> {
+  const store = await host.use()
+  const account = await store.getAccount(session.metadata.accountId)
+  const pack = await store.getPackage(session.metadata.packageId)
+  if (!account || !pack || account.status !== 'active' || account.cancelAtPeriodEnd) {
+    await store.audit({ accountId: session.metadata.accountId, action: 'credit_package_rejected', payload: { sessionId: session.id } })
+    if (session.payment_intent) {
+      await host.requireStripe().refundPayment({ paymentIntentId: session.payment_intent, idempotencyKey: `reject:${session.id}` })
+    }
+    return
+  }
+  await host.credits.grant({ accountId: account.accountId, amount: pack.creditsAmount, reason: 'credit_package', idempotencyKey: `pack:${session.id}`, kind: 'grant' })
+  await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: Number(session.amount_total ?? pack.amountCents), currency: session.currency ?? pack.currency, providerObjectId: session.payment_intent, packageId: pack.id, channel: session.metadata.channel || 'checkout', metadata: { packageId: pack.id, discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), grantKey: `pack:${session.id}` } })
+  await store.audit({ accountId: account.accountId, action: 'credit_package_purchased', payload: { sessionId: session.id, packageId: pack.id } })
+  await host.recordRedemption(session, 'credit_package')
+}
+
+export async function grantOneTime(host: ModuleHost, session: Record<string, any>): Promise<void> {
+  const store = await host.use()
+  const price = await store.getOneTime(session.metadata.oneTimePriceId)
+  if (!price) return
+  const wanted = String(session.currency ?? price.currency).toLowerCase()
+  const priced = (await store.listOneTimeAmounts(price.id)).find((row) => row.currency === wanted)
+  const credits = priced?.creditsGranted ?? price.creditsGranted
+  if (credits > 0 && session.metadata.accountId) {
+    await host.credits.grant({ accountId: session.metadata.accountId, amount: credits, reason: 'one_time_price', idempotencyKey: `once:${session.id}`, kind: 'grant' })
+  }
+  await store.insertPayment({ accountId: session.metadata.accountId, type: 'one_time', amountCents: Number(session.amount_total ?? price.amountCents), currency: session.currency ?? price.currency, providerObjectId: session.payment_intent, oneTimePriceId: price.id, channel: 'checkout', metadata: { priceId: price.id, grantKey: `once:${session.id}` } })
+  await host.recordRedemption(session, 'one_time')
+}
+
+export async function recordRedemption(host: ModuleHost, session: Record<string, any>, context: string): Promise<void> {
+  if (!session.metadata?.discountCodeId) return
+  const store = await host.use()
+  if (await store.redemptionBySession(session.id)) return
+  try {
+    await store.insertRedemption({
+      discountCodeId: session.metadata.discountCodeId,
+      accountId: session.metadata.accountId,
+      userId: session.metadata.userId || null,
+      context,
+      sessionId: session.id,
+      subtotalCents: Number(session.amount_subtotal ?? 0),
+      discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)),
+      amountPaidCents: Number(session.amount_total ?? 0),
+      currency: session.currency ?? host.config.currency,
+    })
+  } catch {
+    return
+  }
+}
+
+export async function activateCustomCheckout(host: ModuleHost, session: Record<string, any>): Promise<void> {
+  const store = await host.use()
+  const accountId = String(session.metadata.accountId)
+  const credits = Number(session.metadata.creditsPerPeriod)
+  const interval = String(session.metadata.billingInterval || 'month')
+  let periodEnd: string | null = null
+  if (session.subscription) {
+    const subscription = await host.requireStripe().retrieveSubscription(session.subscription)
+    const period = subscriptionPeriodEndUnix(subscription)
+    periodEnd = period ? new Date(period * 1000).toISOString() : null
+  }
+  const previousSubscriptionId = (await store.getAccount(accountId))?.stripeSubscriptionId ?? null
+  await host.withEvents(() => store.transaction(async () => {
+    await store.updateAccount(accountId, {
+      stripeCustomerId: session.customer,
+      stripeSubscriptionId: session.subscription,
+      planId: session.metadata.planId,
+      status: 'active',
+      billingInterval: interval,
+      currentPeriodEnd: periodEnd,
+      overageEnabled: session.metadata.overage === '1',
+      ...CONTRACT_ACCOUNT_RESET,
+    })
+    if (session.metadata.payvora_contract_id) await store.updateCustomContract(session.metadata.payvora_contract_id, { status: 'active', stripeSubscriptionId: session.subscription })
+    if (!(await store.getLedger(`checkout:${session.id}`))) {
+      await store.cancelAccountCreditDrips(accountId)
+      if (credits > 0) await host.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
+    }
+    await host.recordEvent({
+      type: 'subscription.created',
+      accountId,
+      correlationId: String(session.id),
+      data: { planId: session.metadata.planId, billingInterval: interval, stripeSubscriptionId: session.subscription ?? null },
+    })
+  }))
+  await host.cancelReplacedSubscription(previousSubscriptionId, session.subscription)
+}
+
+export async function activateSendInvoiceContract(host: ModuleHost, invoice: Record<string, any>, subscription: { id: string; customer: string; metadata: Record<string, string>; status: string }): Promise<void> {
+  const store = await host.use()
+  const accountId = subscription.metadata.accountId
+  const contractId = subscription.metadata.payvora_contract_id
+  if (!accountId || !contractId) return
+  const credits = Number(subscription.metadata.creditsPerPeriod)
+  const interval = subscription.metadata.billingInterval || 'month'
+  const period = subscriptionPeriodEndUnix(subscription as any)
+  const previousSubscriptionId = (await store.getAccount(accountId))?.stripeSubscriptionId ?? null
+  await host.withEvents(() => store.transaction(async () => {
+    await store.updateAccount(accountId, {
+      stripeCustomerId: subscription.customer,
+      stripeSubscriptionId: subscription.id,
+      planId: subscription.metadata.planId,
+      status: 'active',
+      billingInterval: interval,
+      currentPeriodEnd: period ? new Date(period * 1000).toISOString() : null,
+      overageEnabled: subscription.metadata.overage === '1',
+      ...CONTRACT_ACCOUNT_RESET,
+    })
+    await store.updateCustomContract(contractId, { status: 'active', stripeSubscriptionId: subscription.id, stripeInvoiceId: String(invoice.id) })
+    if (!(await store.getLedger(`invoice:${invoice.id}`))) {
+      await store.cancelAccountCreditDrips(accountId)
+      if (credits > 0) await host.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
+    }
+    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? 'usd', providerObjectId: String(invoice.id), planId: subscription.metadata.planId, channel: 'invoice', metadata: { contractId, grantKey: `invoice:${invoice.id}` } })
+    await host.recordEvent({
+      type: 'subscription.created',
+      accountId,
+      correlationId: String(invoice.id),
+      data: { planId: subscription.metadata.planId, billingInterval: interval, stripeSubscriptionId: subscription.id },
+    })
+  }))
+  await host.cancelReplacedSubscription(previousSubscriptionId, subscription.id)
+  if (subscription.metadata.autoConvert === '1' && invoice.payment_method_type === 'card' && invoice.payment_method) {
+    await host.requireStripe().chargeSubscriptionAutomatically({ subscriptionId: subscription.id, paymentMethodId: String(invoice.payment_method) })
+  }
+}
+
+export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, any>): Promise<void> {
+  const reason = invoice.billing_reason
+  const grantFlag = invoice.metadata?.payvora_credit_grant
+  if (reason === 'subscription_create') {
+    if (invoice.subscription) {
+      const created = await host.requireStripe().retrieveSubscription(invoice.subscription)
+      if (created.metadata.payvora_contract_id && created.metadata.collectionMethod === 'send_invoice') await host.activateSendInvoiceContract(invoice, created)
+      else if (created.metadata.payvora_trial_id) await host.trials.completeFromSubscription(created)
+    }
+    return
+  }
+  if (reason === 'subscription_update' && grantFlag !== 'full') return
+  if (reason !== 'subscription_cycle' && grantFlag !== 'full') return
+  const subscription = await host.requireStripe().retrieveSubscription(invoice.subscription)
+  const accountId = subscription.metadata.accountId
+  const plan = await (await host.use()).getPlan(subscription.metadata.planId)
+  if (!accountId || !plan) return
+  const interval = subscription.metadata.payvora_contract_id ? subscription.metadata.billingInterval : subscription.metadata.billingInterval === 'year' ? 'year' : 'month'
+  const contractCredits = Number(subscription.metadata.creditsPerPeriod)
+  const contract = Boolean(subscription.metadata.payvora_contract_id) && Number.isFinite(contractCredits)
+  const period = subscriptionPeriodEndUnix(subscription)
+  const store = await host.use()
+  const resumePending = subscription.metadata.payvora_resume === 'pending'
+  const earlyRenewal = subscription.metadata.payvora_early_renewal === '1' || reason === 'subscription_cycle'
+  const lifecycle = resumePending ? 'subscription.resumed' : earlyRenewal ? 'subscription.renewed' : 'subscription.upgraded'
+  await host.withEvents(() => store.transaction(async () => {
+    await store.updateAccount(accountId, {
+      planId: plan.id,
+      billingInterval: interval,
+      status: subscription.status === 'active' || resumePending ? 'active' : subscription.status,
+      currentPeriodEnd: period ? new Date(period * 1000).toISOString() : null,
+      stripeSubscriptionId: subscription.id,
+      ...(subscription.metadata.catalogId ? { catalogId: subscription.metadata.catalogId, catalogEntryId: subscription.metadata.catalogEntryId || null } : {}),
+      ...(resumePending ? { pausedAt: null, pauseStartsAt: null, pauseEndsAt: null } : {}),
+      ...(reason === 'subscription_cycle' ? { meteredOverageCredits: 0 } : {}),
+    })
+    if (contract) {
+      if (!(await store.getLedger(`invoice:${invoice.id}`))) {
+        await store.cancelAccountCreditDrips(accountId)
+        if (contractCredits > 0) {
+          await host.credits.grant({ accountId, amount: contractCredits, reason: lifecycle === 'subscription.upgraded' ? 'subscription_upgrade' : 'subscription_renewal', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { billingReason: reason } })
+        }
+      }
+    } else {
+      await releaseSubscriptionCredits(host as unknown as ModuleHost, {
+        accountId,
+        plan,
+        interval,
+        catalogEntryId: subscription.metadata.catalogEntryId || null,
+        subscriptionId: subscription.id,
+        idempotencyKey: `invoice:${invoice.id}`,
+        reason: lifecycle === 'subscription.upgraded' ? 'subscription_upgrade' : 'subscription_renewal',
+        periodStart: host.config.now().toISOString(),
+        periodEnd: period ? new Date(period * 1000).toISOString() : null,
+        metadata: { billingReason: reason },
+        ...(await syncSubscriptionItems(host as unknown as ModuleHost, accountId, subscription)),
+      })
+    }
+    await store.insertPayment({ accountId, type: lifecycle === 'subscription.upgraded' ? 'upgrade' : 'renewal', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, planId: plan.id, channel: 'invoice', metadata: { billingInterval: interval, grantKey: `invoice:${invoice.id}` } })
+    await store.audit({ accountId, action: 'invoice_paid', payload: { invoiceId: invoice.id, billingReason: reason } })
+    await store.resolveUpgradeAttempts(accountId)
+    await host.recordEvent({
+      type: 'invoice.paid',
+      accountId,
+      correlationId: String(invoice.id),
+      data: { invoiceId: String(invoice.id), billingReason: String(reason), amountMinor: Number(invoice.amount_paid ?? 0), currency: String(invoice.currency ?? plan.currency) },
+    })
+    if (lifecycle === 'subscription.resumed') {
+      await host.recordEvent({
+        type: 'subscription.resumed',
+        accountId,
+        correlationId: String(invoice.id),
+        data: { stripeSubscriptionId: subscription.id },
+      })
+    } else {
+      await host.recordEvent({
+        type: lifecycle,
+        accountId,
+        correlationId: String(invoice.id),
+        data: { planId: plan.id, billingInterval: interval },
+      })
+    }
+  }))
+  if ((resumePending || subscription.metadata.payvora_early_renewal === '1') && host.stripe) {
+    await host.stripe.updateSubscription({
+      subscriptionId: subscription.id,
+      metadata: { ...subscription.metadata, payvora_resume: '', payvora_early_renewal: '' },
+    })
+  }
+}
+
+export async function onSubscriptionUpdated(host: ModuleHost, subscription: Record<string, any>): Promise<void> {
+  const store = await host.use()
+  if (subscription.status === 'past_due' && subscription.id && host.stripe) {
+    try {
+      const live = await host.stripe.retrieveSubscription(subscription.id)
+      subscription = { ...subscription, status: live.status, cancel_at_period_end: live.cancel_at_period_end, items: live.items, current_period_end: live.current_period_end }
+    } catch {
+      // Keep the webhook payload when Stripe cannot be read.
+    }
+  }
+  const accountId = subscription.metadata?.accountId as string | undefined
+  if (!accountId) return
+  const account = await store.getAccount(accountId)
+  if (!account) return
+  if (account.stripeSubscriptionId && subscription.id && account.stripeSubscriptionId !== subscription.id) return
+  const cancel = Boolean(subscription.cancel_at_period_end)
+  const period = subscriptionPeriodEndUnix(subscription)
+  const patch: Partial<AccountRow> = {
+    cancelAtPeriodEnd: cancel,
+    status: subscription.status ?? account.status,
+    currentPeriodEnd: period ? new Date(period * 1000).toISOString() : account.currentPeriodEnd,
+  }
+  let priceId: string | undefined
+  for (const item of subscription.items?.data ?? []) {
+    const candidate = item.price?.id as string | undefined
+    if (!candidate) continue
+    if (await store.findAddonByStripePriceId(candidate)) continue
+    priceId = candidate
+    break
+  }
+  if (priceId) {
+    const price = await store.findPlanPriceByStripePriceId(priceId)
+    if (price) {
+      patch.planId = price.planId
+      patch.billingInterval = price.interval
+    }
+  }
+  if (cancel) patch.autoPurchaseExtraCredits = false
+  if (!cancel && account.cancelAtPeriodEnd) patch.autoPurchaseExtraCredits = true
+  const scheduled = cancel && !account.cancelAtPeriodEnd
+  const reverted = !cancel && account.cancelAtPeriodEnd
+  const nextStatus = patch.status ?? account.status
+  const becamePastDue = nextStatus === 'past_due' && account.status !== 'past_due'
+  const recovered = nextStatus === 'active' && account.status === 'past_due'
+  const planChanged = Boolean((patch.planId && patch.planId !== account.planId) || (patch.billingInterval && patch.billingInterval !== account.billingInterval))
+  await host.withEvents(() => store.transaction(async () => {
+    await store.updateAccount(accountId, patch)
+    if (subscription.items?.data?.length) await syncSubscriptionItems(host as unknown as ModuleHost, accountId, subscription as StripeSubscription)
+    if (nextStatus === 'canceled' || planChanged) {
+      await store.cancelAccountCreditDrips(accountId)
+    }
+    if (nextStatus === 'canceled') await store.removeAccountAddons(accountId)
+    if (scheduled) {
+      await host.recordEvent({
+        type: 'subscription.cancel_scheduled',
+        accountId,
+        correlationId: String(subscription.id),
+        data: { stripeSubscriptionId: subscription.id, cancelAtPeriodEnd: true },
+      })
+    }
+    if (reverted) {
+      await host.recordEvent({
+        type: 'subscription.cancel_reverted',
+        accountId,
+        correlationId: String(subscription.id),
+        data: { stripeSubscriptionId: subscription.id, cancelAtPeriodEnd: false },
+      })
+    }
+    if (becamePastDue) {
+      await host.recordEvent({
+        type: 'subscription.past_due',
+        accountId,
+        correlationId: String(subscription.id),
+        data: { stripeSubscriptionId: subscription.id },
+      })
+    }
+    if (recovered) {
+      await host.recordEvent({
+        type: 'subscription.recovered',
+        accountId,
+        correlationId: String(subscription.id),
+        data: { stripeSubscriptionId: subscription.id },
+      })
+    }
+  }))
+}
+
+export async function onSubscriptionDeleted(host: ModuleHost, subscription: Record<string, any>, eventId: string): Promise<void> {
+  const store = await host.use()
+  const accountId = subscription.metadata?.accountId as string | undefined
+  if (!accountId) return
+  const account = await store.getAccount(accountId)
+  if (!account) return
+  if (account.stripeSubscriptionId && account.stripeSubscriptionId !== subscription.id) return
+  if (account.status === 'canceled' && !account.stripeSubscriptionId) return
+  await resetUnbilledMeter(host as unknown as ModuleHost, account, `meter-reset:${subscription.id}:${account.meteredOverageCredits}`)
+  await host.withEvents(() => store.transaction(async () => {
+    if (account.creditsBalance > 0) {
+      await host.mutateCredits({ accountId, amount: account.creditsBalance, reason: 'subscription_ended', idempotencyKey: `sub-end:${subscription.id}:${eventId}`, direction: 'debit', kind: 'expire' })
+    }
+    await store.cancelAccountCreditDrips(accountId)
+    await store.removeAccountAddons(accountId)
+    await store.updateAccount(accountId, { status: 'canceled', stripeSubscriptionId: null, planId: null, billingInterval: null, cancelAtPeriodEnd: false, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
+    await store.audit({ accountId, action: 'subscription_ended_credits_zeroed', payload: { subscriptionId: subscription.id } })
+    await host.recordEvent({
+      type: 'subscription.canceled',
+      accountId,
+      correlationId: String(subscription.id),
+      data: { stripeSubscriptionId: subscription.id },
+    })
+  }))
+}
