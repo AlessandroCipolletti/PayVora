@@ -4,8 +4,6 @@ import test from 'node:test'
 import { PayvoraError } from '../dist/errors.js'
 import { createPayvoraHandler } from '../dist/http/index.js'
 import { createMcpServer } from '../dist/mcp/index.js'
-import { openDriver } from '../dist/storage/driver.js'
-import { PayvoraStore } from '../dist/storage/store.js'
 import { createTestPayvora } from '../dist/testing/index.js'
 
 const urls = { successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel' }
@@ -220,22 +218,4 @@ test('spending limits, milestones, ledger routes, and off-session packs', async 
   const after = await payvora.accounts.get(accountId)
   assert.equal(after?.creditsBalance, before + 7 - (before + 1))
   await payvora.close()
-})
-
-test('schema 9 backfills an existing balance into a plan lot', async () => {
-  const driver = await openDriver('sqlite::memory:')
-  const store = new PayvoraStore(driver, () => new Date('2026-06-01T00:00:00.000Z'))
-  await store.migrate()
-  await driver.run('DELETE FROM payvora_schema_migrations WHERE version>=9')
-  await store.ensureAccount('legacy')
-  await store.updateAccount('legacy', { creditsBalance: 42 })
-  await driver.run('DELETE FROM payvora_credit_lots')
-  store.migrated = false
-  await store.migrate()
-  const lots = await store.listCreditLots('legacy')
-  assert.equal(lots.length, 1)
-  assert.equal(lots[0]?.bucket, 'plan')
-  assert.equal(lots[0]?.remainingAmount, 42)
-  assert.equal(await store.schemaVersion(), 20)
-  await driver.close()
 })

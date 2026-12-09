@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Single schema migration
+
+`payvora migrate` creates every table in one step. The required version is 1. The earlier numbered steps are gone because no host database was migrated with them.
+
 ### Documentation
 
 The README, compatibility page, and AGENTS.md point at `payvora migrate status` for the required schema. Checkout and subscriptions send Stripe Automatic Tax only when `stripe.automaticTax` is true, with `automaticTaxFallback` as the retry. Guest quote tax stays zero. Guides cover lots, rollover, spending limits, reservations, debt, vouchers, trials, metered overage, private plans and contracts, versioned catalogs, refunds, tax IDs, and the subscription lifecycle. Reference pages name the public SDK methods, HTTP routes, CLI commands, domain events, and error codes.

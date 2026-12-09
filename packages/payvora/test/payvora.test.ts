@@ -246,9 +246,9 @@ test('phase 2 discounts, schedules, and admin http', async () => {
   const openapiBody = await openapi.json()
   assert.ok(openapiBody.paths['/v1/admin/discounts'].get)
   assert.ok(openapiBody.paths['/v1/admin/discounts'].post)
-  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 20/20')
+  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 1/1')
   assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'outbox')?.detail, 'pending 0, dead 0')
-  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 20)
+  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 1)
   void expired
   void capped
   await payvora.close()
@@ -1251,18 +1251,6 @@ test('reliability webhooks, spt verify, leases, and disputes', async () => {
   assert.equal(confirmed.status, 'succeeded')
   assert.ok(calls.some((call) => call.startsWith('GET') && call.includes('/shared_payment/granted_tokens/tok_ok')))
 
-  const legacyId = 'pay_legacy_backfill'
-  await payvora.store.db.run(
-    `INSERT INTO payvora_payment_logs (id, account_id, order_id, type, amount_cents, currency, provider_object_id, metadata_json, plan_id, package_id, one_time_price_id, channel, created_at)
-     VALUES (?, NULL, NULL, 'credit_package', 1000, 'usd', NULL, ?, NULL, NULL, NULL, NULL, ?)`,
-    [legacyId, JSON.stringify({ packageId: 'pkg_legacy', priceId: 'otp_legacy', planId: 'pln_legacy' }), new Date().toISOString()],
-  )
-  await payvora.store.migrate()
-  const legacy = await payvora.store.db.get<{ plan_id: string; package_id: string; one_time_price_id: string; channel: string }>('SELECT plan_id, package_id, one_time_price_id, channel FROM payvora_payment_logs WHERE id=?', [legacyId])
-  assert.equal(legacy?.plan_id, 'pln_legacy')
-  assert.equal(legacy?.package_id, 'pkg_legacy')
-  assert.equal(legacy?.one_time_price_id, 'otp_legacy')
-  assert.equal(legacy?.channel, 'checkout')
   await payvora.close()
 })
 

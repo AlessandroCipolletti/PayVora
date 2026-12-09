@@ -8,7 +8,6 @@ import { workerCommand } from '../dist/cli/commands.js'
 import { PayvoraError } from '../dist/errors.js'
 import { createPayvoraHandler } from '../dist/http/index.js'
 import { openDriver } from '../dist/storage/driver.js'
-import { PayvoraStore } from '../dist/storage/store.js'
 import { createTestPayvora } from '../dist/testing/index.js'
 import type { PayvoraDomainEvent } from '../dist/types/index.js'
 
@@ -81,31 +80,6 @@ test('listeners run after commit, retries back off, and replay publishes a dead 
   assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'outbox')?.detail, 'pending 0, dead 0')
   await assert.rejects(() => payvora.outbox.replay('missing'), (error: PayvoraError) => error.code === 'INVALID_INPUT')
   await payvora.close()
-})
-
-test('schema 7 outbox columns survive the migration to schema 8', async () => {
-  const driver = await openDriver('sqlite::memory:')
-  await driver.exec(`CREATE TABLE payvora_schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`)
-  await driver.exec(`INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (6, '2020-01-01T00:00:00.000Z')`)
-  await driver.exec(`CREATE TABLE payvora_outbox (
-    id TEXT PRIMARY KEY,
-    aggregate_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    published_at TEXT
-  )`)
-  await driver.run(
-    `INSERT INTO payvora_outbox (id, aggregate_id, kind, payload_json, created_at, published_at) VALUES (?, ?, ?, ?, ?, ?)`,
-    ['out_old', 'order_old', 'ORDER_PAID', '{}', '2020-01-01T00:00:00.000Z', '2020-01-01T00:00:01.000Z'],
-  )
-  const store = new PayvoraStore(driver, () => new Date('2026-01-01T00:00:00.000Z'))
-  await store.migrate()
-  assert.equal(await store.schemaVersion(), 20)
-  const migrated = await driver.get<{ status: string; attempts: number }>('SELECT status, attempts FROM payvora_outbox WHERE id=?', ['out_old'])
-  assert.equal(migrated?.status, 'published')
-  assert.equal(Number(migrated?.attempts), 0)
-  await driver.close()
 })
 
 test('the worker drains a pending outbox row', async () => {

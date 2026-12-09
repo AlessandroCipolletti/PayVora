@@ -7,9 +7,9 @@ import { schemaSql } from '../dist/storage/schema.js'
 import { PayvoraStore } from '../dist/storage/store.js'
 
 const SCHEMA_SQL_SHA256 = {
-  sqlite: '38234982085bd78a05cc635e14a49459cfb9fa79451c9cf5c5958bb2e652c5d5',
-  postgres: '3e25f117c4871227a386cb6894dc752b7516d13b613db096dba29a95755b94f6',
-  mysql: '7bb846cc1fa42b97be5a9c5cd59731203e4792aa9847ff1cca2c88cc93f91303',
+  sqlite: '683b2d72930d1bfd5dff2d7157751cf1aa77127ba7cefe77acc54860a56086ad',
+  postgres: 'f5343621bb510deaf6a5ee547c9dc2f009c7bce416837dd88551b4c1edd0f211',
+  mysql: 'e196af858c9153a4125786ea601bd827a049bddb6c202ab9d90dd59fd48179bd',
 }
 
 const SQLITE_MASTER_SHA256 = '4266400278422f54ede9ec552cda068c951241c075b3f9edda7ab365bd8b5868'

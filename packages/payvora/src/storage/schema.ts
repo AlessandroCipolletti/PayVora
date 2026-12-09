@@ -621,6 +621,10 @@ CREATE INDEX IF NOT EXISTS idx_payvora_purchases_account ON payvora_purchases(ac
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_intent ON payvora_purchases(stripe_payment_intent_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_attempts_order ON payvora_payment_attempts(order_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_payments_account ON payvora_payment_logs(account_id);
+CREATE INDEX IF NOT EXISTS idx_payvora_webhook_inbox_status_handled ON payvora_webhook_inbox(status, handled_at);
+CREATE INDEX IF NOT EXISTS idx_payvora_outbox_status_published ON payvora_outbox(status, published_at);
+CREATE INDEX IF NOT EXISTS idx_payvora_challenges_expires ON payvora_challenges(expires_at);
+CREATE INDEX IF NOT EXISTS idx_payvora_reservations_status_settled ON payvora_credit_reservations(status, settled_at);
 `
 
 /** @deprecated Prefer schemaSql(dialect). Kept for callers that assume SQLite/Postgres DDL. */

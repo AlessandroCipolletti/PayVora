@@ -107,7 +107,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 20
+export const REQUIRED_SCHEMA_VERSION = 1
 
 
 export class Payvora {
