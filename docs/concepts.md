@@ -38,6 +38,6 @@ Included plan credits land from the paid invoice webhook. `credits.tryDebit` spe
 
 ## Fulfillment and webhooks
 
-Credits and order fulfillment run from the signed webhook, not from the browser return URL. `ORDER_PAID` is written once when a guest order is paid. Async jobs are claimed only by a process that has registered the handler.
+Credits and order fulfillment run from the signed webhook, not from the browser return URL. `order.paid` is written once when a guest order is paid. Async jobs are claimed only by a process that has registered the handler.
 
 Stripe Tax is not calculated. Quote tax is zero.

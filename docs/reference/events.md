@@ -21,8 +21,33 @@ Checkout purchases settle from `checkout.session.completed`. A PaymentIntent web
 
 `payvora reconcile --apply` retrieves a processing PaymentIntent. Succeeded settles. A terminal failure releases the channel. A still-processing intent is reported and left in place.
 
-## Host outbox
+## Domain events
 
-When a guest order becomes paid, Payvora inserts one `ORDER_PAID` outbox row with `orderId` and `channel`. A failed fulfillment handler does not remove that row. A repeated webhook does not insert another.
+Billing changes write a typed `PayvoraDomainEvent` in the same database transaction as the mutation. A rolled-back transaction leaves no row and does not call listeners. After commit, `events.on(type, handler)` and `events.on('*', handler)` run in this process. `events.off` removes a handler.
 
-The order access token stays valid after payment, so the result can be downloaded again. Async fulfillment stays `queued` until a process that registered the handler runs `fulfillment.runOnce` or `payvora worker run --register`.
+| Event | When it is written |
+| --- | --- |
+| `subscription.created` | Checkout or a machine charge activates a subscription |
+| `subscription.renewed` | A renewal invoice is paid |
+| `subscription.upgraded` | An upgrade invoice is paid |
+| `subscription.downgrade_scheduled` | A downgrade is scheduled for period end |
+| `subscription.downgraded` | A scheduled downgrade is applied |
+| `subscription.canceled` | Stripe deletes the subscription |
+| `subscription.cancel_scheduled` | Cancel at period end turns on |
+| `subscription.cancel_reverted` | Cancel at period end turns off |
+| `invoice.paid` | A renewal or upgrade invoice is paid |
+| `invoice.payment_failed` | Stripe reports a failed invoice |
+| `credit.granted`, `credit.debited`, `credit.refunded`, `credit.expired` | The credit ledger changes |
+| `credit.auto_top_up` | An automatic top-up pack is granted |
+| `order.paid` | A guest order is paid. One row per order |
+| `order.fulfilled`, `order.failed` | Fulfillment succeeds or fails |
+| `payment.refunded` | An order or purchase refund is recorded |
+| `dispute.updated` | A dispute status changes |
+
+`subscription.paused`, `subscription.resumed`, `subscription.past_due`, `subscription.recovered`, `credit.threshold_crossed`, `trial.*`, and `voucher.*` are reserved types. Current flows do not emit them.
+
+A listener that throws does not undo the billing change. The row stays pending, `attempts` increases, and `next_attempt_at` moves out by exponential backoff, capped at one hour. After `max_attempts` (8) the row becomes `dead_letter`. `outbox.processBatch({ limit, leaseMs })` claims due rows, runs listeners, and publishes or retries them. `outbox.listDeadLetters` and `outbox.replay(id)` retry one dead letter. Admin HTTP exposes `GET /v1/admin/outbox/dead-letters` and `POST /v1/admin/outbox/{id}/replay`.
+
+`payvora worker run --register` claims one async fulfillment job and then drains a batch of outbox rows. `payvora doctor` reports pending and dead-letter counts. `payvora reconcile` reports unpublished rows and dead letters.
+
+The order access token stays valid after payment, so the result can be downloaded again. Async fulfillment stays `queued` until a process that registered the handler runs `fulfillment.runOnce` or `payvora worker run --register`. A failed fulfillment handler does not remove `order.paid`. A repeated webhook does not insert another.

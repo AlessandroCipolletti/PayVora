@@ -17,7 +17,7 @@ const TOPICS: Record<string, string> = {
   spt: 'POST /v1/orders/{id}/pay/spt with a merchant-scoped shared payment token. One PaymentIntent is confirmed under the order lock. A pending confirm is retried with the attempt idempotency key. Reconcile does not expire an attempt that already has a PaymentIntent. Payvora does not collect card numbers. The token is not accepted by MCP.',
   credits: 'Plans include creditsPerPeriod. tryDebit spends them. tryDebitWithAutoTopUp buys whole top-up packs when the plan has a synced top-up price and the subscription is renewing.',
   discounts: 'Admin upsert/sync/deactivate discount codes. Validate before Checkout. once_per_user requires userId. Subscription Checkout always collects a payment method. Redemptions are idempotent per Stripe checkout session.',
-  orders: 'quotes.create freezes a guest price. orders.create returns an access token once. Checkout, SPT, and MPP share one open attempt. reconcile --apply expires attempting rows older than 15 minutes that have no PaymentIntent, and expires the Stripe Checkout Session. A processing attempt with a PaymentIntent is retrieved from Stripe: succeeded settles the order, a terminal failure releases the channel, and a still-processing intent is reported. ORDER_PAID is published when the order is paid. Async hosts call fulfillment.runOnce. The result is readable only after fulfillment succeeds.',
+  orders: 'quotes.create freezes a guest price. orders.create returns an access token once. Checkout, SPT, and MPP share one open attempt. reconcile --apply expires attempting rows older than 15 minutes that have no PaymentIntent, and expires the Stripe Checkout Session. A processing attempt with a PaymentIntent is retrieved from Stripe: succeeded settles the order, a terminal failure releases the channel, and a still-processing intent is reported. order.paid is written when the order is paid. Async hosts call fulfillment.runOnce. The result is readable only after fulfillment succeeds.',
   subscriptions: 'Owner portal creates a Stripe Customer Portal session. subscriptions.change upgrades immediately or schedules a downgrade with a Stripe subscription schedule. Without a subscription it returns Checkout. Reconcile --apply lands due downgrades.',
   admin: 'Admin HTTP under /v1/admin requires isAdmin. List accounts, payments, audit, and discount redemptions with q/cursor/limit. POST /v1/admin/credits/grant writes an audit row.',
   limitations: 'Payvora does not create Stripe accounts, hold funds, or issue payer wallets. Feature gates and paywall UI stay in the host app. Live MPP/SPT eligibility is a Stripe account property, not an SDK guarantee.',
@@ -377,15 +377,20 @@ export async function workerCommand(env: NodeJS.ProcessEnv = process.env, option
   try {
     const loaded = await loadWorkerHandlers(payvora, options.register)
     if (loaded) return loaded
-    if (options.once) return await payvora.fulfillment.runOnce()
+    if (options.once) {
+      const fulfillment = await payvora.fulfillment.runOnce()
+      await payvora.outbox.processBatch()
+      return fulfillment
+    }
     let running = true
     process.once('SIGINT', () => {
       running = false
     })
     while (running) {
       const result = await payvora.fulfillment.runOnce()
+      const outbox = await payvora.outbox.processBatch()
       if (!running) return { ok: true, stopped: true, last: result }
-      if (!result.processed) await new Promise((resolve) => setTimeout(resolve, options.intervalMs ?? 1000))
+      if (!result.processed && outbox.claimed === 0) await new Promise((resolve) => setTimeout(resolve, options.intervalMs ?? 1000))
     }
     return { ok: true, stopped: true }
   } finally {

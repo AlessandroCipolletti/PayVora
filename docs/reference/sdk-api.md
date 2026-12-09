@@ -49,4 +49,6 @@ import { createPayvoraHandler } from 'payvora/http'
 
 `webhooks.handleRaw` verifies `stripe-signature`. `webhooks.handleEvent` is for a trusted event, including FakeStripe. `discovery.paymentCapabilities`, `discovery.merchantLlms`, `discovery.openapi`. `reconcile({ dryRun })`.
 
+`events.on(type | '*', handler)` and `events.off` register post-commit listeners. `outbox.processBatch`, `outbox.listDeadLetters`, and `outbox.replay` deliver the durable outbox. See [Events](events.md).
+
 Buyer and MCP are separate entrypoints. See [Buyer](../agents/buyer.md) and [MCP](../agents/mcp.md).

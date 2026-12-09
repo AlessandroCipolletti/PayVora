@@ -7,6 +7,7 @@ import { createCheckout } from './modules/checkout.js'
 import { createCredits } from './modules/credits.js'
 import { createDiscounts } from './modules/discounts.js'
 import { createDiscovery } from './modules/discovery.js'
+import { createDomainBus } from './modules/events.js'
 import { createFulfillment, createOrders, createQuotes } from './modules/orders.js'
 import { createPurchases } from './modules/purchases.js'
 import { runDoctor, runReconcile } from './modules/reconcile.js'
@@ -20,6 +21,7 @@ import { PayvoraStore, type AccountRow } from '../storage/store.js'
 import { FakeStripe } from '../stripe/fake.js'
 import { RealStripe } from '../stripe/real.js'
 import type { StripeEvent, StripePort } from '../stripe/types.js'
+import type { PayvoraDomainEvent, PayvoraDomainEventInput, PayvoraEventHandler } from '../types/index.js'
 import { createMemoryLock } from './modules/locks.js'
 import { paidPeriodEndUnix, subscriptionPeriodEndUnix } from './modules/period.js'
 
@@ -37,7 +39,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 6
+export const REQUIRED_SCHEMA_VERSION = 7
 
 
 export class Payvora {
@@ -46,7 +48,27 @@ export class Payvora {
   private readonly lock: LockAdapter
   private storeInstance: PayvoraStore | null = null
   private readonly handlers = new Map<string, ServiceDefinition>()
+  private readonly domainEvents = createDomainBus(this as unknown as ModuleHost)
   private readonly ready: Promise<void>
+
+  events = {
+    on: (type: PayvoraDomainEvent['type'] | '*', handler: PayvoraEventHandler) => this.domainEvents.on(type, handler),
+    off: (type: PayvoraDomainEvent['type'] | '*', handler: PayvoraEventHandler) => this.domainEvents.off(type, handler),
+  }
+
+  outbox = {
+    processBatch: (input?: { limit?: number; leaseMs?: number }) => this.domainEvents.processBatch(input),
+    listDeadLetters: (input?: { cursor?: string; limit?: number }) => this.domainEvents.listDeadLetters(input),
+    replay: (outboxId: string) => this.domainEvents.replay(outboxId),
+  }
+
+  recordEvent(input: PayvoraDomainEventInput): Promise<PayvoraDomainEvent> {
+    return this.domainEvents.record(input)
+  }
+
+  withEvents<T>(fn: () => Promise<T>): Promise<T> {
+    return this.domainEvents.withEvents(fn)
+  }
 
   constructor(input: PayvoraConfigInput, deps: PayvoraDeps = {}) {
     this.config = resolveConfig(input)
@@ -146,7 +168,7 @@ export class Payvora {
   private async mutateCredits(input: { accountId: string; amount: number; reason: string; idempotencyKey: string; direction: 'credit' | 'debit'; kind: string; metadata?: Record<string, unknown> }): Promise<{ balanceAfter: number; amount: number; idempotencyKey: string; replayed: boolean; kind: string }> {
     const store = await this.use()
     positive(input.amount)
-    return store.transaction(async () => {
+    return this.withEvents(() => store.transaction(async () => {
       const existing = await store.getLedger(input.idempotencyKey)
       if (existing) return ledgerResult(existing, true)
       const ensured = input.direction === 'credit' ? await store.ensureAccount(input.accountId) : await store.getAccount(input.accountId)
@@ -157,8 +179,14 @@ export class Payvora {
       const balanceAfter = input.direction === 'debit' ? account.creditsBalance - input.amount : account.creditsBalance + input.amount
       await store.updateAccount(account.accountId, { creditsBalance: balanceAfter })
       const row = await store.insertLedger({ accountId: account.accountId, kind: input.kind, amount: input.amount, balanceAfter, idempotencyKey: input.idempotencyKey, reason: input.reason, metadata: input.metadata })
+      await this.recordEvent({
+        type: creditEventType(input.kind),
+        accountId: account.accountId,
+        correlationId: input.idempotencyKey,
+        data: { amount: input.amount, balanceAfter, reason: input.reason, idempotencyKey: input.idempotencyKey },
+      })
       return ledgerResult(row, false)
-    })
+    }))
   }
 
   checkout = createCheckout(this as unknown as ModuleHost)
@@ -243,7 +271,7 @@ export class Payvora {
     const store = await this.use()
     const offer = await store.getOneTime(quote.oneTimePriceId)
     if (!offer) {
-      await store.updateOrder(order.id, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
+      await this.noteOrderFulfillment(order.id, quote.accountId ?? null, 'failed')
       return
     }
     const priced = (await store.listOneTimeAmounts(offer.id)).find((price) => price.currency === quote.currency)
@@ -251,7 +279,20 @@ export class Payvora {
     if (quote.accountId && credits > 0) {
       await this.credits.grant({ accountId: quote.accountId, amount: credits, reason: 'one_time_catalog', idempotencyKey: `catalog-grant:${order.id}`, kind: 'grant', metadata: { oneTimePriceId: offer.id } })
     }
-    await store.updateOrder(order.id, { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result: { oneTimePriceId: offer.id, slug: offer.slug, name: offer.name } })
+    await this.noteOrderFulfillment(order.id, quote.accountId ?? null, 'fulfilled', { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result: { oneTimePriceId: offer.id, slug: offer.slug, name: offer.name } })
+  }
+
+  private async noteOrderFulfillment(orderId: string, accountId: string | null, outcome: 'fulfilled' | 'failed', patch?: { fulfillmentStatus: string; orderStatus: string; result?: unknown }): Promise<void> {
+    const store = await this.use()
+    await this.withEvents(() => store.transaction(async () => {
+      await store.updateOrder(orderId, patch ?? { fulfillmentStatus: 'failed', orderStatus: 'failed' })
+      await this.recordEvent({
+        type: outcome === 'fulfilled' ? 'order.fulfilled' : 'order.failed',
+        accountId,
+        correlationId: orderId,
+        data: { orderId },
+      })
+    }))
   }
 
   private async payPurchase(input: { accountId?: string; kind: 'credit_package' | 'subscription'; targetId: string; billingInterval?: 'month' | 'year'; channel: 'checkout' | 'spt' | 'mpp'; currency?: string; successUrl?: string; cancelUrl?: string; promotionCode?: string; idempotencyKey: string; sharedPaymentToken?: string; paymentCredential?: string; challengeId?: string; userId?: string }): Promise<any> {
@@ -470,10 +511,18 @@ export class Payvora {
     const refund = await this.requireStripe().refundPayment({ paymentIntentId: paid.paymentIntentId, amount: requested, reason: input.reason, idempotencyKey: `refund:${order.id}:${order.refundedMinor}:${requested}` })
     const refundedMinor = order.refundedMinor + refund.amount
     const paymentStatus = refundedMinor >= order.totalMinor ? 'refunded' : 'partially_refunded'
-    await store.updateOrder(order.id, { paymentStatus, refundedMinor, orderStatus: paymentStatus === 'refunded' ? 'closed' : order.orderStatus })
     const quote = await store.getQuote(order.quoteId)
-    await store.insertPayment({ accountId: quote?.accountId ?? null, orderId: order.id, type: 'refund', amountCents: -refund.amount, currency: order.currency, providerObjectId: refund.id, oneTimePriceId: quote?.oneTimePriceId ?? null, channel: paid.channel, metadata: { reason: input.reason ?? null, actor: input.actor ?? 'buyer' } })
-    if (input.actor === 'admin') await store.audit({ accountId: quote?.accountId ?? null, actorType: 'admin', action: 'admin_refund', payload: { orderId: order.id, amount: refund.amount } })
+    await this.withEvents(() => store.transaction(async () => {
+      await store.updateOrder(order.id, { paymentStatus, refundedMinor, orderStatus: paymentStatus === 'refunded' ? 'closed' : order.orderStatus })
+      await store.insertPayment({ accountId: quote?.accountId ?? null, orderId: order.id, type: 'refund', amountCents: -refund.amount, currency: order.currency, providerObjectId: refund.id, oneTimePriceId: quote?.oneTimePriceId ?? null, channel: paid.channel, metadata: { reason: input.reason ?? null, actor: input.actor ?? 'buyer' } })
+      if (input.actor === 'admin') await store.audit({ accountId: quote?.accountId ?? null, actorType: 'admin', action: 'admin_refund', payload: { orderId: order.id, amount: refund.amount } })
+      await this.recordEvent({
+        type: 'payment.refunded',
+        accountId: quote?.accountId ?? null,
+        correlationId: refund.id,
+        data: { orderId: order.id, purchaseId: null, amountMinor: refund.amount, currency: order.currency, refundId: refund.id },
+      })
+    }))
     return { refundId: refund.id, status: refund.status, amount: refund.amount, refundedMinor, paymentStatus }
   }
 
@@ -489,9 +538,17 @@ export class Payvora {
     const refund = await this.requireStripe().refundPayment({ paymentIntentId: purchase.paymentIntentId, amount: requested, reason: input.reason, idempotencyKey: `refund:${purchase.id}:${purchase.refundedMinor}:${requested}` })
     const refundedMinor = purchase.refundedMinor + refund.amount
     const state = refundedMinor >= purchase.amountMinor ? 'refunded' : 'partially_refunded'
-    await store.updatePurchase(purchase.id, { state, refundedMinor })
-    await store.insertPayment({ accountId: purchase.accountId, type: 'refund', amountCents: -refund.amount, currency: purchase.currency, providerObjectId: refund.id, planId: purchase.kind === 'subscription' ? purchase.targetId : null, packageId: purchase.kind === 'credit_package' ? purchase.targetId : null, oneTimePriceId: purchase.kind === 'one_time_catalog' ? purchase.targetId : null, channel: purchase.channel, metadata: { purchaseId: purchase.id, reason: input.reason ?? null, actor: 'admin' } })
-    await store.audit({ accountId: purchase.accountId, actorType: 'admin', action: 'admin_refund', payload: { purchaseId: purchase.id, amount: refund.amount } })
+    await this.withEvents(() => store.transaction(async () => {
+      await store.updatePurchase(purchase.id, { state, refundedMinor })
+      await store.insertPayment({ accountId: purchase.accountId, type: 'refund', amountCents: -refund.amount, currency: purchase.currency, providerObjectId: refund.id, planId: purchase.kind === 'subscription' ? purchase.targetId : null, packageId: purchase.kind === 'credit_package' ? purchase.targetId : null, oneTimePriceId: purchase.kind === 'one_time_catalog' ? purchase.targetId : null, channel: purchase.channel, metadata: { purchaseId: purchase.id, reason: input.reason ?? null, actor: 'admin' } })
+      await store.audit({ accountId: purchase.accountId, actorType: 'admin', action: 'admin_refund', payload: { purchaseId: purchase.id, amount: refund.amount } })
+      await this.recordEvent({
+        type: 'payment.refunded',
+        accountId: purchase.accountId,
+        correlationId: refund.id,
+        data: { orderId: purchase.orderId ?? null, purchaseId: purchase.id, amountMinor: refund.amount, currency: purchase.currency, refundId: refund.id },
+      })
+    }))
     return { refundId: refund.id, status: refund.status, amount: refund.amount, refundedMinor, state }
   }
 
@@ -553,25 +610,33 @@ export class Payvora {
       const period = subscriptionPeriodEndUnix(subscription)
       periodEnd = period ? new Date(period * 1000).toISOString() : null
     }
-    await store.ensureAccount(accountId, session.metadata.userId || undefined)
-    await store.updateAccount(accountId, {
-      stripeCustomerId: session.customer,
-      stripeSubscriptionId: session.subscription,
-      planId: plan.id,
-      status: 'active',
-      billingInterval: interval,
-      currentPeriodEnd: periodEnd,
-      cancelAtPeriodEnd: false,
-      pendingDowngradePlanId: null,
-      pendingDowngradeInterval: null,
-      stripeScheduleId: null,
-    })
-    await store.audit({ accountId, action: 'checkout_completed', payload: { sessionId: session.id, planId: plan.id, billingInterval: interval } })
     const credits = interval === 'year' ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
-    if (credits > 0) {
-      await this.credits.grant({ accountId, amount: credits, reason: 'subscription_checkout', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval } })
-    }
-    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription ?? session.payment_intent, planId: plan.id, channel: session.metadata.channel || 'checkout', metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, planId: plan.id } })
+    await this.withEvents(() => store.transaction(async () => {
+      await store.ensureAccount(accountId, session.metadata.userId || undefined)
+      await store.updateAccount(accountId, {
+        stripeCustomerId: session.customer,
+        stripeSubscriptionId: session.subscription,
+        planId: plan.id,
+        status: 'active',
+        billingInterval: interval,
+        currentPeriodEnd: periodEnd,
+        cancelAtPeriodEnd: false,
+        pendingDowngradePlanId: null,
+        pendingDowngradeInterval: null,
+        stripeScheduleId: null,
+      })
+      await store.audit({ accountId, action: 'checkout_completed', payload: { sessionId: session.id, planId: plan.id, billingInterval: interval } })
+      await this.recordEvent({
+        type: 'subscription.created',
+        accountId,
+        correlationId: String(session.id),
+        data: { planId: plan.id, billingInterval: interval, stripeSubscriptionId: session.subscription ?? null },
+      })
+      if (credits > 0) {
+        await this.credits.grant({ accountId, amount: credits, reason: 'subscription_checkout', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval } })
+      }
+      await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription ?? session.payment_intent, planId: plan.id, channel: session.metadata.channel || 'checkout', metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, planId: plan.id } })
+    }))
     await this.recordRedemption(session, 'subscription_initial')
   }
 
@@ -639,18 +704,33 @@ export class Payvora {
     const interval = subscription.metadata.billingInterval === 'year' ? 'year' : 'month'
     const credits = interval === 'year' ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
     const period = subscriptionPeriodEndUnix(subscription)
-    await (await this.use()).updateAccount(accountId, {
-      planId: plan.id,
-      billingInterval: interval,
-      status: subscription.status === 'active' ? 'active' : subscription.status,
-      currentPeriodEnd: period ? new Date(period * 1000).toISOString() : null,
-      stripeSubscriptionId: subscription.id,
-    })
-    if (credits > 0) {
-      await this.credits.grant({ accountId, amount: credits, reason: reason === 'subscription_cycle' ? 'subscription_renewal' : 'subscription_upgrade', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { billingReason: reason } })
-    }
-    await (await this.use()).insertPayment({ accountId, type: reason === 'subscription_cycle' ? 'renewal' : 'upgrade', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, planId: plan.id, channel: 'invoice', metadata: { billingInterval: interval } })
-    await (await this.use()).audit({ accountId, action: 'invoice_paid', payload: { invoiceId: invoice.id, billingReason: reason } })
+    const store = await this.use()
+    await this.withEvents(() => store.transaction(async () => {
+      await store.updateAccount(accountId, {
+        planId: plan.id,
+        billingInterval: interval,
+        status: subscription.status === 'active' ? 'active' : subscription.status,
+        currentPeriodEnd: period ? new Date(period * 1000).toISOString() : null,
+        stripeSubscriptionId: subscription.id,
+      })
+      if (credits > 0) {
+        await this.credits.grant({ accountId, amount: credits, reason: reason === 'subscription_cycle' ? 'subscription_renewal' : 'subscription_upgrade', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { billingReason: reason } })
+      }
+      await store.insertPayment({ accountId, type: reason === 'subscription_cycle' ? 'renewal' : 'upgrade', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, planId: plan.id, channel: 'invoice', metadata: { billingInterval: interval } })
+      await store.audit({ accountId, action: 'invoice_paid', payload: { invoiceId: invoice.id, billingReason: reason } })
+      await this.recordEvent({
+        type: 'invoice.paid',
+        accountId,
+        correlationId: String(invoice.id),
+        data: { invoiceId: String(invoice.id), billingReason: String(reason), amountMinor: Number(invoice.amount_paid ?? 0), currency: String(invoice.currency ?? plan.currency) },
+      })
+      await this.recordEvent({
+        type: reason === 'subscription_cycle' ? 'subscription.renewed' : 'subscription.upgraded',
+        accountId,
+        correlationId: String(invoice.id),
+        data: { planId: plan.id, billingInterval: interval },
+      })
+    }))
   }
 
   private async onSubscriptionUpdated(subscription: Record<string, any>): Promise<void> {
@@ -668,7 +748,27 @@ export class Payvora {
     }
     if (cancel) patch.autoPurchaseExtraCredits = false
     if (!cancel && account.cancelAtPeriodEnd) patch.autoPurchaseExtraCredits = true
-    await store.updateAccount(accountId, patch)
+    const scheduled = cancel && !account.cancelAtPeriodEnd
+    const reverted = !cancel && account.cancelAtPeriodEnd
+    await this.withEvents(() => store.transaction(async () => {
+      await store.updateAccount(accountId, patch)
+      if (scheduled) {
+        await this.recordEvent({
+          type: 'subscription.cancel_scheduled',
+          accountId,
+          correlationId: String(subscription.id),
+          data: { stripeSubscriptionId: subscription.id, cancelAtPeriodEnd: true },
+        })
+      }
+      if (reverted) {
+        await this.recordEvent({
+          type: 'subscription.cancel_reverted',
+          accountId,
+          correlationId: String(subscription.id),
+          data: { stripeSubscriptionId: subscription.id, cancelAtPeriodEnd: false },
+        })
+      }
+    }))
   }
 
   private async onSubscriptionDeleted(subscription: Record<string, any>, eventId: string): Promise<void> {
@@ -677,11 +777,19 @@ export class Payvora {
     if (!accountId) return
     const account = await store.getAccount(accountId)
     if (!account) return
-    if (account.creditsBalance > 0) {
-      await this.mutateCredits({ accountId, amount: account.creditsBalance, reason: 'subscription_ended', idempotencyKey: `sub-end:${subscription.id}:${eventId}`, direction: 'debit', kind: 'expire' })
-    }
-    await store.updateAccount(accountId, { status: 'canceled', stripeSubscriptionId: null, planId: null, billingInterval: null, cancelAtPeriodEnd: false, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null, creditsBalance: 0 })
-    await store.audit({ accountId, action: 'subscription_ended_credits_zeroed', payload: { subscriptionId: subscription.id } })
+    await this.withEvents(() => store.transaction(async () => {
+      if (account.creditsBalance > 0) {
+        await this.mutateCredits({ accountId, amount: account.creditsBalance, reason: 'subscription_ended', idempotencyKey: `sub-end:${subscription.id}:${eventId}`, direction: 'debit', kind: 'expire' })
+      }
+      await store.updateAccount(accountId, { status: 'canceled', stripeSubscriptionId: null, planId: null, billingInterval: null, cancelAtPeriodEnd: false, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null, creditsBalance: 0 })
+      await store.audit({ accountId, action: 'subscription_ended_credits_zeroed', payload: { subscriptionId: subscription.id } })
+      await this.recordEvent({
+        type: 'subscription.canceled',
+        accountId,
+        correlationId: String(subscription.id),
+        data: { stripeSubscriptionId: subscription.id },
+      })
+    }))
   }
 
   discounts = createDiscounts(this as unknown as ModuleHost)
@@ -775,22 +883,30 @@ export class Payvora {
 
   private async applyOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string): Promise<void> {
     const store = await this.use()
-    const order = await store.getOrder(orderId)
-    if (!order || order.paymentStatus === 'paid') return
-    const attempts = await store.listAttempts(orderId)
-    const attempt =
-      (attemptId ? attempts.find((item) => item.id === attemptId) : undefined) ??
-      attempts.find((item) => item.channel === channel && item.state !== 'expired' && item.state !== 'failed') ??
-      attempts[attempts.length - 1]
-    if (attempt) await store.updateAttempt(attempt.id, { state: 'paid', paymentIntentId: paymentIntentId ?? undefined })
-    await store.updateOrder(orderId, { paymentStatus: 'paid', orderStatus: 'paid' })
-    const outboxId = await store.insertOutbox(orderId, 'ORDER_PAID', { orderId, channel })
-    await store.publishOutbox(outboxId)
-    const quote = await store.getQuote(order.quoteId)
-    await store.insertPayment({ orderId, accountId: quote?.accountId ?? null, type: `order_${channel}`, amountCents: order.totalMinor, currency: order.currency, providerObjectId: paymentIntentId, channel, oneTimePriceId: quote?.oneTimePriceId ?? null, metadata: quote?.oneTimePriceId ? { priceId: quote.oneTimePriceId } : undefined })
-    const purchase = await store.findPurchaseByOrder(orderId)
-    if (purchase && purchase.state !== 'paid') await store.updatePurchase(purchase.id, { state: 'paid', paymentIntentId })
-    await this.fulfill(orderId)
+    let shouldFulfill = false
+    await this.withEvents(() => store.transaction(async () => {
+      const order = await store.getOrder(orderId)
+      if (!order || order.paymentStatus === 'paid') return
+      const attempts = await store.listAttempts(orderId)
+      const attempt =
+        (attemptId ? attempts.find((item) => item.id === attemptId) : undefined) ??
+        attempts.find((item) => item.channel === channel && item.state !== 'expired' && item.state !== 'failed') ??
+        attempts[attempts.length - 1]
+      if (attempt) await store.updateAttempt(attempt.id, { state: 'paid', paymentIntentId: paymentIntentId ?? undefined })
+      await store.updateOrder(orderId, { paymentStatus: 'paid', orderStatus: 'paid' })
+      const quote = await store.getQuote(order.quoteId)
+      await store.insertPayment({ orderId, accountId: quote?.accountId ?? null, type: `order_${channel}`, amountCents: order.totalMinor, currency: order.currency, providerObjectId: paymentIntentId, channel, oneTimePriceId: quote?.oneTimePriceId ?? null, metadata: quote?.oneTimePriceId ? { priceId: quote.oneTimePriceId } : undefined })
+      const purchase = await store.findPurchaseByOrder(orderId)
+      if (purchase && purchase.state !== 'paid') await store.updatePurchase(purchase.id, { state: 'paid', paymentIntentId })
+      await this.recordEvent({
+        type: 'order.paid',
+        accountId: quote?.accountId ?? null,
+        correlationId: orderId,
+        data: { orderId, channel, amountMinor: order.totalMinor, currency: order.currency },
+      })
+      shouldFulfill = true
+    }))
+    if (shouldFulfill) await this.fulfill(orderId)
   }
 
   private async settleMachineCharge(orderId: string, attempt: { id: string }, intent: { id: string; status: string }, channel: string): Promise<void> {
@@ -898,7 +1014,7 @@ export class Payvora {
     const service = quote ? await store.getService(quote.serviceId) : null
     const handler = quote ? this.handlers.get(quote.serviceId) : undefined
     if (!quote || !service || !handler) {
-      await store.updateOrder(orderId, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
+      await this.noteOrderFulfillment(orderId, quote?.accountId ?? null, 'failed')
       return
     }
     if (service.fulfillmentMode === 'async') {
@@ -909,9 +1025,9 @@ export class Payvora {
     await store.updateOrder(orderId, { fulfillmentStatus: 'running' })
     try {
       const result = await handler.fulfillment.handler(quote.input, { orderId })
-      await store.updateOrder(orderId, { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result })
+      await this.noteOrderFulfillment(orderId, quote.accountId ?? null, 'fulfilled', { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result })
     } catch {
-      await store.updateOrder(orderId, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
+      await this.noteOrderFulfillment(orderId, quote.accountId ?? null, 'failed')
     }
   }
 
@@ -1046,8 +1162,18 @@ export class Payvora {
       await store.audit({ accountId: null, action: 'uncorrelated_dispute', payload: { eventId: event.id, paymentIntentId, status, type: event.type } })
       return
     }
-    await store.updateOrder(attempt.orderId, { disputeStatus: status })
-    await store.audit({ accountId: null, action: 'dispute_updated', payload: { eventId: event.id, orderId: attempt.orderId, status, type: event.type } })
+    const order = await store.getOrder(attempt.orderId)
+    const quote = order ? await store.getQuote(order.quoteId) : null
+    await this.withEvents(() => store.transaction(async () => {
+      await store.updateOrder(attempt.orderId, { disputeStatus: status })
+      await store.audit({ accountId: quote?.accountId ?? null, action: 'dispute_updated', payload: { eventId: event.id, orderId: attempt.orderId, status, type: event.type } })
+      await this.recordEvent({
+        type: 'dispute.updated',
+        accountId: quote?.accountId ?? null,
+        correlationId: event.id,
+        data: { orderId: attempt.orderId, status, disputeType: event.type },
+      })
+    }))
   }
 
   private async expireStripeSessions(stale: Array<{ id: string; channel?: string; checkout_session_id?: string | null }>, expiredIds: string[]): Promise<void> {
@@ -1084,6 +1210,14 @@ export class Payvora {
   }
 }
 
+
+function creditEventType(kind: string): 'credit.granted' | 'credit.debited' | 'credit.refunded' | 'credit.expired' | 'credit.auto_top_up' {
+  if (kind === 'debit') return 'credit.debited'
+  if (kind === 'refund') return 'credit.refunded'
+  if (kind === 'expire') return 'credit.expired'
+  if (kind === 'topup') return 'credit.auto_top_up'
+  return 'credit.granted'
+}
 
 function buildOpenApi() {
   const paths: Record<string, Record<string, unknown>> = {}
@@ -1127,6 +1261,8 @@ export const HTTP_ROUTES = [
   { method: 'GET', path: '/v1/admin/accounts', auth: 'admin', summary: 'Search billing accounts' },
   { method: 'GET', path: '/v1/admin/payments', auth: 'admin', summary: 'Search payment logs' },
   { method: 'GET', path: '/v1/admin/audit', auth: 'admin', summary: 'Search audit logs' },
+  { method: 'GET', path: '/v1/admin/outbox/dead-letters', auth: 'admin', summary: 'List dead-letter outbox events' },
+  { method: 'POST', path: '/v1/admin/outbox/{id}/replay', auth: 'admin', summary: 'Replay a dead-letter outbox event' },
   { method: 'POST', path: '/v1/admin/credits/grant', auth: 'admin', summary: 'Grant credits' },
   { method: 'POST', path: '/internal/webhooks/stripe', auth: 'webhook', summary: 'Stripe webhooks' },
   { method: 'GET', path: '/v1/services', auth: 'public', summary: 'Paid service catalog' },

@@ -23,7 +23,17 @@ export function createWebhooks(host: ModuleHost) {
         if (event.type === 'checkout.session.completed') await host.onCheckoutCompleted(event.data.object)
         if (event.type === 'invoice.paid') await host.onInvoicePaid(event.data.object)
         if (event.type === 'invoice.payment_failed') {
-          await store.audit({ accountId: event.data.object?.metadata?.accountId ?? null, action: 'invoice_payment_failed', payload: { invoiceId: event.data.object?.id ?? null } })
+          const accountId = event.data.object?.metadata?.accountId ?? null
+          const invoiceId = event.data.object?.id ?? null
+          await host.withEvents(() => store.transaction(async () => {
+            await store.audit({ accountId, action: 'invoice_payment_failed', payload: { invoiceId } })
+            await host.recordEvent({
+              type: 'invoice.payment_failed',
+              accountId,
+              correlationId: event.id,
+              data: { invoiceId },
+            })
+          }))
         }
         if (event.type === 'customer.subscription.updated') await host.onSubscriptionUpdated(event.data.object)
         if (event.type === 'customer.subscription.deleted') await host.onSubscriptionDeleted(event.data.object, event.id)

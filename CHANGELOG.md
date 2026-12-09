@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Lifecycle events
+
+Schema 7 extends the outbox with delivery status, attempts, backoff, and a lease. Billing changes write a typed domain event in the same transaction. Listeners run after commit. A thrown listener is retried with backoff and then dead-lettered. `outbox.processBatch`, admin replay, doctor, reconcile, and `payvora worker run` drain that queue.
+
 ### Production hardening
 
 Schema 6 adds account email, name, and metadata, plus webhook inbox status. Postgres and MySQL transactions stay on the connection that opened them. Webhook signatures accept every `v1` value so a secret can rotate, and a failed delivery stays retryable. Hosts can replace the in-memory lock. RealStripe reuses an unchanged price, transfers `lookup_key` when the amount changes, expands the upgrade invoice, voids a failed auto top-up invoice, and sets `trial_end` on a subscription created from an already-paid charge. `current_period_end` is read from the subscription item when Stripe omits it at the top level. An account with an active subscription cannot open a second subscription Checkout. Guest catalog orders reuse the synced price.

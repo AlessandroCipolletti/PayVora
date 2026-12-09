@@ -122,6 +122,32 @@ export interface LedgerRow {
   createdAt: string
 }
 
+function readAggregate(data: unknown): string | null {
+  if (!data || typeof data !== 'object') return null
+  const record = data as Record<string, unknown>
+  if (typeof record.orderId === 'string') return record.orderId
+  if (typeof record.purchaseId === 'string') return record.purchaseId
+  return null
+}
+
+function mapOutboxSummary(row: any) {
+  return {
+    id: row.id,
+    aggregateId: row.aggregate_id,
+    kind: row.kind,
+    payload: JSON.parse(row.payload_json),
+    createdAt: row.created_at,
+    accountId: row.account_id ?? null,
+    status: row.status,
+    attempts: Number(row.attempts ?? 0),
+    maxAttempts: Number(row.max_attempts ?? 8),
+    nextAttemptAt: row.next_attempt_at ?? null,
+    lastError: row.last_error ?? null,
+    correlationId: row.correlation_id ?? null,
+    publishedAt: row.published_at ?? null,
+  }
+}
+
 function page<T>(rows: any[], limit: number, map: (row: any) => T, idOf: (row: any) => string): Page<T> {
   const slice = rows.slice(0, limit)
   const last = slice.at(-1)
@@ -379,6 +405,21 @@ export class PayvoraStore {
       await this.addColumn('payvora_accounts', 'metadata_json', 'TEXT')
       await this.db.run(`UPDATE payvora_webhook_inbox SET status = CASE WHEN handled_at IS NULL THEN 'received' ELSE 'handled' END WHERE status IS NULL OR status = ''`)
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [6, this.iso()])
+      version = 6
+    }
+    if (version < 7) {
+      await this.addColumn('payvora_outbox', 'account_id', 'TEXT')
+      await this.addColumn('payvora_outbox', 'status', "VARCHAR(32) NOT NULL DEFAULT 'pending'")
+      await this.addColumn('payvora_outbox', 'attempts', 'INTEGER NOT NULL DEFAULT 0')
+      await this.addColumn('payvora_outbox', 'max_attempts', 'INTEGER NOT NULL DEFAULT 8')
+      await this.addColumn('payvora_outbox', 'next_attempt_at', 'TEXT')
+      await this.addColumn('payvora_outbox', 'last_error', 'TEXT')
+      await this.addColumn('payvora_outbox', 'lease_until', 'TEXT')
+      await this.addColumn('payvora_outbox', 'lease_owner', 'TEXT')
+      await this.addColumn('payvora_outbox', 'correlation_id', 'TEXT')
+      await this.db.run(`UPDATE payvora_outbox SET status='published' WHERE published_at IS NOT NULL AND (status IS NULL OR status='' OR status='pending')`)
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [7, this.iso()])
+      version = 7
     }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
@@ -1068,13 +1109,119 @@ export class PayvoraStore {
     return id
   }
 
+  async insertDomainEvent(event: { id: string; type: string; occurredAt: string; accountId: string | null; correlationId: string; data: unknown }): Promise<void> {
+    const aggregateId = event.accountId ?? readAggregate(event.data) ?? event.correlationId
+    await this.db.run(
+      `INSERT INTO payvora_outbox (id, aggregate_id, kind, payload_json, created_at, account_id, status, attempts, max_attempts, correlation_id)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, 8, ?)`,
+      [event.id, aggregateId, event.type, JSON.stringify(event), event.occurredAt, event.accountId, event.correlationId],
+    )
+  }
+
   async listPendingOutbox(): Promise<any[]> {
-    const rows = await this.db.all<any>('SELECT * FROM payvora_outbox WHERE published_at IS NULL ORDER BY created_at')
-    return rows.map((row) => ({ id: row.id, aggregateId: row.aggregate_id, kind: row.kind, payload: JSON.parse(row.payload_json), createdAt: row.created_at }))
+    const rows = await this.db.all<any>(`SELECT * FROM payvora_outbox WHERE status IN ('pending', 'processing') ORDER BY created_at`)
+    return rows.map(mapOutboxSummary)
+  }
+
+  async outboxCounts(): Promise<{ pending: number; dead: number }> {
+    const row = await this.db.get<{ pending: number | null; dead: number | null }>(
+      `SELECT SUM(CASE WHEN status IN ('pending', 'processing') THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN status='dead_letter' THEN 1 ELSE 0 END) AS dead FROM payvora_outbox`,
+    )
+    return { pending: Number(row?.pending ?? 0), dead: Number(row?.dead ?? 0) }
+  }
+
+  async claimOutbox(limit: number, leaseMs: number, now: Date): Promise<any[]> {
+    const iso = now.toISOString()
+    await this.db.run(
+      `UPDATE payvora_outbox SET status='pending', lease_until=NULL, lease_owner=NULL WHERE status='processing' AND lease_until IS NOT NULL AND lease_until <= ?`,
+      [iso],
+    )
+    const claimed: any[] = []
+    for (let index = 0; index < limit; index += 1) {
+      const row = await this.db.get<any>(
+        `SELECT * FROM payvora_outbox WHERE status='pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY created_at LIMIT 1`,
+        [iso],
+      )
+      if (!row) break
+      const owner = createId('lease')
+      const leaseUntil = new Date(now.getTime() + leaseMs).toISOString()
+      const updated = await this.db.run(
+        `UPDATE payvora_outbox SET status='processing', lease_until=?, lease_owner=? WHERE id=? AND status='pending'`,
+        [leaseUntil, owner, row.id],
+      )
+      if (updated.changes !== 1) continue
+      claimed.push({ ...mapOutboxSummary(row), leaseOwner: owner, event: JSON.parse(row.payload_json) })
+    }
+    return claimed
+  }
+
+  async claimOutboxById(id: string, leaseMs: number, now: Date): Promise<any | null> {
+    const owner = createId('lease')
+    const leaseUntil = new Date(now.getTime() + leaseMs).toISOString()
+    const updated = await this.db.run(
+      `UPDATE payvora_outbox SET status='processing', lease_until=?, lease_owner=? WHERE id=? AND status='pending'`,
+      [leaseUntil, owner, id],
+    )
+    if (updated.changes !== 1) return null
+    const row = await this.db.get<any>('SELECT * FROM payvora_outbox WHERE id=?', [id])
+    if (!row) return null
+    return { ...mapOutboxSummary(row), leaseOwner: owner, event: JSON.parse(row.payload_json) }
+  }
+
+  async markOutboxPublished(id: string, leaseOwner?: string): Promise<boolean> {
+    const updated = leaseOwner
+      ? await this.db.run(`UPDATE payvora_outbox SET status='published', published_at=?, lease_until=NULL, lease_owner=NULL WHERE id=? AND lease_owner=?`, [this.iso(), id, leaseOwner])
+      : await this.db.run(`UPDATE payvora_outbox SET status='published', published_at=?, lease_until=NULL, lease_owner=NULL WHERE id=?`, [this.iso(), id])
+    return updated.changes === 1
+  }
+
+  async failOutbox(id: string, error: string, now: Date, leaseOwner?: string): Promise<'retry' | 'dead' | 'skipped'> {
+    const row = await this.db.get<any>('SELECT attempts, max_attempts, lease_owner FROM payvora_outbox WHERE id=?', [id])
+    if (!row) return 'skipped'
+    if (leaseOwner && row.lease_owner !== leaseOwner) return 'skipped'
+    const attempts = Number(row.attempts ?? 0) + 1
+    const maxAttempts = Number(row.max_attempts ?? 8)
+    const message = error.slice(0, 500)
+    if (attempts >= maxAttempts) {
+      await this.db.run(
+        `UPDATE payvora_outbox SET status='dead_letter', attempts=?, last_error=?, lease_until=NULL, lease_owner=NULL WHERE id=?`,
+        [attempts, message, id],
+      )
+      return 'dead'
+    }
+    const delay = Math.min(60 * 60 * 1000, 1000 * 2 ** (attempts - 1))
+    const nextAttemptAt = new Date(now.getTime() + delay).toISOString()
+    await this.db.run(
+      `UPDATE payvora_outbox SET status='pending', attempts=?, next_attempt_at=?, last_error=?, lease_until=NULL, lease_owner=NULL WHERE id=?`,
+      [attempts, nextAttemptAt, message, id],
+    )
+    return 'retry'
+  }
+
+  async resetOutbox(id: string): Promise<boolean> {
+    const updated = await this.db.run(
+      `UPDATE payvora_outbox SET status='pending', attempts=0, next_attempt_at=NULL, last_error=NULL, lease_until=NULL, lease_owner=NULL, published_at=NULL WHERE id=?`,
+      [id],
+    )
+    return updated.changes === 1
+  }
+
+  async listDeadLetters(query: ListQuery = {}): Promise<Page<any>> {
+    const limit = clampLimit(query.limit)
+    const cursor = decodeCursor(query.cursor)
+    const rows = await this.db.all<any>(
+      `SELECT * FROM payvora_outbox
+       WHERE status='dead_letter'
+         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
+       ORDER BY created_at DESC, id DESC
+       LIMIT ?`,
+      [cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+    )
+    return page(rows, limit, mapOutboxSummary, (row) => row.id)
   }
 
   async publishOutbox(id: string): Promise<void> {
-    await this.db.run('UPDATE payvora_outbox SET published_at=? WHERE id=?', [this.iso(), id])
+    await this.db.run(`UPDATE payvora_outbox SET published_at=?, status='published', lease_until=NULL, lease_owner=NULL WHERE id=?`, [this.iso(), id])
   }
 
   async insertJob(orderId: string): Promise<void> {

@@ -52,6 +52,8 @@ Auth:
 | GET | `/v1/admin/accounts` | admin |
 | GET | `/v1/admin/payments` | admin |
 | GET | `/v1/admin/audit` | admin |
+| GET | `/v1/admin/outbox/dead-letters` | admin |
+| POST | `/v1/admin/outbox/{id}/replay` | admin |
 | POST | `/v1/admin/credits/grant` | admin |
 | POST | `/v1/admin/refunds` | admin |
 | POST | `/v1/admin/catalog/plans` | admin |

@@ -249,7 +249,16 @@ CREATE TABLE IF NOT EXISTS payvora_outbox (
   kind TEXT NOT NULL,
   payload_json TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  published_at TEXT
+  published_at TEXT,
+  account_id TEXT,
+  status VARCHAR(32) NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 8,
+  next_attempt_at TEXT,
+  last_error TEXT,
+  lease_until TEXT,
+  lease_owner TEXT,
+  correlation_id TEXT
 );
 CREATE TABLE IF NOT EXISTS payvora_jobs (
   id TEXT PRIMARY KEY,

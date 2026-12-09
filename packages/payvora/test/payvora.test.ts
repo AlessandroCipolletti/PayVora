@@ -245,8 +245,9 @@ test('phase 2 discounts, schedules, and admin http', async () => {
   const openapiBody = await openapi.json()
   assert.ok(openapiBody.paths['/v1/admin/discounts'].get)
   assert.ok(openapiBody.paths['/v1/admin/discounts'].post)
-  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 6/6')
-  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 6)
+  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 7/7')
+  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'outbox')?.detail, 'pending 0, dead 0')
+  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 7)
   void expired
   void capped
   await payvora.close()
@@ -420,8 +421,9 @@ test('guest quotes freeze, expire, and checkout can be replaced', async () => {
   assert.equal(failed.fulfillmentStatus, 'failed')
   assert.equal(failed.orderStatus, 'failed')
   assert.equal(failed.result, null)
-  const published = await payvora.store.db.get<{ kind: string; published_at: string | null }>('SELECT kind, published_at FROM payvora_outbox WHERE aggregate_id=?', [failOrder.orderId])
-  assert.equal(published?.kind, 'ORDER_PAID')
+  const published = await payvora.store.db.get<{ kind: string; published_at: string | null; status: string }>('SELECT kind, published_at, status FROM payvora_outbox WHERE aggregate_id=? AND kind=?', [failOrder.orderId, 'order.paid'])
+  assert.equal(published?.kind, 'order.paid')
+  assert.equal(published?.status, 'published')
   assert.ok(published?.published_at)
   const hidden = await handler(new Request(`http://merchant.test/v1/orders/${failOrder.orderId}`, { headers: { authorization: `Bearer ${failOrder.accessToken}` } }))
   assert.equal((await hidden.json()).result, null)

@@ -43,8 +43,16 @@ export function createSubscriptions(host: ModuleHost) {
           nextPriceId: nextPrice.stripePriceId,
           currentPeriodEnd: subscriptionPeriodEndUnix(subscription),
         })
-        await store.updateAccount(account.accountId, { pendingDowngradePlanId: plan.id, pendingDowngradeInterval: input.billingInterval, stripeScheduleId: schedule.id })
-        await store.audit({ accountId: account.accountId, action: 'downgrade_scheduled', payload: { planId: plan.id, planName: plan.name, interval: input.billingInterval, scheduleId: schedule.id } })
+        await host.withEvents(() => store.transaction(async () => {
+          await store.updateAccount(account.accountId, { pendingDowngradePlanId: plan.id, pendingDowngradeInterval: input.billingInterval, stripeScheduleId: schedule.id })
+          await store.audit({ accountId: account.accountId, action: 'downgrade_scheduled', payload: { planId: plan.id, planName: plan.name, interval: input.billingInterval, scheduleId: schedule.id } })
+          await host.recordEvent({
+            type: 'subscription.downgrade_scheduled',
+            accountId: account.accountId,
+            correlationId: schedule.id,
+            data: { planId: plan.id, billingInterval: input.billingInterval, scheduleId: schedule.id },
+          })
+        }))
         return { kind: 'scheduled' as const, account: await host.billingView(account.accountId) }
       }
       if (account.stripeScheduleId) {
@@ -99,8 +107,16 @@ export function createSubscriptions(host: ModuleHost) {
             // Schedule may already have released at period end.
           }
         }
-        await store.updateAccount(account.accountId, { planId: plan.id, billingInterval: interval, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
-        await store.audit({ accountId: account.accountId, action: 'downgrade_applied', payload: { planId: plan.id } })
+        await host.withEvents(() => store.transaction(async () => {
+          await store.updateAccount(account.accountId, { planId: plan.id, billingInterval: interval, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
+          await store.audit({ accountId: account.accountId, action: 'downgrade_applied', payload: { planId: plan.id } })
+          await host.recordEvent({
+            type: 'subscription.downgraded',
+            accountId: account.accountId,
+            correlationId: account.stripeSubscriptionId || account.accountId,
+            data: { planId: plan.id, billingInterval: interval },
+          })
+        }))
         applied.push(account.accountId)
       }
       return { applied }

@@ -210,7 +210,7 @@ export function createFulfillment(host: ModuleHost) {
       const handler = quote ? host.handlers.get(quote.serviceId) : undefined
       if (!order || !quote || !handler) {
         await store.updateJob(job.id, 'failed', 'HANDLER_NOT_REGISTERED', job.attemptToken)
-        if (order) await store.updateOrder(order.id, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
+        if (order) await host.noteOrderFulfillment(order.id, quote?.accountId ?? null, 'failed')
         return { processed: true, status: 'failed' }
       }
       if (order.paymentStatus !== 'paid') {
@@ -219,12 +219,12 @@ export function createFulfillment(host: ModuleHost) {
       }
       try {
         const result = await handler.fulfillment.handler(quote.input, { orderId: order.id })
-        await store.updateOrder(order.id, { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result })
+        await host.noteOrderFulfillment(order.id, quote.accountId ?? null, 'fulfilled', { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result })
         await store.updateJob(job.id, 'succeeded', undefined, job.attemptToken)
         return { processed: true, status: 'succeeded', orderId: order.id }
       } catch {
         await store.updateJob(job.id, 'failed', 'failed', job.attemptToken)
-        await store.updateOrder(order.id, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
+        await host.noteOrderFulfillment(order.id, quote.accountId ?? null, 'failed')
         return { processed: true, status: 'failed', orderId: order.id }
       }
     },

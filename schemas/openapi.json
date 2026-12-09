@@ -801,6 +801,34 @@
         }
       }
     },
+    "/v1/admin/outbox/dead-letters": {
+      "get": {
+        "summary": "List dead-letter outbox events",
+        "operationId": "get_v1_admin_outbox_dead_letters",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "List dead-letter outbox events"
+          }
+        }
+      }
+    },
+    "/v1/admin/outbox/{id}/replay": {
+      "post": {
+        "summary": "Replay a dead-letter outbox event",
+        "operationId": "post_v1_admin_outbox_id_replay",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Replay a dead-letter outbox event"
+          }
+        }
+      }
+    },
     "/llms.txt": {
       "get": {
         "summary": "Merchant capability index",

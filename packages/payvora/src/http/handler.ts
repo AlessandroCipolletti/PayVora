@@ -163,6 +163,9 @@ async function adminRoute(options: PayvoraHandlerOptions, request: Request, path
     return json(await payvora.admin.listPayments({ ...page, accountId: params.get('accountId') ?? undefined, planId: params.get('planId') ?? undefined, packageId: params.get('packageId') ?? undefined, oneTimePriceId: params.get('oneTimePriceId') ?? undefined, type: params.get('type') ?? undefined, from: params.get('from') ?? undefined, to: params.get('to') ?? undefined }))
   }
   if (method === 'GET' && path === '/v1/admin/audit') return json(await payvora.admin.listAudit({ ...page, accountId: new URL(request.url).searchParams.get('accountId') ?? undefined }))
+  if (method === 'GET' && path === '/v1/admin/outbox/dead-letters') return json(await payvora.outbox.listDeadLetters(page))
+  const replay = match(path, '/v1/admin/outbox/:id/replay')
+  if (method === 'POST' && replay) return json(await payvora.outbox.replay(replay.id))
   if (method === 'POST' && path === '/v1/admin/credits/grant') return json(await payvora.admin.grantCredits(body))
   if (method === 'POST' && path === '/v1/admin/refunds') return json(await payvora.admin.refund(body))
   if (method === 'POST' && path === '/v1/admin/catalog/plans') return json(await payvora.catalog.upsertPlan(body), 201)

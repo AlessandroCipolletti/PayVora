@@ -1,7 +1,7 @@
 # Doctor
 
-`payvora doctor --json` checks migrations, the Stripe key, the webhook secret, and the live-mode gate. It also lists configured channels and returns a redacted config summary.
+`payvora doctor --json` checks migrations, the Stripe key, the webhook secret, and the live-mode gate. It also lists configured channels, pending and dead-letter outbox counts, and returns a redacted config summary.
 
 If `mpp` is enabled without `PAYVORA_STRIPE_BUSINESS_PROFILE_ID`, the business-profile check is a warning. The command still exits 0 when every failing check passed. A missing migration or an unauthorized live mode exits 1.
 
-`payvora config validate --json` checks the environment against the config rules without printing secrets. `payvora migrate plan` says whether `payvora migrate` is still required. `payvora migrate status` reports the schema version. The required version is 6.
+`payvora config validate --json` checks the environment against the config rules without printing secrets. `payvora migrate plan` says whether `payvora migrate` is still required. `payvora migrate status` reports the schema version. The required version is 7.

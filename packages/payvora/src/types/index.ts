@@ -1,3 +1,51 @@
 export type { PaymentChannel, PayvoraConfigInput, ResolvedConfig, StripeMode } from '../config.js'
 export type { ErrorCode } from '../errors.js'
 export type { ServiceDefinition } from '../server/payvora.js'
+
+type EventEnvelope<T extends string, D> = {
+  id: string
+  type: T
+  occurredAt: string
+  accountId: string | null
+  correlationId: string
+  data: D
+}
+
+export type PayvoraDomainEvent =
+  | EventEnvelope<'subscription.created', { planId: string; billingInterval: string; stripeSubscriptionId: string | null }>
+  | EventEnvelope<'subscription.renewed', { planId: string; billingInterval: string }>
+  | EventEnvelope<'subscription.upgraded', { planId: string; billingInterval: string }>
+  | EventEnvelope<'subscription.downgrade_scheduled', { planId: string; billingInterval: string; scheduleId: string | null }>
+  | EventEnvelope<'subscription.downgraded', { planId: string; billingInterval: string }>
+  | EventEnvelope<'subscription.canceled', { stripeSubscriptionId: string | null }>
+  | EventEnvelope<'subscription.cancel_scheduled', { stripeSubscriptionId: string | null; cancelAtPeriodEnd: boolean }>
+  | EventEnvelope<'subscription.cancel_reverted', { stripeSubscriptionId: string | null; cancelAtPeriodEnd: boolean }>
+  | EventEnvelope<'subscription.paused', { stripeSubscriptionId: string | null }>
+  | EventEnvelope<'subscription.resumed', { stripeSubscriptionId: string | null }>
+  | EventEnvelope<'subscription.past_due', { stripeSubscriptionId: string | null }>
+  | EventEnvelope<'subscription.recovered', { stripeSubscriptionId: string | null }>
+  | EventEnvelope<'invoice.paid', { invoiceId: string; billingReason: string; amountMinor: number; currency: string }>
+  | EventEnvelope<'invoice.payment_failed', { invoiceId: string | null }>
+  | EventEnvelope<'credit.granted', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
+  | EventEnvelope<'credit.debited', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
+  | EventEnvelope<'credit.refunded', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
+  | EventEnvelope<'credit.expired', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
+  | EventEnvelope<'credit.auto_top_up', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
+  | EventEnvelope<'credit.threshold_crossed', { balanceAfter: number; threshold: number }>
+  | EventEnvelope<'order.paid', { orderId: string; channel: string; amountMinor: number; currency: string }>
+  | EventEnvelope<'order.fulfilled', { orderId: string }>
+  | EventEnvelope<'order.failed', { orderId: string }>
+  | EventEnvelope<'payment.refunded', { orderId: string | null; purchaseId: string | null; amountMinor: number; currency: string; refundId: string }>
+  | EventEnvelope<'dispute.updated', { orderId: string; status: string; disputeType: string }>
+  | EventEnvelope<'trial.started', { planId: string | null; endsAt: string | null }>
+  | EventEnvelope<'trial.converted', { planId: string | null; endsAt: string | null }>
+  | EventEnvelope<'trial.canceled', { planId: string | null; endsAt: string | null }>
+  | EventEnvelope<'voucher.created', { batchId: string | null; code: string | null }>
+  | EventEnvelope<'voucher.redeemed', { batchId: string | null; code: string | null }>
+  | EventEnvelope<'voucher.expired', { batchId: string | null; code: string | null }>
+
+export type PayvoraDomainEventInput = {
+  [T in PayvoraDomainEvent['type']]: Omit<Extract<PayvoraDomainEvent, { type: T }>, 'id' | 'occurredAt'> & { id?: string; occurredAt?: string }
+}[PayvoraDomainEvent['type']]
+
+export type PayvoraEventHandler = (event: PayvoraDomainEvent) => void | Promise<void>

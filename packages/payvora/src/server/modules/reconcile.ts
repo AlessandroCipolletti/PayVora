@@ -17,6 +17,8 @@ export async function runDoctor(host: ModuleHost, requiredVersion: number) {
   checks.push({ id: 'webhook_secret', ok: host.config.stripe.mode === 'fake' || Boolean(host.config.stripe.webhookSecret), level: host.config.stripe.webhookSecret || host.config.stripe.mode === 'fake' ? 'pass' : 'fail', code: host.config.stripe.webhookSecret ? undefined : 'WEBHOOK_SECRET_MISSING' })
   checks.push({ id: 'live_gate', ok: host.config.stripe.mode !== 'live' || host.config.liveAuthorized, level: host.config.stripe.mode === 'live' && !host.config.liveAuthorized ? 'fail' : 'pass', code: host.config.stripe.mode === 'live' && !host.config.liveAuthorized ? 'LIVE_MODE_NOT_AUTHORIZED' : undefined })
   checks.push({ id: 'channels', ok: true, level: 'pass', detail: host.config.stripe.channels.join(',') || 'none' })
+  const outbox = version >= requiredVersion ? await host.store.outboxCounts() : { pending: 0, dead: 0 }
+  checks.push({ id: 'outbox', ok: true, level: outbox.dead > 0 ? 'warn' : 'pass', detail: `pending ${outbox.pending}, dead ${outbox.dead}` })
   const mppWithoutProfile = host.config.stripe.channels.includes('mpp') && !host.config.stripe.businessProfileId
   checks.push({
     id: 'business_profile',
@@ -33,6 +35,7 @@ export async function runReconcile(host: ModuleHost, input: { dryRun: boolean } 
   const cutoff = new Date(host.config.now().getTime() - 15 * 60 * 1000).toISOString()
   const stale = await store.countStaleAttempts(cutoff)
   const outbox = await store.listPendingOutbox()
+  const deadLetters = await store.listDeadLetters({ limit: 50 })
   const due = await store.listAccountsDueDowngrade(nowIso(host.config.now()))
   const recoverable = await store.listAttemptsWithIntent(cutoff)
   const recovered = await host.recoverAttempts(recoverable, input.dryRun)
@@ -42,6 +45,7 @@ export async function runReconcile(host: ModuleHost, input: { dryRun: boolean } 
     ...recovered.findings,
     ...purchases.findings,
     ...outbox.map((row: { id: string; kind: string }) => ({ code: 'UNPUBLISHED_OUTBOX', detail: `${row.id} ${row.kind}` })),
+    ...deadLetters.items.map((row: { id: string; kind: string }) => ({ code: 'DEAD_LETTER_OUTBOX', detail: `${row.id} ${row.kind}` })),
     ...due.map((account) => ({ code: 'DUE_DOWNGRADE', detail: `${account.accountId} -> ${account.pendingDowngradePlanId}` })),
   ]
   const expiredAttempts = input.dryRun ? [] : await store.expireStaleAttempts(cutoff)

@@ -29,7 +29,7 @@ While that attempt is fresh, another pay call returns the same URL and does not 
 
 ## Fulfillment
 
-The `checkout.session.completed` webhook sets `paymentStatus` to `paid`, sets `orderStatus` to `paid`, and publishes `ORDER_PAID` once. A failed handler does not unpublish that event. A repeated webhook does not run fulfillment again.
+The `checkout.session.completed` webhook sets `paymentStatus` to `paid`, sets `orderStatus` to `paid`, and writes `order.paid` once. A failed handler does not remove that event. A repeated webhook does not run fulfillment again.
 
 Sync mode runs the handler immediately. `orderStatus` becomes `fulfilled` or `failed`.
 
