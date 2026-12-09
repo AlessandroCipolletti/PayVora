@@ -1,10 +1,10 @@
 import type { ModuleHost } from './modules/host.js'
-import { discountMinor, disputeBlocksRefund, ledgerResult, positive } from './modules/helpers.js'
+import { discountMinor, disputeBlocksRefund, positive } from './modules/helpers.js'
 import { createAccounts, createPortal } from './modules/accounts.js'
 import { createAdmin } from './modules/admin.js'
 import { createCatalog } from './modules/catalog.js'
 import { createCheckout } from './modules/checkout.js'
-import { createCredits } from './modules/credits.js'
+import { applyCreditMutation, createCredits } from './modules/credits.js'
 import { createDiscounts } from './modules/discounts.js'
 import { createDiscovery } from './modules/discovery.js'
 import { createDomainBus } from './modules/events.js'
@@ -39,7 +39,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 8
+export const REQUIRED_SCHEMA_VERSION = 9
 
 
 export class Payvora {
@@ -165,34 +165,8 @@ export class Payvora {
 
   credits = createCredits(this as unknown as ModuleHost)
 
-  private async mutateCredits(input: { accountId: string; amount: number; reason: string; idempotencyKey: string; direction: 'credit' | 'debit'; kind: string; metadata?: Record<string, unknown> }): Promise<{ balanceAfter: number; amount: number; idempotencyKey: string; replayed: boolean; kind: string }> {
-    const store = await this.use()
-    positive(input.amount)
-    return this.withEvents(() => store.transaction(async () => {
-      const existing = await store.getLedger(input.idempotencyKey)
-      if (existing) return ledgerResult(existing, true)
-      const ensured = input.direction === 'credit' ? await store.ensureAccount(input.accountId) : await store.getAccount(input.accountId)
-      if (!ensured) throw new PayvoraError('ACCOUNT_NOT_FOUND')
-      await store.lockAccount(ensured.accountId)
-      const account = (await store.getAccount(ensured.accountId)) ?? ensured
-      if (input.direction === 'debit' && input.kind === 'debit' && this.config.blockDebitWhenPastDue && account.status === 'past_due') {
-        throw new PayvoraError('SUBSCRIPTION_PAST_DUE')
-      }
-      if (input.direction === 'debit' && input.kind === 'debit' && this.config.blockDebitWhenPaused && accountPaused(account, this.config.now())) {
-        throw new PayvoraError('SUBSCRIPTION_PAUSED')
-      }
-      if (input.direction === 'debit' && account.creditsBalance < input.amount) throw new PayvoraError('INSUFFICIENT_CREDITS', { balance: account.creditsBalance, amount: input.amount })
-      const balanceAfter = input.direction === 'debit' ? account.creditsBalance - input.amount : account.creditsBalance + input.amount
-      await store.updateAccount(account.accountId, { creditsBalance: balanceAfter })
-      const row = await store.insertLedger({ accountId: account.accountId, kind: input.kind, amount: input.amount, balanceAfter, idempotencyKey: input.idempotencyKey, reason: input.reason, metadata: input.metadata })
-      await this.recordEvent({
-        type: creditEventType(input.kind),
-        accountId: account.accountId,
-        correlationId: input.idempotencyKey,
-        data: { amount: input.amount, balanceAfter, reason: input.reason, idempotencyKey: input.idempotencyKey },
-      })
-      return ledgerResult(row, false)
-    }))
+  private async mutateCredits(input: { accountId: string; amount: number; reason: string; idempotencyKey: string; direction: 'credit' | 'debit'; kind: string; metadata?: Record<string, unknown>; originalDebitKey?: string }): Promise<{ balanceAfter: number; amount: number; idempotencyKey: string; replayed: boolean; kind: string }> {
+    return applyCreditMutation(this as unknown as ModuleHost, input)
   }
 
   checkout = createCheckout(this as unknown as ModuleHost)
@@ -854,7 +828,7 @@ export class Payvora {
       if (account.creditsBalance > 0) {
         await this.mutateCredits({ accountId, amount: account.creditsBalance, reason: 'subscription_ended', idempotencyKey: `sub-end:${subscription.id}:${eventId}`, direction: 'debit', kind: 'expire' })
       }
-      await store.updateAccount(accountId, { status: 'canceled', stripeSubscriptionId: null, planId: null, billingInterval: null, cancelAtPeriodEnd: false, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null, creditsBalance: 0 })
+      await store.updateAccount(accountId, { status: 'canceled', stripeSubscriptionId: null, planId: null, billingInterval: null, cancelAtPeriodEnd: false, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
       await store.audit({ accountId, action: 'subscription_ended_credits_zeroed', payload: { subscriptionId: subscription.id } })
       await this.recordEvent({
         type: 'subscription.canceled',
@@ -1267,7 +1241,7 @@ export class Payvora {
     const account = await store.getAccount(accountId)
     if (!account) return null
     const pending = account.pendingDowngradePlanId ? await store.getPlan(account.pendingDowngradePlanId) : null
-    return { ...account, pendingDowngradePlanName: pending?.name ?? null }
+    return { ...account, pendingDowngradePlanName: pending?.name ?? null, credits: await this.credits.getBalance(accountId) }
   }
 
   static async fromEnv(env: NodeJS.ProcessEnv = process.env, deps?: PayvoraDeps): Promise<Payvora> {
@@ -1283,20 +1257,6 @@ export class Payvora {
   }
 }
 
-
-function accountPaused(account: { pauseStartsAt: string | null; pauseEndsAt: string | null }, now: Date): boolean {
-  if (!account.pauseStartsAt || !account.pauseEndsAt) return false
-  const time = now.getTime()
-  return time >= Date.parse(account.pauseStartsAt) && time < Date.parse(account.pauseEndsAt)
-}
-
-function creditEventType(kind: string): 'credit.granted' | 'credit.debited' | 'credit.refunded' | 'credit.expired' | 'credit.auto_top_up' {
-  if (kind === 'debit') return 'credit.debited'
-  if (kind === 'refund') return 'credit.refunded'
-  if (kind === 'expire') return 'credit.expired'
-  if (kind === 'topup') return 'credit.auto_top_up'
-  return 'credit.granted'
-}
 
 function buildOpenApi() {
   const paths: Record<string, Record<string, unknown>> = {}
@@ -1364,7 +1324,13 @@ export const HTTP_ROUTES = [
   { method: 'POST', path: '/v1/orders/{orderId}/refund-request', auth: 'order', summary: 'Request a refund' },
   { method: 'POST', path: '/v1/orders/{orderId}/cancel', auth: 'order', summary: 'Cancel an unpaid order' },
   { method: 'GET', path: '/v1/orders/{orderId}/receipt', auth: 'order', summary: 'Order receipt' },
+  { method: 'GET', path: '/v1/accounts/{accountId}/credits/balance', auth: 'owner', summary: 'Credit balance by bucket' },
+  { method: 'GET', path: '/v1/accounts/{accountId}/credits/ledger', auth: 'owner', summary: 'Credit ledger history' },
+  { method: 'PUT', path: '/v1/accounts/{accountId}/spending-limit', auth: 'owner', summary: 'Set a credit spending limit' },
+  { method: 'GET', path: '/v1/accounts/{accountId}/spending-limit', auth: 'owner', summary: 'Read credit spending limit usage' },
+  { method: 'POST', path: '/v1/accounts/{accountId}/purchases/credit-package/off-session', auth: 'owner', summary: 'Buy a credit package off session' },
   { method: 'POST', path: '/v1/accounts/{accountId}/purchases/credit-package', auth: 'owner', summary: 'Buy a credit package' },
+  { method: 'GET', path: '/v1/admin/accounts/{accountId}/credits/ledger', auth: 'admin', summary: 'Admin credit ledger history' },
   { method: 'POST', path: '/v1/accounts/{accountId}/purchases/subscription', auth: 'owner', summary: 'Start a subscription' },
   { method: 'POST', path: '/v1/admin/refunds', auth: 'admin', summary: 'Refund an order or purchase' },
   { method: 'POST', path: '/v1/admin/catalog/plans', auth: 'admin', summary: 'Create or update a plan' },

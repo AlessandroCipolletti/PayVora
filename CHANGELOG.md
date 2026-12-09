@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Credit lots
+
+Schema 9 stores credit lots and usage milestones. Debits spend rollover, then plan credits, then promo and trial, then top-ups. Unused plan credits follow the plan rollover policy on renewal, upgrade, downgrade, and early renewal. Cancel expires plan and rollover credits and freezes paid top-ups until the next subscription. Hosts can read a balance breakdown, page the ledger, set a spending cap, and buy a credit pack on the saved card with Checkout as the fallback.
+
 ### Subscription lifecycle
 
 Schema 8 stores pause windows, cancel reasons, save-offer cooldowns, and upgrade attempts. Hosts can cancel, reactivate, pause a cycle, resume with payment, preview a change, switch month and year on the same plan, renew early, and grant a save offer. Upgrades keep the subscription currency, choose a proration mode, and return a 3DS action without marking the account past due. Portal sessions can restrict self-serve cancel. Past-due webhooks are re-read from Stripe before a debit is blocked. A replaced subscription is canceled without wiping the new one.

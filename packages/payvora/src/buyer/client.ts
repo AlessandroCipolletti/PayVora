@@ -28,6 +28,7 @@ export function createBuyer(options: BuyerOptions) {
     listOneTimePrices: () => call('GET', '/v1/one-time-prices'),
     cancel: (orderId: string, accessToken: string) => call('POST', `/v1/orders/${orderId}/cancel`, {}, { authorization: `Bearer ${accessToken}` }),
     receipt: (orderId: string, accessToken: string) => call('GET', `/v1/orders/${orderId}/receipt`, undefined, { authorization: `Bearer ${accessToken}` }),
+    getAccount: (accountId: string, accountToken: string) => call('GET', `/v1/accounts/${encodeURIComponent(accountId)}`, undefined, { authorization: `Bearer ${accountToken}` }),
     payCreditPackage: (accountId: string, accountToken: string, input: Record<string, unknown>, idempotencyKey: string) =>
       call('POST', `/v1/accounts/${encodeURIComponent(accountId)}/purchases/credit-package`, input, { authorization: `Bearer ${accountToken}`, 'idempotency-key': idempotencyKey }),
     paySubscription: (accountId: string, accountToken: string, input: Record<string, unknown>, idempotencyKey: string) =>

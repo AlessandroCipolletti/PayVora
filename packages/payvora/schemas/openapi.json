@@ -619,6 +619,22 @@
         }
       }
     },
+    "/v1/accounts/{accountId}/credits/balance": {
+      "get": { "summary": "Credit balance by bucket", "operationId": "get_v1_accounts_accountId_credits_balance", "tags": ["owner"], "responses": { "200": { "description": "Credit balance by bucket" } } }
+    },
+    "/v1/accounts/{accountId}/credits/ledger": {
+      "get": { "summary": "Credit ledger history", "operationId": "get_v1_accounts_accountId_credits_ledger", "tags": ["owner"], "responses": { "200": { "description": "Credit ledger history" } } }
+    },
+    "/v1/accounts/{accountId}/spending-limit": {
+      "put": { "summary": "Set a credit spending limit", "operationId": "put_v1_accounts_accountId_spending_limit", "tags": ["owner"], "responses": { "200": { "description": "Set a credit spending limit" } } },
+      "get": { "summary": "Read credit spending limit usage", "operationId": "get_v1_accounts_accountId_spending_limit", "tags": ["owner"], "responses": { "200": { "description": "Read credit spending limit usage" } } }
+    },
+    "/v1/accounts/{accountId}/purchases/credit-package/off-session": {
+      "post": { "summary": "Buy a credit package off session", "operationId": "post_v1_accounts_accountId_purchases_credit_package_off_session", "tags": ["owner"], "responses": { "200": { "description": "Buy a credit package off session" } } }
+    },
+    "/v1/admin/accounts/{accountId}/credits/ledger": {
+      "get": { "summary": "Admin credit ledger history", "operationId": "get_v1_admin_accounts_accountId_credits_ledger", "tags": ["admin"], "responses": { "200": { "description": "Admin credit ledger history" } } }
+    },
     "/v1/accounts/{accountId}/purchases/credit-package": {
       "post": {
         "summary": "Buy a credit package",

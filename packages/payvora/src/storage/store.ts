@@ -18,6 +18,7 @@ export interface PlanRow {
   topUpPackAmountCents: number | null
   stripeTopUpPriceId: string | null
   topUpSyncedAmountCents: number | null
+  rolloverPolicy: { enabled: boolean; maxRolloverCredits?: number | null; expiresAfterPeriods?: number | null } | null
   createdAt: string
   updatedAt: string
 }
@@ -87,6 +88,24 @@ export interface AccountRow {
   pauseEndsAt: string | null
   lastPauseUsedAt: string | null
   lastSaveOfferAt: string | null
+  spendingLimitCredits: number | null
+  spendingLimitPeriod: string | null
+}
+
+export type CreditBucket = 'rollover' | 'plan' | 'promo' | 'topup' | 'trial'
+
+export interface CreditLotRow {
+  id: string
+  accountId: string
+  bucket: CreditBucket
+  initialAmount: number
+  remainingAmount: number
+  expiresAt: string | null
+  frozen: boolean
+  sourceType: string | null
+  sourceId: string | null
+  createdAt: string
+  updatedAt: string
 }
 
 export interface ListQuery {
@@ -222,6 +241,7 @@ function mapPlan(row: any): PlanRow {
     topUpPackAmountCents: row.top_up_pack_amount_cents == null ? null : Number(row.top_up_pack_amount_cents),
     stripeTopUpPriceId: row.stripe_top_up_price_id,
     topUpSyncedAmountCents: row.top_up_synced_amount_cents == null ? null : Number(row.top_up_synced_amount_cents),
+    rolloverPolicy: parseRollover(row.rollover_policy_json),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -299,6 +319,35 @@ function mapAccount(row: any): AccountRow {
     pauseEndsAt: row.pause_ends_at ?? null,
     lastPauseUsedAt: row.last_pause_used_at ?? null,
     lastSaveOfferAt: row.last_save_offer_at ?? null,
+    spendingLimitCredits: row.spending_limit_credits == null ? null : Number(row.spending_limit_credits),
+    spendingLimitPeriod: row.spending_limit_period ?? null,
+  }
+}
+
+function parseRollover(value: unknown): PlanRow['rolloverPolicy'] {
+  if (!value || typeof value !== 'string') return null
+  try {
+    const parsed = JSON.parse(value) as PlanRow['rolloverPolicy']
+    if (!parsed || typeof parsed.enabled !== 'boolean') return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function mapLot(row: any): CreditLotRow {
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    bucket: row.bucket,
+    initialAmount: Number(row.initial_amount),
+    remainingAmount: Number(row.remaining_amount),
+    expiresAt: row.expires_at ?? null,
+    frozen: bit(row.frozen),
+    sourceType: row.source_type ?? null,
+    sourceId: row.source_id ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   }
 }
 
@@ -449,6 +498,23 @@ export class PayvoraStore {
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [8, this.iso()])
       version = 8
     }
+    if (version < 9) {
+      await this.addColumn('payvora_plans', 'rollover_policy_json', 'TEXT')
+      await this.addColumn('payvora_accounts', 'spending_limit_credits', 'INTEGER')
+      await this.addColumn('payvora_accounts', 'spending_limit_period', 'TEXT')
+      const balances = await this.db.all<{ account_id: string; credits_balance: number }>('SELECT account_id, credits_balance FROM payvora_accounts WHERE credits_balance > 0')
+      for (const row of balances) {
+        const existing = await this.db.get('SELECT id FROM payvora_credit_lots WHERE account_id=? LIMIT 1', [row.account_id])
+        if (existing) continue
+        const ts = this.iso()
+        await this.db.run(
+          `INSERT INTO payvora_credit_lots (id, account_id, bucket, initial_amount, remaining_amount, frozen, source_type, created_at, updated_at) VALUES (?, ?, 'plan', ?, ?, 0, 'backfill', ?, ?)`,
+          [createId('lot'), row.account_id, Number(row.credits_balance), Number(row.credits_balance), ts, ts],
+        )
+      }
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [9, this.iso()])
+      version = 9
+    }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
     this.migrated = true
@@ -495,7 +561,7 @@ export class PayvoraStore {
     }
   }
 
-  async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'createdAt' | 'updatedAt'> & { id?: string }): Promise<PlanRow> {
+  async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy'] }): Promise<PlanRow> {
     const existing = await this.db.get<any>('SELECT * FROM payvora_plans WHERE slug = ?', [input.slug])
     const ts = this.iso()
     if (!existing) {
@@ -515,6 +581,9 @@ export class PayvoraStore {
           top_up_pack_credits=?, top_up_pack_amount_cents=?, updated_at=? WHERE id=?`,
         [input.name, input.creditsPerPeriod, input.displayOrder, input.isActive ? 1 : 0, input.currency, input.fullMonthlyListAmountCents, input.discountedMonthlyAmountCents, input.annualDisplayMonthlyAmountCents, input.topUpPackCredits, input.topUpPackAmountCents, ts, existing.id],
       )
+    }
+    if (input.rolloverPolicy !== undefined) {
+      await this.db.run('UPDATE payvora_plans SET rollover_policy_json=?, updated_at=? WHERE id=?', [input.rolloverPolicy ? JSON.stringify(input.rolloverPolicy) : null, this.iso(), (await this.getPlanBySlug(input.slug))!.id])
     }
     const plan = (await this.getPlanBySlug(input.slug))!
     await this.upsertPriceRow(plan.id, plan.currency, 'month', plan.discountedMonthlyAmountCents, plan.fullMonthlyListAmountCents)
@@ -604,6 +673,112 @@ export class PayvoraStore {
 
   async listUpgradeAttempts(accountId: string): Promise<any[]> {
     return this.db.all(`SELECT * FROM payvora_upgrade_attempts WHERE account_id=? ORDER BY created_at`, [accountId])
+  }
+
+  async listCreditLots(accountId: string): Promise<CreditLotRow[]> {
+    const rows = await this.db.all<any>('SELECT * FROM payvora_credit_lots WHERE account_id=? ORDER BY created_at, id', [accountId])
+    return rows.map(mapLot)
+  }
+
+  async insertCreditLot(input: { accountId: string; bucket: CreditBucket; amount: number; expiresAt?: string | null; frozen?: boolean; sourceType?: string | null; sourceId?: string | null }): Promise<CreditLotRow> {
+    const id = createId('lot')
+    const ts = this.iso()
+    await this.db.run(
+      `INSERT INTO payvora_credit_lots (id, account_id, bucket, initial_amount, remaining_amount, expires_at, frozen, source_type, source_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.accountId, input.bucket, input.amount, input.amount, input.expiresAt ?? null, input.frozen ? 1 : 0, input.sourceType ?? null, input.sourceId ?? null, ts, ts],
+    )
+    return (await this.listCreditLots(input.accountId)).find((lot) => lot.id === id)!
+  }
+
+  async updateCreditLot(id: string, patch: { remainingAmount?: number; frozen?: boolean }): Promise<void> {
+    if (patch.remainingAmount !== undefined) await this.db.run('UPDATE payvora_credit_lots SET remaining_amount=?, updated_at=? WHERE id=?', [patch.remainingAmount, this.iso(), id])
+    if (patch.frozen !== undefined) await this.db.run('UPDATE payvora_credit_lots SET frozen=?, updated_at=? WHERE id=?', [patch.frozen ? 1 : 0, this.iso(), id])
+  }
+
+  async unfreezeCreditLots(accountId: string): Promise<void> {
+    await this.db.run('UPDATE payvora_credit_lots SET frozen=0, updated_at=? WHERE account_id=? AND frozen=1', [this.iso(), accountId])
+  }
+
+  async refreshCreditBalance(accountId: string, nowIsoValue: string): Promise<number> {
+    const lots = await this.listCreditLots(accountId)
+    const available = lots.reduce((sum, lot) => sum + (lot.frozen || lot.remainingAmount <= 0 || (lot.expiresAt && lot.expiresAt <= nowIsoValue) ? 0 : lot.remainingAmount), 0)
+    await this.updateAccount(accountId, { creditsBalance: available })
+    return available
+  }
+
+  async sumDebitsSince(accountId: string, fromIso: string): Promise<number> {
+    const row = await this.db.get<{ total: number | string | null }>('SELECT COALESCE(SUM(amount), 0) AS total FROM payvora_credit_ledger WHERE account_id=? AND kind=? AND created_at>=?', [accountId, 'debit', fromIso])
+    return Number(row?.total ?? 0)
+  }
+
+  async insertCreditMilestone(accountId: string, periodEnd: string, thresholdPercent: number, crossedAt: string): Promise<boolean> {
+    try {
+      await this.db.run(
+        'INSERT INTO payvora_credit_milestones (account_id, period_end, threshold_percent, crossed_at) VALUES (?, ?, ?, ?)',
+        [accountId, periodEnd, thresholdPercent, crossedAt],
+      )
+      return true
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (/unique|duplicate/i.test(message)) return false
+      throw error
+    }
+  }
+
+  async listDueCreditLots(nowIsoValue: string): Promise<CreditLotRow[]> {
+    const rows = await this.db.all<any>(
+      'SELECT * FROM payvora_credit_lots WHERE remaining_amount > 0 AND frozen = 0 AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, id',
+      [nowIsoValue],
+    )
+    return rows.map(mapLot)
+  }
+
+  async listLedger(query: { accountId: string; kind?: string; bucket?: string; from?: string; to?: string; sourceType?: string; cursor?: string; limit?: number }): Promise<Page<LedgerRow>> {
+    const limit = clampLimit(query.limit)
+    const cursor = decodeCursor(query.cursor)
+    const bucket = query.bucket ? `"${query.bucket}"` : null
+    const source = query.sourceType ? `"sourceType":"${query.sourceType}"` : null
+    const rows = await this.db.all<any>(
+      `SELECT * FROM payvora_credit_ledger
+       WHERE account_id = ?
+         AND (? IS NULL OR kind = ?)
+         AND (? IS NULL OR instr(COALESCE(metadata_json, ''), ?) > 0)
+         AND (? IS NULL OR instr(COALESCE(metadata_json, ''), ?) > 0)
+         AND (? IS NULL OR created_at >= ?)
+         AND (? IS NULL OR created_at <= ?)
+         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
+       ORDER BY created_at DESC, id DESC
+       LIMIT ?`,
+      [
+        query.accountId,
+        query.kind ?? null,
+        query.kind ?? null,
+        bucket,
+        bucket,
+        source,
+        source,
+        query.from ?? null,
+        query.from ?? null,
+        query.to ?? null,
+        query.to ?? null,
+        cursor?.createdAt ?? null,
+        cursor?.createdAt ?? null,
+        cursor?.createdAt ?? null,
+        cursor?.id ?? null,
+        limit + 1,
+      ],
+    )
+    return page(rows, limit, (row) => ({
+      id: row.id,
+      accountId: row.account_id,
+      kind: row.kind,
+      amount: Number(row.amount),
+      balanceAfter: Number(row.balance_after),
+      idempotencyKey: row.idempotency_key,
+      reason: row.reason,
+      metadata: row.metadata_json ? JSON.parse(row.metadata_json) : null,
+      createdAt: row.created_at,
+    }), (row) => row.id)
   }
 
   async listPrices(planId: string): Promise<PriceRow[]> {
@@ -734,6 +909,8 @@ export class PayvoraStore {
       pauseEndsAt: 'pause_ends_at',
       lastPauseUsedAt: 'last_pause_used_at',
       lastSaveOfferAt: 'last_save_offer_at',
+      spendingLimitCredits: 'spending_limit_credits',
+      spendingLimitPeriod: 'spending_limit_period',
     }
     const sets: string[] = []
     const values: unknown[] = []

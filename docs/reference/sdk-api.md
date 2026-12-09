@@ -43,6 +43,8 @@ import { createPayvoraHandler } from 'payvora/http'
 
 `portal.createSession` accepts `returnUrl` plus `configurationId` or `features` (`allowCancel`, `allowPlanSwitch`, `allowPaymentMethodUpdate`, `allowInvoiceHistory`, `allowCustomerUpdate`). `subscriptions.change`, `previewChange`, `cancel`, `reactivate`, `pause`, `resume`, `renewEarly`, `grantSaveOffer`, `cancelScheduledDowngrade`, `applyDueDowngrades`. `change` accepts `currency` and `prorationMode` (`none`, `stripe_proration`, `unspent_credit_coupon`). A same-plan month/year switch is allowed. An upgrade that needs 3DS returns `requires_action` and does not mark the account past due.
 
+`credits.tryDebit`, `grant`, and `refund` keep their existing arguments. `refund` accepts `originalDebitKey` to put credits back on the lots that were spent. `getBalance` returns available, frozen, and per-bucket totals. `listLedger` pages the history. `expireDueLots` closes lots whose expiry has passed. A plan `rolloverPolicy` decides how unused plan credits carry into the next renewal, upgrade, downgrade, or early renewal. `accounts.setSpendingLimit` and `getSpendingLimitUsage` cap debits for a UTC day, week, or month. `purchases.buyCreditPackageOffSession` charges the saved card and falls back to Checkout. Account status includes the credit breakdown.
+
 `admin.listAccounts`, `listPayments`, `listAudit`, `grantCredits`, `refund`. `listPayments` can filter on `planId`, `packageId`, and `oneTimePriceId`.
 
 `registerService` / `defineService`. `services.list`, `services.get`. `fulfillment.runOnce` claims one async job in the current process. The CLI worker loads handlers from `--register` before it claims.

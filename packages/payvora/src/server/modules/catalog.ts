@@ -17,6 +17,7 @@ export function createCatalog(host: ModuleHost) {
       isActive?: boolean
       topUpPackCredits?: number
       topUpPackAmountCents?: number | null
+      rolloverPolicy?: { enabled: boolean; maxRolloverCredits?: number | null; expiresAfterPeriods?: number | null } | null
     }): Promise<PlanRow> => {
       const store = await host.use()
       nonNegative(input.creditsPerPeriod)
@@ -36,6 +37,7 @@ export function createCatalog(host: ModuleHost) {
         isActive: input.isActive ?? true,
         topUpPackCredits: input.topUpPackCredits ?? 1000,
         topUpPackAmountCents: input.topUpPackAmountCents ?? null,
+        rolloverPolicy: input.rolloverPolicy,
       })
     },
     listPlans: async () => (await host.use()).listPlans(),

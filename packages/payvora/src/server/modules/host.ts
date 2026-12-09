@@ -8,13 +8,16 @@ export interface ModuleHost {
     quoteTtlSeconds: number
     liveAuthorized: boolean
     verifiedChannels: string[]
+    blockDebitWhenPastDue: boolean
+    blockDebitWhenPaused: boolean
+    creditThresholdPercents: number[]
     webhookVerifier?: (input: { rawBody: string; signature: string; secret?: string; nowMs: number }) => void | Promise<void>
     stripe: { secretKey?: string; webhookSecret?: string; businessProfileId?: string; mode: string; channels: string[] }
   }
   stripe: StripePort | null
   catalog: { syncPlan(id: string): Promise<{ id?: string } | null | undefined>; syncCreditPackage(id: string): Promise<{ id?: string } | null | undefined>; syncOneTimePrice(id: string): Promise<{ id?: string } | null | undefined>; listPublicPlans(): Promise<any[]>; listCreditPackages(publicOnly?: boolean): Promise<any[]>; listOneTimePrices(publicOnly?: boolean): Promise<any[]> }
   services: { list(): Promise<any[]> }
-  credits: { grant(input: any): Promise<any> }
+  credits: { grant(input: any): Promise<any>; rollPlanLots(accountId: string): Promise<any>; expireDueLots(): Promise<{ expired: number }> }
   checkout: { createSubscription(input: any): Promise<any>; createCreditPackage(input: any): Promise<any>; createOneTime(input: any): Promise<any> }
   discounts: { validate(input: any): Promise<any> }
   webhooks: { handleEvent(event: any): Promise<any> }

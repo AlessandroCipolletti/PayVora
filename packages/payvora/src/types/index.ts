@@ -32,7 +32,7 @@ export type PayvoraDomainEvent =
   | EventEnvelope<'credit.refunded', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
   | EventEnvelope<'credit.expired', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
   | EventEnvelope<'credit.auto_top_up', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
-  | EventEnvelope<'credit.threshold_crossed', { balanceAfter: number; threshold: number }>
+  | EventEnvelope<'credit.threshold_crossed', { balanceAfter: number; threshold: number; periodEnd: string }>
   | EventEnvelope<'order.paid', { orderId: string; channel: string; amountMinor: number; currency: string }>
   | EventEnvelope<'order.fulfilled', { orderId: string }>
   | EventEnvelope<'order.failed', { orderId: string }>

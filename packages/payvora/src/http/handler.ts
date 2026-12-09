@@ -119,6 +119,28 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
     if (transfer.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
     return json(await payvora.accounts.transferOwnership({ accountId: transfer.accountId, email: body.email, name: body.name, metadata: body.metadata }))
   }
+  const creditBalance = match(path, '/v1/accounts/:accountId/credits/balance')
+  if (method === 'GET' && creditBalance) {
+    if (creditBalance.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    return json(await payvora.credits.getBalance(creditBalance.accountId))
+  }
+  const creditLedger = match(path, '/v1/accounts/:accountId/credits/ledger')
+  if (method === 'GET' && creditLedger) {
+    if (creditLedger.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    const params = new URL(request.url).searchParams
+    return json(await payvora.credits.listLedger({ accountId: creditLedger.accountId, kind: params.get('kind') ?? undefined, bucket: params.get('bucket') ?? undefined, from: params.get('from') ?? undefined, to: params.get('to') ?? undefined, sourceType: params.get('sourceType') ?? undefined, cursor: params.get('cursor') ?? undefined, limit: params.get('limit') ? Number(params.get('limit')) : undefined }))
+  }
+  const spendingLimit = match(path, '/v1/accounts/:accountId/spending-limit')
+  if (spendingLimit && spendingLimit.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+  if (method === 'PUT' && spendingLimit) return json(await payvora.accounts.setSpendingLimit({ accountId: spendingLimit.accountId, credits: body.credits ?? null, period: body.period }))
+  if (method === 'GET' && spendingLimit) return json(await payvora.accounts.getSpendingLimitUsage(spendingLimit.accountId))
+  const offSessionPack = match(path, '/v1/accounts/:accountId/purchases/credit-package/off-session')
+  if (method === 'POST' && offSessionPack) {
+    if (offSessionPack.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    const idempotencyKey = request.headers.get('idempotency-key') ?? body.idempotencyKey
+    if (!idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'Idempotency-Key' })
+    return json(await payvora.purchases.buyCreditPackageOffSession({ ...body, accountId: principal.accountId, idempotencyKey }))
+  }
   const packPurchase = match(path, '/v1/accounts/:accountId/purchases/credit-package')
   if (method === 'POST' && packPurchase) {
     if (packPurchase.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
@@ -170,6 +192,11 @@ async function adminRoute(options: PayvoraHandlerOptions, request: Request, path
     return json(await payvora.admin.listPayments({ ...page, accountId: params.get('accountId') ?? undefined, planId: params.get('planId') ?? undefined, packageId: params.get('packageId') ?? undefined, oneTimePriceId: params.get('oneTimePriceId') ?? undefined, type: params.get('type') ?? undefined, from: params.get('from') ?? undefined, to: params.get('to') ?? undefined }))
   }
   if (method === 'GET' && path === '/v1/admin/audit') return json(await payvora.admin.listAudit({ ...page, accountId: new URL(request.url).searchParams.get('accountId') ?? undefined }))
+  const adminLedger = match(path, '/v1/admin/accounts/:accountId/credits/ledger')
+  if (method === 'GET' && adminLedger) {
+    const params = new URL(request.url).searchParams
+    return json(await payvora.credits.listLedger({ accountId: adminLedger.accountId, kind: params.get('kind') ?? undefined, bucket: params.get('bucket') ?? undefined, from: params.get('from') ?? undefined, to: params.get('to') ?? undefined, sourceType: params.get('sourceType') ?? undefined, cursor: params.get('cursor') ?? undefined, limit: params.get('limit') ? Number(params.get('limit')) : undefined }))
+  }
   if (method === 'GET' && path === '/v1/admin/outbox/dead-letters') return json(await payvora.outbox.listDeadLetters(page))
   const replay = match(path, '/v1/admin/outbox/:id/replay')
   if (method === 'POST' && replay) return json(await payvora.outbox.replay(replay.id))

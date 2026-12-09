@@ -22,6 +22,7 @@ export interface PayvoraConfigInput {
   lock?: LockAdapter
   blockDebitWhenPastDue?: boolean
   blockDebitWhenPaused?: boolean
+  creditThresholdPercents?: number[]
   webhookVerifier?: WebhookVerifier
   stripe?: {
     secretKey?: string
@@ -45,6 +46,7 @@ export interface ResolvedConfig {
   lock?: LockAdapter
   blockDebitWhenPastDue: boolean
   blockDebitWhenPaused: boolean
+  creditThresholdPercents: number[]
   webhookVerifier?: WebhookVerifier
   stripe: {
     secretKey?: string
@@ -87,6 +89,7 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
     lock: input.lock,
     blockDebitWhenPastDue: input.blockDebitWhenPastDue ?? true,
     blockDebitWhenPaused: input.blockDebitWhenPaused ?? true,
+    creditThresholdPercents: (input.creditThresholdPercents ?? [70, 80, 90, 100]).filter((value) => Number.isSafeInteger(value) && value > 0 && value <= 100),
     webhookVerifier: input.webhookVerifier,
     stripe: {
       secretKey: input.stripe?.secretKey,

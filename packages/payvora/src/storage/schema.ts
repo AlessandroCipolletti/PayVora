@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS payvora_plans (
   top_up_pack_amount_cents INTEGER,
   stripe_top_up_price_id TEXT,
   top_up_synced_amount_cents INTEGER,
+  rollover_policy_json TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -93,6 +94,8 @@ CREATE TABLE IF NOT EXISTS payvora_accounts (
   pause_ends_at TEXT,
   last_pause_used_at TEXT,
   last_save_offer_at TEXT,
+  spending_limit_credits INTEGER,
+  spending_limit_period TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -106,6 +109,26 @@ CREATE TABLE IF NOT EXISTS payvora_upgrade_attempts (
   failure_code TEXT,
   resolved_at TEXT,
   created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_credit_lots (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  bucket TEXT NOT NULL,
+  initial_amount INTEGER NOT NULL,
+  remaining_amount INTEGER NOT NULL,
+  expires_at TEXT,
+  frozen INTEGER NOT NULL DEFAULT 0,
+  source_type TEXT,
+  source_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_credit_milestones (
+  account_id TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  threshold_percent INTEGER NOT NULL,
+  crossed_at TEXT NOT NULL,
+  UNIQUE(account_id, period_end, threshold_percent)
 );
 CREATE TABLE IF NOT EXISTS payvora_credit_ledger (
   id TEXT PRIMARY KEY,
@@ -351,6 +374,7 @@ CREATE TABLE IF NOT EXISTS payvora_purchases (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_payvora_ledger_account ON payvora_credit_ledger(account_id);
+CREATE INDEX IF NOT EXISTS idx_payvora_lots_account ON payvora_credit_lots(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_account ON payvora_purchases(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_intent ON payvora_purchases(stripe_payment_intent_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_attempts_order ON payvora_payment_attempts(order_id);

@@ -15,7 +15,7 @@ const TOPICS: Record<string, string> = {
   checkout: 'Sync a plan, then call checkout.createSubscription or POST /v1/checkout/subscription. Treat the browser return URL as untrusted. Credits are granted from the signed webhook checkout.session.completed.',
   mpp: 'MPP is a Stripe charge challenge on POST /v1/orders/{id}/pay/mpp. A missing credential returns 402 and WWW-Authenticate. One open challenge is reused. An expired challenge is replaced on the next 402; a credential for it returns TOKEN_EXPIRED. Retry a pending confirm on the same challenge. Retry payment with Authorization: Payment. Live enablement requires a Stripe business profile and PAYVORA_LIVE_AUTHORIZED=true. Crypto modes are not supported. MCP does not accept the credential.',
   spt: 'POST /v1/orders/{id}/pay/spt with a merchant-scoped shared payment token. One PaymentIntent is confirmed under the order lock. A pending confirm is retried with the attempt idempotency key. Reconcile does not expire an attempt that already has a PaymentIntent. Payvora does not collect card numbers. The token is not accepted by MCP.',
-  credits: 'Plans include creditsPerPeriod. tryDebit spends them. tryDebitWithAutoTopUp buys whole top-up packs when the plan has a synced top-up price and the subscription is renewing.',
+  credits: 'Plans include creditsPerPeriod. Credits live in rollover, plan, promo, trial, and top-up lots. tryDebit spends the soonest rollover, then plan, then promo and trial, then top-ups. tryDebitWithAutoTopUp buys whole packs in the subscription currency. Paid top-ups stay frozen after cancel and return when the account subscribes again. getBalance and listLedger read the breakdown. A spending limit rejects a debit that would pass the day, week, or month cap.',
   discounts: 'Admin upsert/sync/deactivate discount codes. Validate before Checkout. once_per_user requires userId. Subscription Checkout always collects a payment method. Redemptions are idempotent per Stripe checkout session.',
   orders: 'quotes.create freezes a guest price. orders.create returns an access token once. Checkout, SPT, and MPP share one open attempt. reconcile --apply expires attempting rows older than 15 minutes that have no PaymentIntent, and expires the Stripe Checkout Session. A processing attempt with a PaymentIntent is retrieved from Stripe: succeeded settles the order, a terminal failure releases the channel, and a still-processing intent is reported. order.paid is written when the order is paid. Async hosts call fulfillment.runOnce. The result is readable only after fulfillment succeeds.',
   subscriptions: 'Owner portal creates a Stripe Customer Portal session. Pass configurationId or features to limit cancel, plan changes, payment methods, invoices, and customer edits. subscriptions.change upgrades immediately or schedules a downgrade. previewChange quotes the invoice. cancel, reactivate, pause, resume, and renewEarly cover the lifecycle. grantSaveOffer grants retention credits with a cooldown. Reconcile --apply lands due downgrades.',
@@ -380,6 +380,7 @@ export async function workerCommand(env: NodeJS.ProcessEnv = process.env, option
     if (options.once) {
       const fulfillment = await payvora.fulfillment.runOnce()
       await payvora.outbox.processBatch()
+      await payvora.credits.expireDueLots()
       return fulfillment
     }
     let running = true
@@ -389,6 +390,7 @@ export async function workerCommand(env: NodeJS.ProcessEnv = process.env, option
     while (running) {
       const result = await payvora.fulfillment.runOnce()
       const outbox = await payvora.outbox.processBatch()
+      await payvora.credits.expireDueLots()
       if (!running) return { ok: true, stopped: true, last: result }
       if (!result.processed && outbox.claimed === 0) await new Promise((resolve) => setTimeout(resolve, options.intervalMs ?? 1000))
     }

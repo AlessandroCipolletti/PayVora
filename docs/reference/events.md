@@ -44,12 +44,13 @@ Billing changes write a typed `PayvoraDomainEvent` in the same database transact
 | `invoice.payment_failed` | Stripe reports a failed invoice |
 | `credit.granted`, `credit.debited`, `credit.refunded`, `credit.expired` | The credit ledger changes |
 | `credit.auto_top_up` | An automatic top-up pack is granted |
+| `credit.threshold_crossed` | Usage crosses a configured percent of the period allowance |
 | `order.paid` | A guest order is paid. One row per order |
 | `order.fulfilled`, `order.failed` | Fulfillment succeeds or fails |
 | `payment.refunded` | An order or purchase refund is recorded |
 | `dispute.updated` | A dispute status changes |
 
-`credit.threshold_crossed`, `trial.*`, and `voucher.*` are reserved types. Current flows do not emit them.
+`trial.*` and `voucher.*` are reserved types. Current flows do not emit them.
 
 A listener that throws does not undo the billing change. The row stays pending, `attempts` increases, and `next_attempt_at` moves out by exponential backoff, capped at one hour. After `max_attempts` (8) the row becomes `dead_letter`. `outbox.processBatch({ limit, leaseMs })` claims due rows, runs listeners, and publishes or retries them. `outbox.listDeadLetters` and `outbox.replay(id)` retry one dead letter. Admin HTTP exposes `GET /v1/admin/outbox/dead-letters` and `POST /v1/admin/outbox/{id}/replay`.
 

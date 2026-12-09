@@ -29,6 +29,7 @@ export const ERRORS = {
   STRIPE_NOT_CONFIGURED: { httpStatus: 503, retryable: false, message: 'Stripe is not configured.' },
   STRIPE_ERROR: { httpStatus: 502, retryable: true, message: 'Stripe request failed.' },
   INSUFFICIENT_CREDITS: { httpStatus: 402, retryable: false, message: 'Not enough credits.' },
+  SPENDING_LIMIT_REACHED: { httpStatus: 403, retryable: false, message: 'The account spending limit has been reached.' },
   INSUFFICIENT_CREDITS_RECOVERABLE: {
     httpStatus: 402,
     retryable: true,

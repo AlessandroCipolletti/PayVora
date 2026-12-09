@@ -279,6 +279,7 @@ export function createSubscriptions(host: ModuleHost) {
       const applied: string[] = []
       for (const account of due) {
         if (!account.pendingDowngradePlanId || !account.stripeSubscriptionId) continue
+        await host.credits.rollPlanLots(account.accountId)
         const plan = await store.getPlan(account.pendingDowngradePlanId)
         if (!plan) continue
         const interval = account.pendingDowngradeInterval === 'year' ? 'year' : 'month'

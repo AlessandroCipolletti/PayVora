@@ -4,6 +4,8 @@ import type { Payvora } from '../server/payvora.js'
 const TOOLS = [
   { name: 'list_plans', description: 'List public subscription plans and their currencies. Read-only.', inputSchema: { type: 'object', additionalProperties: false } },
   { name: 'list_credit_packages', description: 'List public credit packages and their currencies. Read-only.', inputSchema: { type: 'object', additionalProperties: false } },
+  { name: 'get_credit_balance', description: 'Read an account credit balance by bucket. Read-only.', inputSchema: { type: 'object', required: ['accountId'], properties: { accountId: { type: 'string' } } } },
+  { name: 'debit_credits', description: 'Spend whole credits from an account.', inputSchema: { type: 'object', required: ['accountId', 'amount', 'idempotencyKey'], properties: { accountId: { type: 'string' }, amount: { type: 'integer' }, reason: { type: 'string' }, idempotencyKey: { type: 'string' } } } },
   { name: 'list_one_time_prices', description: 'List public one-time prices and their currencies. Read-only.', inputSchema: { type: 'object', additionalProperties: false } },
   { name: 'list_services', description: 'List paid services. Read-only.', inputSchema: { type: 'object', additionalProperties: false } },
   { name: 'describe_service', description: 'Describe one paid service. Read-only.', inputSchema: { type: 'object', required: ['serviceId'], additionalProperties: false, properties: { serviceId: { type: 'string' } } } },
@@ -40,7 +42,7 @@ export function createMcpServer(payvora: Payvora) {
           error: {
             code: -32000,
             message: known?.message ?? (error instanceof Error ? error.message : 'Tool failed'),
-            data: known ? { code: known.code } : undefined,
+            data: known ? { code: known.code, httpStatus: known.httpStatus, retryable: known.retryable } : undefined,
           },
         }
       }
@@ -66,6 +68,10 @@ async function callTool(payvora: Payvora, name: string, args: any) {
       return payvora.catalog.listPublicPlans()
     case 'list_credit_packages':
       return payvora.catalog.listCreditPackages(true)
+    case 'get_credit_balance':
+      return payvora.credits.getBalance(args.accountId)
+    case 'debit_credits':
+      return payvora.credits.tryDebit({ accountId: args.accountId, amount: args.amount, reason: args.reason ?? 'mcp', idempotencyKey: args.idempotencyKey })
     case 'list_one_time_prices':
       return payvora.catalog.listOneTimePrices(true)
     case 'list_services':
