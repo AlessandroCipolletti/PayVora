@@ -27,6 +27,7 @@ export type PayvoraDomainEvent =
   | EventEnvelope<'subscription.recovered', { stripeSubscriptionId: string | null }>
   | EventEnvelope<'invoice.paid', { invoiceId: string; billingReason: string; amountMinor: number; currency: string }>
   | EventEnvelope<'invoice.payment_failed', { invoiceId: string | null }>
+  | EventEnvelope<'invoice.uncollectible', { invoiceId: string | null; subscriptionId: string | null }>
   | EventEnvelope<'credit.granted', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
   | EventEnvelope<'credit.debited', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
   | EventEnvelope<'credit.refunded', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>

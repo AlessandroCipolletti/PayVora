@@ -53,6 +53,7 @@ Billing changes write a typed `PayvoraDomainEvent` in the same database transact
 | `subscription.recovered` | A past-due subscription returns to active |
 | `invoice.paid` | A renewal or upgrade invoice is paid |
 | `invoice.payment_failed` | Stripe reports a failed invoice |
+| `invoice.uncollectible` | Stripe marks an invoice uncollectible |
 | `credit.granted`, `credit.debited`, `credit.refunded`, `credit.expired` | The credit ledger changes |
 | `credit.auto_top_up` | An automatic top-up pack is granted |
 | `credit.threshold_crossed` | Usage crosses a configured percent of the period allowance |

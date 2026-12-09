@@ -276,12 +276,17 @@ test('past-due refetch, setup intent recovery, uncollectible invoices, and save 
   assert.equal((await payvora.accounts.get(accountId))?.stripeScheduleId, null)
 
   const ended = await subscribed('ws_uncollectible')
+  const uncollectibleEvents: string[] = []
+  ended.payvora.events.on('invoice.uncollectible', (event) => {
+    if (event.type === 'invoice.uncollectible') uncollectibleEvents.push(event.data.invoiceId ?? '')
+  })
   const endedAccount = await ended.payvora.accounts.get(ended.accountId)
   await ended.payvora.webhooks.handleEvent({
     id: 'evt_uncollectible',
     type: 'invoice.marked_uncollectible',
     data: { object: { id: 'in_bad', subscription: endedAccount?.stripeSubscriptionId } },
   })
+  assert.deepEqual(uncollectibleEvents, ['in_bad'])
   assert.equal((await ended.payvora.accounts.get(ended.accountId))?.status, 'canceled')
   assert.equal((await ended.payvora.accounts.get(ended.accountId))?.creditsBalance, 0)
   await ended.payvora.webhooks.handleEvent(ended.stripe.emitSubscriptionDeleted(endedAccount?.stripeSubscriptionId ?? ''))

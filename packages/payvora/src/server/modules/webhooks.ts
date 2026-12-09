@@ -23,11 +23,18 @@ export function createWebhooks(host: ModuleHost) {
         if (event.type === 'checkout.session.completed') await host.onCheckoutCompleted(event.data.object)
         if (event.type === 'invoice.paid') await host.onInvoicePaid(event.data.object)
         if (event.type === 'invoice.marked_uncollectible') {
-          const subscriptionId = event.data.object?.subscription
-          if (typeof subscriptionId === 'string' && host.stripe) {
-            const subscription = await host.stripe.retrieveSubscription(subscriptionId)
-            await host.onSubscriptionDeleted(subscription, event.id)
-          }
+          const subscriptionId = typeof event.data.object?.subscription === 'string' ? event.data.object.subscription : null
+          const subscription = subscriptionId && host.stripe ? await host.stripe.retrieveSubscription(subscriptionId) : null
+          const accountId = event.data.object?.metadata?.accountId ?? subscription?.metadata?.accountId ?? null
+          await host.withEvents(() => store.transaction(async () => {
+            await host.recordEvent({
+              type: 'invoice.uncollectible',
+              accountId,
+              correlationId: event.id,
+              data: { invoiceId: event.data.object?.id ?? null, subscriptionId },
+            })
+          }))
+          if (subscription) await host.onSubscriptionDeleted(subscription, event.id)
         }
         if (event.type === 'subscription_schedule.completed' || event.type === 'subscription_schedule.released' || event.type === 'subscription_schedule.canceled') {
           const scheduleId = event.data.object?.id
