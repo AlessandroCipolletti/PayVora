@@ -34,7 +34,6 @@ export class PayvoraStore {
   transaction<T>(fn: () => Promise<T>): Promise<T> {
     return this.db.transaction(fn)
   }
-
   async schemaVersion(): Promise<number> {
     try {
       const row = await this.db.get<{ version: number }>('SELECT version FROM payvora_schema_migrations ORDER BY version DESC LIMIT 1')
@@ -43,459 +42,345 @@ export class PayvoraStore {
       return 0
     }
   }
-
   async migrate(): Promise<void> {
     await runMigrations(this)
   }
-
   async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'annualCreditReleaseMode' | 'creditsScaleWithSeats' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility']; annualCreditReleaseMode?: PlanRow['annualCreditReleaseMode']; creditsScaleWithSeats?: boolean }): Promise<PlanRow> {
     return upsertPlan(this, input)
   }
-
   async upsertPriceRow(planId: string, currency: string, interval: string, promotional: number, list: number, intervalCount = 1): Promise<void> {
     return upsertPriceRow(this, planId, currency, interval, promotional, list, intervalCount)
   }
-
   async getPlanBySlug(slug: string): Promise<PlanRow | null> {
     return getPlanBySlug(this, slug)
   }
-
   async getPlan(id: string): Promise<PlanRow | null> {
     return getPlan(this, id)
   }
-
   async listPlans(): Promise<PlanRow[]> {
     return listPlans(this)
   }
-
   async markPlanStripe(planId: string, patch: { stripeProductId?: string; stripeTopUpPriceId?: string | null; topUpSyncedAmountCents?: number | null }): Promise<void> {
     return markPlanStripe(this, planId, patch)
   }
-
   async findPlanPriceByStripePriceId(stripePriceId: string): Promise<PriceRow | null> {
     return findPlanPriceByStripePriceId(this, stripePriceId)
   }
-
   async findAccountByScheduleId(scheduleId: string): Promise<AccountRow | null> {
     return findAccountByScheduleId(this, scheduleId)
   }
-
   async insertUpgradeAttempt(input: { accountId: string; fromPlanId: string | null; toPlanId: string; toInterval: string; stripeInvoiceId: string | null; failureCode: string }): Promise<string> {
     return insertUpgradeAttempt(this, input)
   }
-
   async resolveUpgradeAttempts(accountId: string): Promise<void> {
     return resolveUpgradeAttempts(this, accountId)
   }
-
   async listUpgradeAttempts(accountId: string): Promise<any[]> {
     return listUpgradeAttempts(this, accountId)
   }
-
   async listCreditLots(accountId: string): Promise<CreditLotRow[]> {
     return listCreditLots(this, accountId)
   }
-
   async insertCreditLot(input: { accountId: string; bucket: CreditBucket; amount: number; expiresAt?: string | null; frozen?: boolean; sourceType?: string | null; sourceId?: string | null }): Promise<CreditLotRow> {
     return insertCreditLot(this, input)
   }
-
   async updateCreditLot(id: string, patch: { remainingAmount?: number; frozen?: boolean; expiresAt?: string | null; initialAmount?: number }): Promise<void> {
     return updateCreditLot(this, id, patch)
   }
-
   async unfreezeCreditLots(accountId: string): Promise<void> {
     return unfreezeCreditLots(this, accountId)
   }
-
   async refreshCreditBalance(accountId: string, nowIsoValue: string): Promise<number> {
     return refreshCreditBalance(this, accountId, nowIsoValue)
   }
-
   async sumDebitsSince(accountId: string, fromIso: string): Promise<number> {
     return sumDebitsSince(this, accountId, fromIso)
   }
-
   async insertCreditMilestone(accountId: string, periodEnd: string, thresholdPercent: number, crossedAt: string): Promise<boolean> {
     return insertCreditMilestone(this, accountId, periodEnd, thresholdPercent, crossedAt)
   }
-
   async listDueCreditLots(nowIsoValue: string): Promise<CreditLotRow[]> {
     return listDueCreditLots(this, nowIsoValue)
   }
-
   async listLedger(query: { accountId: string; kind?: string; bucket?: string; from?: string; to?: string; sourceType?: string; cursor?: string; limit?: number }): Promise<Page<LedgerRow>> {
     return listLedger(this, query)
   }
-
   async listPrices(planId: string): Promise<PriceRow[]> {
     return listPrices(this, planId)
   }
-
   async markPriceSynced(priceId: string, stripePriceId: string, syncedAmountCents: number): Promise<void> {
     return markPriceSynced(this, priceId, stripePriceId, syncedAmountCents)
   }
-
   async upsertPackage(input: Omit<PackageRow, 'id' | 'stripeProductId' | 'stripePriceId' | 'syncedAmountCents'>): Promise<PackageRow> {
     return upsertPackage(this, input)
   }
-
   async getPackage(id: string): Promise<PackageRow | null> {
     return getPackage(this, id)
   }
-
   async getPackageBySlug(slug: string): Promise<PackageRow | null> {
     return getPackageBySlug(this, slug)
   }
-
   async listPackages(activeOnly = false): Promise<PackageRow[]> {
     return listPackages(this, activeOnly)
   }
-
   async markPackageStripe(id: string, stripeProductId: string, stripePriceId: string, syncedAmountCents: number): Promise<void> {
     return markPackageStripe(this, id, stripeProductId, stripePriceId, syncedAmountCents)
   }
-
   async upsertOneTime(input: Omit<OneTimeRow, 'id' | 'stripeProductId' | 'stripePriceId' | 'syncedAmountCents'>): Promise<OneTimeRow> {
     return upsertOneTime(this, input)
   }
-
   async getOneTime(id: string): Promise<OneTimeRow | null> {
     return getOneTime(this, id)
   }
-
   async getOneTimeBySlug(slug: string): Promise<OneTimeRow | null> {
     return getOneTimeBySlug(this, slug)
   }
-
   async listOneTime(activeOnly = false): Promise<OneTimeRow[]> {
     return listOneTime(this, activeOnly)
   }
-
   async markOneTimeStripe(id: string, stripeProductId: string, stripePriceId: string, syncedAmountCents: number): Promise<void> {
     return markOneTimeStripe(this, id, stripeProductId, stripePriceId, syncedAmountCents)
   }
-
   async ensureAccount(accountId: string, userId?: string): Promise<AccountRow> {
     return ensureAccount(this, accountId, userId)
   }
-
   async getAccount(accountId: string): Promise<AccountRow | null> {
     return getAccount(this, accountId)
   }
-
   async updateAccount(accountId: string, patch: Partial<AccountRow>): Promise<void> {
     return updateAccount(this, accountId, patch)
   }
-
   async listAccounts(query: ListQuery = {}): Promise<Page<AccountRow>> {
     return listAccounts(this, query)
   }
-
   async listAccountsDueDowngrade(nowIsoValue: string): Promise<AccountRow[]> {
     return listAccountsDueDowngrade(this, nowIsoValue)
   }
-
   async getLedger(idempotencyKey: string): Promise<LedgerRow | null> {
     return getLedger(this, idempotencyKey)
   }
-
   async insertLedger(input: { accountId: string; kind: string; amount: number; balanceAfter: number; idempotencyKey: string; reason?: string; metadata?: Record<string, unknown> }): Promise<LedgerRow> {
     return insertLedger(this, input)
   }
-
   async lockAccount(accountId: string): Promise<void> {
     return lockAccount(this, accountId)
   }
-
   async insertPayment(input: { accountId?: string | null; orderId?: string | null; type: string; amountCents: number; currency: string; providerObjectId?: string | null; metadata?: Record<string, unknown>; planId?: string | null; packageId?: string | null; oneTimePriceId?: string | null; channel?: string | null }): Promise<void> {
     return insertPayment(this, input)
   }
-
   async getPayment(id: string): Promise<any | null> {
     return getPayment(this, id)
   }
-
   async findPaymentByProvider(providerObjectId: string): Promise<any | null> {
     return findPaymentByProvider(this, providerObjectId)
   }
-
   async listPaymentsForOrder(orderId: string): Promise<any[]> {
     return listPaymentsForOrder(this, orderId)
   }
-
   async setPaymentRefunded(id: string, refundedAmountCents: number): Promise<void> {
     return setPaymentRefunded(this, id, refundedAmountCents)
   }
-
   async setPaymentDispute(id: string, input: { status: string; disputedAmountCents: number }): Promise<void> {
     return setPaymentDispute(this, id, input)
   }
-
   async listPayments(query: ListQuery = {}): Promise<Page<any>> {
     return listPayments(this, query)
   }
-
   async audit(input: { accountId?: string | null; actorType?: string; action: string; payload?: Record<string, unknown> }): Promise<void> {
     return audit(this, input)
   }
-
   async listAudit(query: ListQuery = {}): Promise<Page<any>> {
     return listAudit(this, query)
   }
-
   async beginWebhook(eventId: string, eventType: string, payload: unknown): Promise<boolean> {
     return beginWebhook(this, eventId, eventType, payload)
   }
-
   async finishWebhook(eventId: string): Promise<void> {
     return finishWebhook(this, eventId)
   }
-
   async failWebhook(eventId: string, message: string): Promise<void> {
     return failWebhook(this, eventId, message)
   }
-
   async upsertDiscount(input: any): Promise<any> {
     return upsertDiscount(this, input)
   }
-
   async getDiscountByCode(code: string): Promise<any | null> {
     return getDiscountByCode(this, code)
   }
-
   async getDiscount(id: string): Promise<any | null> {
     return getDiscount(this, id)
   }
-
   async listDiscounts(): Promise<any[]> {
     return listDiscounts(this)
   }
-
   async markDiscountStripe(id: string, couponId: string, promotionCodeId: string): Promise<void> {
     return markDiscountStripe(this, id, couponId, promotionCodeId)
   }
-
   async clearDiscountStripe(id: string): Promise<void> {
     return clearDiscountStripe(this, id)
   }
-
   async deactivateDiscount(id: string): Promise<void> {
     return deactivateDiscount(this, id)
   }
-
   async redemptionCount(discountId: string, userId?: string): Promise<number> {
     return redemptionCount(this, discountId, userId)
   }
-
   async insertRedemption(input: any): Promise<void> {
     return insertRedemption(this, input)
   }
-
   async redemptionBySession(sessionId: string): Promise<boolean> {
     return redemptionBySession(this, sessionId)
   }
-
   async listRedemptions(discountId: string, query: ListQuery = {}): Promise<Page<any>> {
     return listRedemptions(this, discountId, query)
   }
-
   async getIdempotency(scope: string, key: string): Promise<any | null> {
     return getIdempotency(this, scope, key)
   }
-
   async putIdempotency(scope: string, key: string, digest: string, status: number, response: unknown): Promise<void> {
     return putIdempotency(this, scope, key, digest, status, response)
   }
-
   async upsertService(input: { id: string; version: string; description: string; inputSchema: unknown; pricing: unknown; fulfillmentMode: string }): Promise<void> {
     return upsertService(this, input)
   }
-
   async listServices(): Promise<any[]> {
     return listServices(this)
   }
-
   async getService(id: string): Promise<any | null> {
     return getService(this, id)
   }
-
   async insertQuote(input: any): Promise<void> {
     return insertQuote(this, input)
   }
-
   async getQuote(id: string): Promise<any | null> {
     return getQuote(this, id)
   }
-
   async consumeQuote(quoteId: string, orderId: string): Promise<boolean> {
     return consumeQuote(this, quoteId, orderId)
   }
-
   async insertOrder(input: any): Promise<void> {
     return insertOrder(this, input)
   }
-
   async getOrder(id: string): Promise<any | null> {
     return getOrder(this, id)
   }
-
   async updateOrder(id: string, patch: Record<string, unknown>): Promise<void> {
     return updateOrder(this, id, patch)
   }
-
   async insertAttempt(input: any): Promise<void> {
     return insertAttempt(this, input)
   }
-
   async listAttempts(orderId: string): Promise<any[]> {
     return listAttempts(this, orderId)
   }
-
   async updateAttempt(id: string, patch: { state?: string; paymentIntentId?: string; checkoutSessionId?: string; checkoutUrl?: string }): Promise<void> {
     return updateAttempt(this, id, patch)
   }
-
   async insertChallenge(input: any): Promise<void> {
     return insertChallenge(this, input)
   }
-
   async getChallenge(id: string): Promise<any | null> {
     return getChallenge(this, id)
   }
-
   async latestChallenge(orderId: string): Promise<any | null> {
     return latestChallenge(this, orderId)
   }
-
   async findOpenChallenge(orderId: string): Promise<any | null> {
     return findOpenChallenge(this, orderId)
   }
-
   async updateChallenge(id: string, patch: { state?: string; receipt?: unknown }): Promise<void> {
     return updateChallenge(this, id, patch)
   }
-
   async insertOutbox(aggregateId: string, kind: string, payload: unknown): Promise<string> {
     return insertOutbox(this, aggregateId, kind, payload)
   }
-
   async insertDomainEvent(event: { id: string; type: string; occurredAt: string; accountId: string | null; correlationId: string; data: unknown }): Promise<void> {
     return insertDomainEvent(this, event)
   }
-
   async listPendingOutbox(): Promise<any[]> {
     return listPendingOutbox(this)
   }
-
   async outboxCounts(): Promise<{ pending: number; dead: number }> {
     return outboxCounts(this)
   }
-
   async claimOutbox(limit: number, leaseMs: number, now: Date): Promise<any[]> {
     return claimOutbox(this, limit, leaseMs, now)
   }
-
   async claimOutboxById(id: string, leaseMs: number, now: Date): Promise<any | null> {
     return claimOutboxById(this, id, leaseMs, now)
   }
-
   async markOutboxPublished(id: string, leaseOwner?: string): Promise<boolean> {
     return markOutboxPublished(this, id, leaseOwner)
   }
-
   async failOutbox(id: string, error: string, now: Date, leaseOwner?: string): Promise<'retry' | 'dead' | 'skipped'> {
     return failOutbox(this, id, error, now, leaseOwner)
   }
-
   async resetOutbox(id: string): Promise<boolean> {
     return resetOutbox(this, id)
   }
-
   async listDeadLetters(query: ListQuery = {}): Promise<Page<any>> {
     return listDeadLetters(this, query)
   }
-
   async publishOutbox(id: string): Promise<void> {
     return publishOutbox(this, id)
   }
-
   async insertJob(orderId: string): Promise<void> {
     return insertJob(this, orderId)
   }
-
   async claimJob(leaseMs = 60_000): Promise<any | null> {
     return claimJob(this, leaseMs)
   }
-
   async updateJob(id: string, status: string, lastError?: string, attemptToken?: number): Promise<boolean> {
     return updateJob(this, id, status, lastError, attemptToken)
   }
-
   async countStaleAttempts(olderThanIso: string): Promise<any[]> {
     return countStaleAttempts(this, olderThanIso)
   }
-
   async findAttemptByPaymentIntent(paymentIntentId: string): Promise<any | null> {
     return findAttemptByPaymentIntent(this, paymentIntentId)
   }
-
   async listAttemptsWithIntent(olderThanIso: string): Promise<any[]> {
     return listAttemptsWithIntent(this, olderThanIso)
   }
-
   async expireStaleAttempts(olderThanIso: string): Promise<string[]> {
     return expireStaleAttempts(this, olderThanIso)
   }
-
   async close(): Promise<void> {
     await this.db.close()
   }
-
   async upsertPackagePrice(packageId: string, currency: string, amountCents: number): Promise<CurrencyPriceRow> {
     return upsertPackagePrice(this, packageId, currency, amountCents)
   }
-
   async listPackagePrices(packageId: string): Promise<CurrencyPriceRow[]> {
     return listPackagePrices(this, packageId)
   }
-
   async markPackagePriceSynced(id: string, stripePriceId: string, syncedAmountCents: number): Promise<void> {
     return markPackagePriceSynced(this, id, stripePriceId, syncedAmountCents)
   }
-
   async upsertOneTimeAmount(offerId: string, currency: string, amountCents: number, creditsGranted = 0): Promise<CurrencyPriceRow> {
     return upsertOneTimeAmount(this, offerId, currency, amountCents, creditsGranted)
   }
-
   async listOneTimeAmounts(offerId: string): Promise<CurrencyPriceRow[]> {
     return listOneTimeAmounts(this, offerId)
   }
-
   async markOneTimeAmountSynced(id: string, stripePriceId: string, syncedAmountCents: number): Promise<void> {
     return markOneTimeAmountSynced(this, id, stripePriceId, syncedAmountCents)
   }
-
   async upsertPlanTopUp(planId: string, currency: string, amountCents: number, credits: number): Promise<CurrencyPriceRow> {
     return upsertPlanTopUp(this, planId, currency, amountCents, credits)
   }
-
   async listPlanTopUps(planId: string): Promise<CurrencyPriceRow[]> {
     return listPlanTopUps(this, planId)
   }
-
   async markPlanTopUpSynced(id: string, stripePriceId: string, syncedAmountCents: number): Promise<void> {
     return markPlanTopUpSynced(this, id, stripePriceId, syncedAmountCents)
   }
-
   async markPlanMeter(planId: string, stripeMeterId: string, eventName: string): Promise<void> {
     return markPlanMeter(this, planId, stripeMeterId, eventName)
   }
-
   async listExpiredManualPlans(nowIso: string): Promise<AccountRow[]> {
     return listExpiredManualPlans(this, nowIso)
   }
-
   async insertCustomContract(input: {
     accountId: string
     planId: string | null
@@ -515,339 +400,255 @@ export class PayvoraStore {
   }): Promise<string> {
     return insertCustomContract(this, input)
   }
-
   async updateCustomContract(id: string, patch: Record<string, unknown>): Promise<void> {
     return updateCustomContract(this, id, patch)
   }
-
   async getCustomContract(id: string): Promise<Record<string, unknown> | null> {
     return getCustomContract(this, id)
   }
-
   async findCustomProductId(): Promise<string | null> {
     return findCustomProductId(this)
   }
-
   async insertTrial(input: { accountId: string; status: string; setupIntentId?: string | null; targetPlanId?: string | null; targetInterval?: string | null; currency?: string | null; trialCredits?: number; stepDownPlanId?: string | null; autoChargeDiscountCode?: string | null }): Promise<TrialRow> {
     return insertTrial(this, input)
   }
-
   async updateTrial(id: string, patch: Partial<TrialRow>): Promise<void> {
     return updateTrial(this, id, patch)
   }
-
   async getTrial(id: string): Promise<TrialRow | null> {
     return getTrial(this, id)
   }
-
   async getTrialBySetupIntent(setupIntentId: string): Promise<TrialRow | null> {
     return getTrialBySetupIntent(this, setupIntentId)
   }
-
   async findOpenTrial(accountId: string): Promise<TrialRow | null> {
     return findOpenTrial(this, accountId)
   }
-
   async listTrialsNeedingReminder(reminderBeforeIso: string, nowIsoValue: string): Promise<TrialRow[]> {
     return listTrialsNeedingReminder(this, reminderBeforeIso, nowIsoValue)
   }
-
   async listTrialsDueForCharge(nowIsoValue: string): Promise<TrialRow[]> {
     return listTrialsDueForCharge(this, nowIsoValue)
   }
-
   async insertTrialSignal(input: { accountId: string; setupIntentId?: string | null; cardFingerprint?: string | null; declineCode?: string | null }): Promise<void> {
     return insertTrialSignal(this, input)
   }
-
   async countTrialSignals(accountId: string): Promise<number> {
     return countTrialSignals(this, accountId)
   }
-
   async nextCatalogVersion(): Promise<number> {
     return nextCatalogVersion(this)
   }
-
   async insertCatalog(input: { name: string; parentCatalogId?: string | null; isOverlay?: boolean; overlayStartsAt?: string | null; overlayEndsAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<CatalogRow> {
     return insertCatalog(this, input)
   }
-
   async getCatalog(id: string): Promise<CatalogRow | null> {
     return getCatalog(this, id)
   }
-
   async updateCatalog(id: string, patch: { status?: CatalogStatus; configHash?: string | null; publishedAt?: string | null }): Promise<void> {
     return updateCatalog(this, id, patch)
   }
-
   async archiveOtherDefaults(exceptId: string): Promise<void> {
     return archiveOtherDefaults(this, exceptId)
   }
-
   async publishedDefault(): Promise<CatalogRow | null> {
     return publishedDefault(this)
   }
-
   async activeOverlay(nowIsoValue: string): Promise<CatalogRow | null> {
     return activeOverlay(this, nowIsoValue)
   }
-
   async insertCatalogEntry(input: Omit<CatalogEntryRow, 'id' | 'configHash' | 'createdAt'>): Promise<CatalogEntryRow> {
     return insertCatalogEntry(this, input)
   }
-
   async updateCatalogEntry(id: string, input: Omit<CatalogEntryRow, 'id' | 'catalogId' | 'createdAt'>): Promise<void> {
     return updateCatalogEntry(this, id, input)
   }
-
   async getCatalogEntry(id: string): Promise<CatalogEntryRow | null> {
     return getCatalogEntry(this, id)
   }
-
   async listCatalogEntries(catalogId: string): Promise<CatalogEntryRow[]> {
     return listCatalogEntries(this, catalogId)
   }
-
   async deleteCatalog(id: string): Promise<void> {
     return deleteCatalog(this, id)
   }
-
   async upsertPlanOveragePrice(planId: string, currency: string, interval: string, unitAmountMinor: number): Promise<OveragePriceRow> {
     return upsertPlanOveragePrice(this, planId, currency, interval, unitAmountMinor)
   }
-
   async listPlanOveragePrices(planId: string): Promise<OveragePriceRow[]> {
     return listPlanOveragePrices(this, planId)
   }
-
   async markPlanOverageSynced(id: string, stripePriceId: string, syncedAmountMinor: number): Promise<void> {
     return markPlanOverageSynced(this, id, stripePriceId, syncedAmountMinor)
   }
-
   async addMeteredOverage(accountId: string, amount: number): Promise<void> {
     return addMeteredOverage(this, accountId, amount)
   }
-
   async setPlanActive(id: string, active: boolean): Promise<void> {
     return setPlanActive(this, id, active)
   }
-
   async setPackageActive(id: string, active: boolean): Promise<void> {
     return setPackageActive(this, id, active)
   }
-
   async setOneTimeActive(id: string, active: boolean): Promise<void> {
     return setOneTimeActive(this, id, active)
   }
-
   async insertPurchase(input: { id?: string; kind: string; accountId?: string | null; orderId?: string | null; targetId: string; billingInterval?: string | null; amountMinor: number; currency: string; state: string; channel?: string | null; idempotencyKey?: string | null; promotionCode?: string | null; metadata?: Record<string, unknown> }): Promise<any> {
     return insertPurchase(this, input)
   }
-
   async getPurchase(id: string): Promise<any | null> {
     return getPurchase(this, id)
   }
-
   async findOpenPurchase(accountId: string): Promise<any | null> {
     return findOpenPurchase(this, accountId)
   }
-
   async findPurchaseByOrder(orderId: string): Promise<any | null> {
     return findPurchaseByOrder(this, orderId)
   }
-
   async findPurchaseByIdempotency(accountId: string, idempotencyKey: string): Promise<any | null> {
     return findPurchaseByIdempotency(this, accountId, idempotencyKey)
   }
-
   async findPurchaseByPaymentIntent(paymentIntentId: string): Promise<any | null> {
     return findPurchaseByPaymentIntent(this, paymentIntentId)
   }
-
   async updatePurchase(id: string, patch: { state?: string; paymentIntentId?: string | null; checkoutSessionId?: string | null; checkoutUrl?: string | null; amountMinor?: number; refundedMinor?: number; disputeStatus?: string | null }): Promise<void> {
     return updatePurchase(this, id, patch)
   }
-
   async listPurchasesWithIntent(olderThanIso: string): Promise<any[]> {
     return listPurchasesWithIntent(this, olderThanIso)
   }
-
   async insertVoucherBatch(input: { name: string; kind: VoucherKind; creditsAmount: number; grantMode: VoucherGrantMode; expiresAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<VoucherBatchRow> {
     return insertVoucherBatch(this, input)
   }
-
   async getVoucherBatch(id: string): Promise<VoucherBatchRow | null> {
     return getVoucherBatch(this, id)
   }
-
   async updateVoucherBatch(id: string, patch: { creditsAmount?: number; expiresAt?: string | null; disabledAt?: string | null; revokedAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<VoucherBatchRow | null> {
     return updateVoucherBatch(this, id, patch)
   }
-
   async insertVoucher(input: { batchId: string; code: string; maxRedemptions: number; recipientHint?: string | null }): Promise<VoucherRow> {
     return insertVoucher(this, input)
   }
-
   async getVoucher(id: string): Promise<VoucherRow | null> {
     return getVoucher(this, id)
   }
-
   async getVoucherByCode(code: string): Promise<VoucherRow | null> {
     return getVoucherByCode(this, code)
   }
-
   async listVouchers(batchId: string): Promise<VoucherRow[]> {
     return listVouchers(this, batchId)
   }
-
   async updateVoucher(id: string, patch: { disabledAt?: string | null; revokedAt?: string | null }): Promise<void> {
     return updateVoucher(this, id, patch)
   }
-
   async claimVoucherSlot(voucherId: string): Promise<boolean> {
     return claimVoucherSlot(this, voucherId)
   }
-
   async voucherBatchUsage(batchId: string): Promise<{ capacity: number; redeemed: number }> {
     return voucherBatchUsage(this, batchId)
   }
-
   async insertVoucherRedemption(input: { id: string; voucherId: string; batchId: string; accountId: string; lotId: string | null; creditsGranted: number }): Promise<VoucherRedemptionRow> {
     return insertVoucherRedemption(this, input)
   }
-
   async getVoucherRedemption(id: string): Promise<VoucherRedemptionRow | null> {
     return getVoucherRedemption(this, id)
   }
-
   async getVoucherRedemptionForAccount(batchId: string, accountId: string): Promise<VoucherRedemptionRow | null> {
     return getVoucherRedemptionForAccount(this, batchId, accountId)
   }
-
   async listVoucherRedemptions(batchId: string): Promise<VoucherRedemptionRow[]> {
     return listVoucherRedemptions(this, batchId)
   }
-
   async listVoucherRedemptionsForCode(voucherId: string): Promise<VoucherRedemptionRow[]> {
     return listVoucherRedemptionsForCode(this, voucherId)
   }
-
   async listDueVoucherRedemptions(nowIsoValue: string): Promise<VoucherRedemptionRow[]> {
     return listDueVoucherRedemptions(this, nowIsoValue)
   }
-
   async updateVoucherRedemption(id: string, patch: { endedAt?: string | null; revokedAt?: string | null; creditsGranted?: number }): Promise<void> {
     return updateVoucherRedemption(this, id, patch)
   }
-
   async insertCreditReservation(input: { accountId: string; amount: number; reason?: string | null; idempotencyKey: string; allocations: CreditReservationAllocation[]; expiresAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<CreditReservationRow> {
     return insertCreditReservation(this, input)
   }
-
   async getCreditReservation(id: string): Promise<CreditReservationRow | null> {
     return getCreditReservation(this, id)
   }
-
   async getCreditReservationByKey(idempotencyKey: string): Promise<CreditReservationRow | null> {
     return getCreditReservationByKey(this, idempotencyKey)
   }
-
   async listDueCreditReservations(nowIsoValue: string): Promise<CreditReservationRow[]> {
     return listDueCreditReservations(this, nowIsoValue)
   }
-
   async sumHeldReservations(accountId: string): Promise<number> {
     return sumHeldReservations(this, accountId)
   }
-
   async updateCreditReservation(id: string, patch: { status?: CreditReservationStatus; capturedAmount?: number; settledAt?: string | null; allocations?: CreditReservationAllocation[] }): Promise<void> {
     return updateCreditReservation(this, id, patch)
   }
-
   async insertCreditDrip(input: Omit<CreditDripRow, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }): Promise<CreditDripRow> {
     return insertCreditDrip(this, input)
   }
-
   async getCreditDrip(id: string): Promise<CreditDripRow | null> {
     return getCreditDrip(this, id)
   }
-
   async getActiveCreditDrip(accountId: string): Promise<CreditDripRow | null> {
     return getActiveCreditDrip(this, accountId)
   }
-
   async listDueCreditDrips(nowIsoValue: string): Promise<CreditDripRow[]> {
     return listDueCreditDrips(this, nowIsoValue)
   }
-
   async updateCreditDrip(id: string, patch: Partial<Pick<CreditDripRow, 'dripsIssued' | 'nextDripAt' | 'status' | 'periodEnd' | 'creditsPerDrip'>>): Promise<CreditDripRow | null> {
     return updateCreditDrip(this, id, patch)
   }
-
   async cancelAccountCreditDrips(accountId: string): Promise<number> {
     return cancelAccountCreditDrips(this, accountId)
   }
-
   async upsertAddon(input: { id?: string; slug: string; name: string; description?: string | null; creditsPerPeriod: number; currency: string; amountCents: number; interval: string; intervalCount?: number; visibility?: 'public' | 'private'; isActive?: boolean }): Promise<AddonRow> {
     return upsertAddon(this, input)
   }
-
   async getAddon(id: string): Promise<AddonRow | null> {
     return getAddon(this, id)
   }
-
   async getAddonBySlug(slug: string): Promise<AddonRow | null> {
     return getAddonBySlug(this, slug)
   }
-
   async findAddonByStripePriceId(priceId: string): Promise<AddonRow | null> {
     return findAddonByStripePriceId(this, priceId)
   }
-
   async listAddons(activeOnly = false): Promise<AddonRow[]> {
     return listAddons(this, activeOnly)
   }
-
   async markAddonStripe(id: string, patch: { stripeProductId?: string | null; stripePriceId?: string | null; syncedAmountCents?: number | null }): Promise<void> {
     return markAddonStripe(this, id, patch)
   }
-
   async upsertAccountAddon(input: { accountId: string; addonId: string; stripeSubscriptionItemId?: string | null; quantity: number; status: AccountAddonStatus }): Promise<AccountAddonRow> {
     return upsertAccountAddon(this, input)
   }
-
   async getAccountAddon(accountId: string, addonId: string): Promise<AccountAddonRow | null> {
     return getAccountAddon(this, accountId, addonId)
   }
-
   async listAccountAddons(accountId: string, status?: AccountAddonStatus): Promise<AccountAddonRow[]> {
     return listAccountAddons(this, accountId, status)
   }
-
   async webhookInboxStatus(eventId: string): Promise<string | null> {
     return webhookInboxStatus(this, eventId)
   }
-
   async outboxStatus(id: string): Promise<string | null> {
     return outboxStatus(this, id)
   }
-
   async pruneWebhookInbox(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
     return pruneWebhookInbox(this, cutoffIso, batchSize, dryRun)
   }
-
   async prunePublishedOutbox(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
     return prunePublishedOutbox(this, cutoffIso, batchSize, dryRun)
   }
-
   async pruneExpiredChallenges(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
     return pruneExpiredChallenges(this, cutoffIso, batchSize, dryRun)
   }
-
   async pruneSettledReservations(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
     return pruneSettledReservations(this, cutoffIso, batchSize, dryRun)
   }
-
   async removeAccountAddons(accountId: string): Promise<void> {
     return removeAccountAddons(this, accountId)
   }
