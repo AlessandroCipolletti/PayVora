@@ -1,6 +1,7 @@
 import { createId, nowIso } from '../ids.js'
 import { pruneBatch } from './sql.js'
 import { runMigrations } from './migrations.js'
+import { upsertService, listServices, getService, insertQuote, getQuote, consumeQuote, insertOrder, getOrder, updateOrder, insertAttempt, listAttempts, updateAttempt, insertChallenge, getChallenge, latestChallenge, findOpenChallenge, updateChallenge, countStaleAttempts, findAttemptByPaymentIntent, listAttemptsWithIntent, expireStaleAttempts, insertPurchase, getPurchase, findOpenPurchase, findPurchaseByOrder, findPurchaseByIdempotency, findPurchaseByPaymentIntent, updatePurchase, listPurchasesWithIntent } from './repositories/orders.js'
 import { upsertDiscount, getDiscountByCode, getDiscount, listDiscounts, markDiscountStripe, clearDiscountStripe, deactivateDiscount, redemptionCount, insertRedemption, redemptionBySession, listRedemptions } from './repositories/discounts.js'
 import { insertPayment, getPayment, findPaymentByProvider, listPaymentsForOrder, setPaymentRefunded, setPaymentDispute, listPayments } from './repositories/payments.js'
 import { listCreditLots, insertCreditLot, updateCreditLot, unfreezeCreditLots, refreshCreditBalance, sumDebitsSince, insertCreditMilestone, listDueCreditLots, listLedger, getLedger, insertLedger, addMeteredOverage, insertCreditReservation, getCreditReservation, getCreditReservationByKey, listDueCreditReservations, sumHeldReservations, updateCreditReservation, insertCreditDrip, getCreditDrip, getActiveCreditDrip, listDueCreditDrips, updateCreditDrip, cancelAccountCreditDrips } from './repositories/credits.js'
@@ -9,7 +10,7 @@ import { nextCatalogVersion, insertCatalog, getCatalog, updateCatalog, archiveOt
 import { upsertPlan, upsertPriceRow, getPlanBySlug, getPlan, listPlans, markPlanStripe, findPlanPriceByStripePriceId, listPrices, markPriceSynced, upsertPackage, getPackage, getPackageBySlug, listPackages, markPackageStripe, upsertOneTime, getOneTime, getOneTimeBySlug, listOneTime, markOneTimeStripe, upsertPackagePrice, listPackagePrices, markPackagePriceSynced, upsertOneTimeAmount, listOneTimeAmounts, markOneTimeAmountSynced, upsertPlanTopUp, listPlanTopUps, markPlanTopUpSynced, markPlanMeter, upsertPlanOveragePrice, listPlanOveragePrices, markPlanOverageSynced, setPlanActive, setPackageActive, setOneTimeActive, upsertAddon, getAddon, getAddonBySlug, findAddonByStripePriceId, listAddons, markAddonStripe } from './repositories/catalog.js'
 import type { SqlDriver } from './driver.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow } from './rows.js'
-import { readAggregate, mapOutboxSummary, page, mapAudit, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm, mapPurchase, mapService, mapOrder, mapAttempt } from './mappers.js'
+import { readAggregate, mapOutboxSummary, page, mapAudit, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm } from './mappers.js'
 export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow }
 export { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAccount, mapCatalog, mapCatalogEntry, parseJson, parseRollover, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, parseMetadata, clampLimit, decodeCursor, encodeCursor, likeTerm, mapAddon, mapAccountAddon, mapCreditDrip, mapPurchase, parsePlanIds, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 // Compatibility surface. Callers keep using these methods; each one delegates to a repository.
@@ -345,161 +346,71 @@ export class PayvoraStore {
   }
 
   async upsertService(input: { id: string; version: string; description: string; inputSchema: unknown; pricing: unknown; fulfillmentMode: string }): Promise<void> {
-    const existing = await this.db.get('SELECT id FROM payvora_services WHERE id=?', [input.id])
-    const ts = this.iso()
-    if (!existing) {
-      await this.db.run(
-        `INSERT INTO payvora_services (id, version, description, input_schema_json, pricing_json, fulfillment_mode, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-        [input.id, input.version, input.description, JSON.stringify(input.inputSchema), JSON.stringify(input.pricing), input.fulfillmentMode, ts, ts],
-      )
-    } else {
-      await this.db.run(
-        `UPDATE payvora_services SET version=?, description=?, input_schema_json=?, pricing_json=?, fulfillment_mode=?, updated_at=? WHERE id=?`,
-        [input.version, input.description, JSON.stringify(input.inputSchema), JSON.stringify(input.pricing), input.fulfillmentMode, ts, input.id],
-      )
-    }
+    return upsertService(this, input)
   }
 
   async listServices(): Promise<any[]> {
-    const rows = await this.db.all<any>('SELECT * FROM payvora_services WHERE active=1 ORDER BY id')
-    return rows.map(mapService)
+    return listServices(this)
   }
 
   async getService(id: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_services WHERE id=?', [id])
-    return row ? mapService(row) : null
+    return getService(this, id)
   }
 
   async insertQuote(input: any): Promise<void> {
-    await this.db.run(
-      `INSERT INTO payvora_quotes (id, service_id, service_version, input_json, input_digest, amount_subtotal_minor, tax_minor, amount_total_minor, currency, expires_at, one_time_price_id, account_id, quote_kind, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [input.id, input.serviceId, input.serviceVersion, JSON.stringify(input.input), input.inputDigest, input.subtotal, input.tax, input.total, input.currency, input.expiresAt, input.oneTimePriceId ?? null, input.accountId ?? null, input.quoteKind ?? 'service', this.iso()],
-    )
+    return insertQuote(this, input)
   }
 
   async getQuote(id: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_quotes WHERE id=?', [id])
-    if (!row) return null
-    return {
-      id: row.id,
-      serviceId: row.service_id,
-      serviceVersion: row.service_version,
-      input: JSON.parse(row.input_json),
-      inputDigest: row.input_digest,
-      subtotal: Number(row.amount_subtotal_minor),
-      tax: Number(row.tax_minor),
-      total: Number(row.amount_total_minor),
-      currency: row.currency,
-      expiresAt: row.expires_at,
-      consumedByOrderId: row.consumed_by_order_id,
-      oneTimePriceId: row.one_time_price_id ?? null,
-      accountId: row.account_id ?? null,
-      quoteKind: row.quote_kind ?? 'service',
-    }
+    return getQuote(this, id)
   }
 
   async consumeQuote(quoteId: string, orderId: string): Promise<boolean> {
-    const updated = await this.db.run('UPDATE payvora_quotes SET consumed_by_order_id=? WHERE id=? AND consumed_by_order_id IS NULL', [orderId, quoteId])
-    return updated.changes === 1
+    return consumeQuote(this, quoteId, orderId)
   }
 
   async insertOrder(input: any): Promise<void> {
-    const ts = this.iso()
-    await this.db.run(
-      `INSERT INTO payvora_orders (id, quote_id, access_token_hash, idempotency_key, payment_status, fulfillment_status, order_status, total_minor, currency, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'unpaid', 'not_started', 'open', ?, ?, ?, ?)`,
-      [input.id, input.quoteId, input.accessTokenHash, input.idempotencyKey ?? null, input.total, input.currency, ts, ts],
-    )
+    return insertOrder(this, input)
   }
 
   async getOrder(id: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_orders WHERE id=?', [id])
-    return row ? mapOrder(row) : null
+    return getOrder(this, id)
   }
 
   async updateOrder(id: string, patch: Record<string, unknown>): Promise<void> {
-    const columns: Record<string, string> = {
-      paymentStatus: 'payment_status',
-      fulfillmentStatus: 'fulfillment_status',
-      orderStatus: 'order_status',
-      result: 'result_json',
-      refundedMinor: 'refunded_minor',
-      disputeStatus: 'dispute_status',
-    }
-    const sets: string[] = []
-    const values: unknown[] = []
-    for (const [key, column] of Object.entries(columns)) {
-      if (key in patch) {
-        const value = key === 'result' ? JSON.stringify(patch[key]) : patch[key]
-        sets.push(`${column}=?`)
-        values.push(value)
-      }
-    }
-    sets.push('updated_at=?')
-    values.push(this.iso(), id)
-    await this.db.run(`UPDATE payvora_orders SET ${sets.join(', ')} WHERE id=?`, values)
+    return updateOrder(this, id, patch)
   }
 
   async insertAttempt(input: any): Promise<void> {
-    const ts = this.iso()
-    await this.db.run(
-      `INSERT INTO payvora_payment_attempts (id, order_id, channel, state, amount_minor, currency, stripe_payment_intent_id, checkout_session_id, idempotency_key, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [input.id, input.orderId, input.channel, input.state, input.amount, input.currency, input.paymentIntentId ?? null, input.checkoutSessionId ?? null, input.idempotencyKey ?? null, ts, ts],
-    )
+    return insertAttempt(this, input)
   }
 
   async listAttempts(orderId: string): Promise<any[]> {
-    const rows = await this.db.all<any>('SELECT * FROM payvora_payment_attempts WHERE order_id=? ORDER BY created_at', [orderId])
-    return rows.map(mapAttempt)
+    return listAttempts(this, orderId)
   }
 
   async updateAttempt(id: string, patch: { state?: string; paymentIntentId?: string; checkoutSessionId?: string; checkoutUrl?: string }): Promise<void> {
-    await this.db.run(
-      `UPDATE payvora_payment_attempts SET state=COALESCE(?, state), stripe_payment_intent_id=COALESCE(?, stripe_payment_intent_id), checkout_session_id=COALESCE(?, checkout_session_id), checkout_url=COALESCE(?, checkout_url), updated_at=? WHERE id=?`,
-      [patch.state ?? null, patch.paymentIntentId ?? null, patch.checkoutSessionId ?? null, patch.checkoutUrl ?? null, this.iso(), id],
-    )
+    return updateAttempt(this, id, patch)
   }
 
   async insertChallenge(input: any): Promise<void> {
-    await this.db.run(
-      `INSERT INTO payvora_challenges (id, order_id, attempt_id, purchase_id, binding_digest, amount_minor, currency, expires_at, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [input.id, input.orderId, input.attemptId, input.purchaseId ?? null, input.bindingDigest, input.amount, input.currency, input.expiresAt, input.state, this.iso()],
-    )
+    return insertChallenge(this, input)
   }
 
   async getChallenge(id: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_challenges WHERE id=?', [id])
-    if (!row) return null
-    return {
-      id: row.id,
-      orderId: row.order_id,
-      attemptId: row.attempt_id,
-      purchaseId: row.purchase_id ?? null,
-      bindingDigest: row.binding_digest,
-      amount: Number(row.amount_minor),
-      currency: row.currency,
-      expiresAt: row.expires_at,
-      state: row.state,
-      receipt: row.receipt_json ? JSON.parse(row.receipt_json) : null,
-    }
+    return getChallenge(this, id)
   }
 
   async latestChallenge(orderId: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_challenges WHERE order_id=? ORDER BY created_at DESC LIMIT 1', [orderId])
-    if (!row) return null
-    return this.getChallenge(row.id)
+    return latestChallenge(this, orderId)
   }
 
   async findOpenChallenge(orderId: string): Promise<any | null> {
-    const row = await this.db.get<any>(`SELECT id FROM payvora_challenges WHERE order_id=? AND state='open' ORDER BY created_at DESC LIMIT 1`, [orderId])
-    if (!row) return null
-    return this.getChallenge(row.id)
+    return findOpenChallenge(this, orderId)
   }
 
   async updateChallenge(id: string, patch: { state?: string; receipt?: unknown }): Promise<void> {
-    await this.db.run('UPDATE payvora_challenges SET state=COALESCE(?, state), receipt_json=COALESCE(?, receipt_json) WHERE id=?', [patch.state ?? null, patch.receipt ? JSON.stringify(patch.receipt) : null, id])
+    return updateChallenge(this, id, patch)
   }
 
   async insertOutbox(aggregateId: string, kind: string, payload: unknown): Promise<string> {
@@ -656,39 +567,19 @@ export class PayvoraStore {
   }
 
   async countStaleAttempts(olderThanIso: string): Promise<any[]> {
-    return this.db.all(
-      `SELECT id, order_id, channel, state, updated_at, checkout_session_id FROM payvora_payment_attempts WHERE state IN ('attempting', 'processing') AND updated_at <= ?`,
-      [olderThanIso],
-    )
+    return countStaleAttempts(this, olderThanIso)
   }
 
   async findAttemptByPaymentIntent(paymentIntentId: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_payment_attempts WHERE stripe_payment_intent_id=? ORDER BY created_at DESC LIMIT 1', [paymentIntentId])
-    return row ? mapAttempt(row) : null
+    return findAttemptByPaymentIntent(this, paymentIntentId)
   }
 
   async listAttemptsWithIntent(olderThanIso: string): Promise<any[]> {
-    const rows = await this.db.all<any>(
-      `SELECT * FROM payvora_payment_attempts WHERE state IN ('attempting', 'processing') AND stripe_payment_intent_id IS NOT NULL AND updated_at <= ?`,
-      [olderThanIso],
-    )
-    return rows.map(mapAttempt)
+    return listAttemptsWithIntent(this, olderThanIso)
   }
 
   async expireStaleAttempts(olderThanIso: string): Promise<string[]> {
-    const stale = await this.db.all<any>(
-      `SELECT id FROM payvora_payment_attempts WHERE state='attempting' AND stripe_payment_intent_id IS NULL AND updated_at <= ?`,
-      [olderThanIso],
-    )
-    const expired: string[] = []
-    for (const row of stale) {
-      const updated = await this.db.run(
-        `UPDATE payvora_payment_attempts SET state='expired', updated_at=? WHERE id=? AND state='attempting' AND stripe_payment_intent_id IS NULL`,
-        [this.iso(), row.id],
-      )
-      if (updated.changes === 1) expired.push(row.id)
-    }
-    return expired
+    return expireStaleAttempts(this, olderThanIso)
   }
 
   async close(): Promise<void> {
@@ -942,63 +833,35 @@ export class PayvoraStore {
   }
 
   async insertPurchase(input: { id?: string; kind: string; accountId?: string | null; orderId?: string | null; targetId: string; billingInterval?: string | null; amountMinor: number; currency: string; state: string; channel?: string | null; idempotencyKey?: string | null; promotionCode?: string | null; metadata?: Record<string, unknown> }): Promise<any> {
-    const id = input.id ?? createId('pur')
-    const ts = this.iso()
-    await this.db.run(
-      `INSERT INTO payvora_purchases (id, kind, order_id, account_id, target_id, billing_interval, amount_minor, currency, state, channel, idempotency_key, promotion_code, metadata_json, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, input.kind, input.orderId ?? null, input.accountId ?? null, input.targetId, input.billingInterval ?? null, input.amountMinor, input.currency, input.state, input.channel ?? null, input.idempotencyKey ?? null, input.promotionCode ?? null, input.metadata ? JSON.stringify(input.metadata) : null, ts, ts],
-    )
-    return this.getPurchase(id)
+    return insertPurchase(this, input)
   }
 
   async getPurchase(id: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_purchases WHERE id=?', [id])
-    return row ? mapPurchase(row) : null
+    return getPurchase(this, id)
   }
 
   async findOpenPurchase(accountId: string): Promise<any | null> {
-    const row = await this.db.get<any>(`SELECT * FROM payvora_purchases WHERE account_id=? AND state IN ('attempting', 'processing') ORDER BY created_at DESC LIMIT 1`, [accountId])
-    return row ? mapPurchase(row) : null
+    return findOpenPurchase(this, accountId)
   }
 
   async findPurchaseByOrder(orderId: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_purchases WHERE order_id=? ORDER BY created_at DESC LIMIT 1', [orderId])
-    return row ? mapPurchase(row) : null
+    return findPurchaseByOrder(this, orderId)
   }
 
   async findPurchaseByIdempotency(accountId: string, idempotencyKey: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_purchases WHERE account_id=? AND idempotency_key=? ORDER BY created_at DESC LIMIT 1', [accountId, idempotencyKey])
-    return row ? mapPurchase(row) : null
+    return findPurchaseByIdempotency(this, accountId, idempotencyKey)
   }
 
   async findPurchaseByPaymentIntent(paymentIntentId: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_purchases WHERE stripe_payment_intent_id=? ORDER BY created_at DESC LIMIT 1', [paymentIntentId])
-    return row ? mapPurchase(row) : null
+    return findPurchaseByPaymentIntent(this, paymentIntentId)
   }
 
   async updatePurchase(id: string, patch: { state?: string; paymentIntentId?: string | null; checkoutSessionId?: string | null; checkoutUrl?: string | null; amountMinor?: number; refundedMinor?: number; disputeStatus?: string | null }): Promise<void> {
-    await this.db.run(
-      `UPDATE payvora_purchases SET
-         state=COALESCE(?, state),
-         stripe_payment_intent_id=COALESCE(?, stripe_payment_intent_id),
-         checkout_session_id=COALESCE(?, checkout_session_id),
-         checkout_url=COALESCE(?, checkout_url),
-         amount_minor=COALESCE(?, amount_minor),
-         refunded_minor=COALESCE(?, refunded_minor),
-         dispute_status=COALESCE(?, dispute_status),
-         updated_at=?
-       WHERE id=?`,
-      [patch.state ?? null, patch.paymentIntentId ?? null, patch.checkoutSessionId ?? null, patch.checkoutUrl ?? null, patch.amountMinor ?? null, patch.refundedMinor ?? null, patch.disputeStatus ?? null, this.iso(), id],
-    )
+    return updatePurchase(this, id, patch)
   }
 
   async listPurchasesWithIntent(olderThanIso: string): Promise<any[]> {
-    const rows = await this.db.all<any>(
-      `SELECT * FROM payvora_purchases WHERE state IN ('attempting', 'processing') AND stripe_payment_intent_id IS NOT NULL AND updated_at <= ?`,
-      [olderThanIso],
-    )
-    return rows.map(mapPurchase)
+    return listPurchasesWithIntent(this, olderThanIso)
   }
 
   async insertVoucherBatch(input: { name: string; kind: VoucherKind; creditsAmount: number; grantMode: VoucherGrantMode; expiresAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<VoucherBatchRow> {
