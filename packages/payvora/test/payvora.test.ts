@@ -18,6 +18,7 @@ import { HTTP_ROUTES, createPayvora, defineService, getDiagnostics, inspectProje
 import { isMysqlUrl, mysqlConnectionUrl, toPg } from '../dist/storage/driver.js'
 import { schemaSql } from '../dist/storage/schema.js'
 import { PayvoraError } from '../dist/errors.js'
+import { repoRoot } from './repo-root.js'
 
 const urls = { successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel' }
 
@@ -817,7 +818,7 @@ test('http owner routes, bad webhook, live gate, manifest, cli, mcp', async () =
   assert.ok(calls[0]?.includes('/v1/products'))
 
   const manifest = readManifest()
-  const docsManifest = JSON.parse(readFileSync(new URL('../../../docs/agents/capabilities.json', import.meta.url), 'utf8'))
+  const docsManifest = JSON.parse(readFileSync(path.join(repoRoot(import.meta.dirname), 'docs/agents/capabilities.json'), 'utf8'))
   assert.deepEqual(manifest, docsManifest)
   assert.equal(manifest.hostedControlPlane, 'unsupported')
   const info = await infoCommand()
@@ -903,7 +904,7 @@ test('http owner routes, bad webhook, live gate, manifest, cli, mcp', async () =
 })
 
 test('phase 5 agent surfaces', async () => {
-  const root = path.resolve(import.meta.dirname, '../../..')
+  const root = repoRoot(import.meta.dirname)
   const fixture = mkdtempSync(path.join(tmpdir(), 'payvora-p5-'))
   writeFileSync(path.join(fixture, 'package.json'), JSON.stringify({ dependencies: { payvora: '0.1.0', filevora: '0.1.0', express: '4.0.0' } }))
   writeFileSync(path.join(fixture, 'pnpm-lock.yaml'), '')
@@ -1147,7 +1148,7 @@ test('phase 5 agent surfaces', async () => {
   assert.ok(configSchema.required.includes('storage'))
   assert.deepEqual(configSchema.properties.stripe.properties.mode.enum, ['fake', 'test', 'live'])
   assert.deepEqual(configSchema.properties.stripe.properties.channels.items.enum, ['checkout', 'spt', 'mpp'])
-  const recipes = spawnSync(process.execPath, ['--experimental-strip-types', 'scripts/recipes.ts'], { cwd: root, encoding: 'utf8' })
+  const recipes = spawnSync(process.execPath, ['scripts-dist/recipes.js'], { cwd: root, encoding: 'utf8' })
   assert.equal(recipes.status, 0, recipes.stderr || recipes.stdout)
 })
 

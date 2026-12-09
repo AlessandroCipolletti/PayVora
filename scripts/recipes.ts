@@ -21,7 +21,8 @@ const examples = [
   ['examples/next-app-router/server.ts', '--check'],
 ]
 for (const args of examples) {
-  const result = spawnSync(process.execPath, ['--experimental-strip-types', ...args], { cwd: root, stdio: 'inherit' })
+  const compiled = [args[0].replace(/^examples\//, 'examples-dist/').replace(/\.ts$/, '.js'), ...args.slice(1)]
+  const result = spawnSync(process.execPath, compiled, { cwd: root, stdio: 'inherit' })
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
 

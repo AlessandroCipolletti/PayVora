@@ -92,7 +92,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json && node --experimental-strip-types --test --test-reporter=spec test/**/*.test.ts"
+    "test": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p ../../tsconfig.recipes.json && tsc -p ../../tsconfig.examples.json && node --test --test-reporter=spec test-dist/*.test.js"
   },
   "optionalDependencies": {
     "better-sqlite3": "^13.2.0",

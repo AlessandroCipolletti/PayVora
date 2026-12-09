@@ -5,8 +5,9 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { ERRORS } from '../dist/errors.js'
 import { HTTP_ROUTES, REQUIRED_SCHEMA_VERSION } from '../dist/server/index.js'
+import { repoRoot } from './repo-root.js'
 
-const root = fileURLToPath(new URL('../../../', import.meta.url))
+const root = repoRoot(fileURLToPath(new URL('.', import.meta.url)))
 
 const featureFiles: Record<string, string> = {
   sqliteMetadata: 'schema-ddl.test.ts',

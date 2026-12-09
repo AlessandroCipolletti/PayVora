@@ -12,7 +12,7 @@
     "lint": "eslint .",
     "test": "pnpm --filter ./packages/payvora test",
     "ci": "pnpm typecheck && pnpm lint && pnpm test",
-    "recipes": "pnpm --filter ./packages/payvora build && node --experimental-strip-types scripts/recipes.ts",
+    "recipes": "pnpm --filter ./packages/payvora build && tsc -p tsconfig.recipes.json && tsc -p tsconfig.examples.json && node scripts-dist/recipes.js",
     "test:stripe-test": "node --experimental-strip-types scripts/stripe-test.ts",
     "payvora": "node --experimental-strip-types packages/payvora/src/cli/main.ts"
   },

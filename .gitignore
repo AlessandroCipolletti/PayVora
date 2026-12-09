@@ -1,5 +1,8 @@
 node_modules
 dist
+packages/payvora/test-dist
+scripts-dist
+examples-dist
 *.tsbuildinfo
 .DS_Store
 .env
