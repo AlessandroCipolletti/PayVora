@@ -39,7 +39,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 7
+export const REQUIRED_SCHEMA_VERSION = 8
 
 
 export class Payvora {
@@ -175,6 +175,12 @@ export class Payvora {
       if (!ensured) throw new PayvoraError('ACCOUNT_NOT_FOUND')
       await store.lockAccount(ensured.accountId)
       const account = (await store.getAccount(ensured.accountId)) ?? ensured
+      if (input.direction === 'debit' && input.kind === 'debit' && this.config.blockDebitWhenPastDue && account.status === 'past_due') {
+        throw new PayvoraError('SUBSCRIPTION_PAST_DUE')
+      }
+      if (input.direction === 'debit' && input.kind === 'debit' && this.config.blockDebitWhenPaused && accountPaused(account, this.config.now())) {
+        throw new PayvoraError('SUBSCRIPTION_PAUSED')
+      }
       if (input.direction === 'debit' && account.creditsBalance < input.amount) throw new PayvoraError('INSUFFICIENT_CREDITS', { balance: account.creditsBalance, amount: input.amount })
       const balanceAfter = input.direction === 'debit' ? account.creditsBalance - input.amount : account.creditsBalance + input.amount
       await store.updateAccount(account.accountId, { creditsBalance: balanceAfter })
@@ -611,6 +617,8 @@ export class Payvora {
       periodEnd = period ? new Date(period * 1000).toISOString() : null
     }
     const credits = interval === 'year' ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
+    const previous = await store.getAccount(accountId)
+    const previousSubscriptionId = previous?.stripeSubscriptionId ?? null
     await this.withEvents(() => store.transaction(async () => {
       await store.ensureAccount(accountId, session.metadata.userId || undefined)
       await store.updateAccount(accountId, {
@@ -637,6 +645,13 @@ export class Payvora {
       }
       await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription ?? session.payment_intent, planId: plan.id, channel: session.metadata.channel || 'checkout', metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, planId: plan.id } })
     }))
+    if (previousSubscriptionId && session.subscription && previousSubscriptionId !== session.subscription && this.stripe) {
+      try {
+        await this.stripe.cancelSubscription({ subscriptionId: previousSubscriptionId })
+      } catch {
+        // The replaced subscription may already be canceled.
+      }
+    }
     await this.recordRedemption(session, 'subscription_initial')
   }
 
@@ -705,40 +720,69 @@ export class Payvora {
     const credits = interval === 'year' ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
     const period = subscriptionPeriodEndUnix(subscription)
     const store = await this.use()
+    const resumePending = subscription.metadata.payvora_resume === 'pending'
+    const earlyRenewal = subscription.metadata.payvora_early_renewal === '1' || reason === 'subscription_cycle'
+    const lifecycle = resumePending ? 'subscription.resumed' : earlyRenewal ? 'subscription.renewed' : 'subscription.upgraded'
     await this.withEvents(() => store.transaction(async () => {
       await store.updateAccount(accountId, {
         planId: plan.id,
         billingInterval: interval,
-        status: subscription.status === 'active' ? 'active' : subscription.status,
+        status: subscription.status === 'active' || resumePending ? 'active' : subscription.status,
         currentPeriodEnd: period ? new Date(period * 1000).toISOString() : null,
         stripeSubscriptionId: subscription.id,
+        ...(resumePending ? { pausedAt: null, pauseStartsAt: null, pauseEndsAt: null } : {}),
       })
       if (credits > 0) {
-        await this.credits.grant({ accountId, amount: credits, reason: reason === 'subscription_cycle' ? 'subscription_renewal' : 'subscription_upgrade', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { billingReason: reason } })
+        await this.credits.grant({ accountId, amount: credits, reason: lifecycle === 'subscription.upgraded' ? 'subscription_upgrade' : 'subscription_renewal', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { billingReason: reason } })
       }
-      await store.insertPayment({ accountId, type: reason === 'subscription_cycle' ? 'renewal' : 'upgrade', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, planId: plan.id, channel: 'invoice', metadata: { billingInterval: interval } })
+      await store.insertPayment({ accountId, type: lifecycle === 'subscription.upgraded' ? 'upgrade' : 'renewal', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, planId: plan.id, channel: 'invoice', metadata: { billingInterval: interval } })
       await store.audit({ accountId, action: 'invoice_paid', payload: { invoiceId: invoice.id, billingReason: reason } })
+      await store.resolveUpgradeAttempts(accountId)
       await this.recordEvent({
         type: 'invoice.paid',
         accountId,
         correlationId: String(invoice.id),
         data: { invoiceId: String(invoice.id), billingReason: String(reason), amountMinor: Number(invoice.amount_paid ?? 0), currency: String(invoice.currency ?? plan.currency) },
       })
-      await this.recordEvent({
-        type: reason === 'subscription_cycle' ? 'subscription.renewed' : 'subscription.upgraded',
-        accountId,
-        correlationId: String(invoice.id),
-        data: { planId: plan.id, billingInterval: interval },
-      })
+      if (lifecycle === 'subscription.resumed') {
+        await this.recordEvent({
+          type: 'subscription.resumed',
+          accountId,
+          correlationId: String(invoice.id),
+          data: { stripeSubscriptionId: subscription.id },
+        })
+      } else {
+        await this.recordEvent({
+          type: lifecycle,
+          accountId,
+          correlationId: String(invoice.id),
+          data: { planId: plan.id, billingInterval: interval },
+        })
+      }
     }))
+    if ((resumePending || subscription.metadata.payvora_early_renewal === '1') && this.stripe) {
+      await this.stripe.updateSubscription({
+        subscriptionId: subscription.id,
+        metadata: { ...subscription.metadata, payvora_resume: '', payvora_early_renewal: '' },
+      })
+    }
   }
 
   private async onSubscriptionUpdated(subscription: Record<string, any>): Promise<void> {
     const store = await this.use()
+    if (subscription.status === 'past_due' && subscription.id && this.stripe) {
+      try {
+        const live = await this.stripe.retrieveSubscription(subscription.id)
+        subscription = { ...subscription, status: live.status, cancel_at_period_end: live.cancel_at_period_end, items: live.items, current_period_end: live.current_period_end }
+      } catch {
+        // Keep the webhook payload when Stripe cannot be read.
+      }
+    }
     const accountId = subscription.metadata?.accountId as string | undefined
     if (!accountId) return
     const account = await store.getAccount(accountId)
     if (!account) return
+    if (account.stripeSubscriptionId && subscription.id && account.stripeSubscriptionId !== subscription.id) return
     const cancel = Boolean(subscription.cancel_at_period_end)
     const period = subscriptionPeriodEndUnix(subscription)
     const patch: Partial<AccountRow> = {
@@ -746,10 +790,21 @@ export class Payvora {
       status: subscription.status ?? account.status,
       currentPeriodEnd: period ? new Date(period * 1000).toISOString() : account.currentPeriodEnd,
     }
+    const priceId = subscription.items?.data?.[0]?.price?.id as string | undefined
+    if (priceId) {
+      const price = await store.findPlanPriceByStripePriceId(priceId)
+      if (price) {
+        patch.planId = price.planId
+        patch.billingInterval = price.interval
+      }
+    }
     if (cancel) patch.autoPurchaseExtraCredits = false
     if (!cancel && account.cancelAtPeriodEnd) patch.autoPurchaseExtraCredits = true
     const scheduled = cancel && !account.cancelAtPeriodEnd
     const reverted = !cancel && account.cancelAtPeriodEnd
+    const nextStatus = patch.status ?? account.status
+    const becamePastDue = nextStatus === 'past_due' && account.status !== 'past_due'
+    const recovered = nextStatus === 'active' && account.status === 'past_due'
     await this.withEvents(() => store.transaction(async () => {
       await store.updateAccount(accountId, patch)
       if (scheduled) {
@@ -768,6 +823,22 @@ export class Payvora {
           data: { stripeSubscriptionId: subscription.id, cancelAtPeriodEnd: false },
         })
       }
+      if (becamePastDue) {
+        await this.recordEvent({
+          type: 'subscription.past_due',
+          accountId,
+          correlationId: String(subscription.id),
+          data: { stripeSubscriptionId: subscription.id },
+        })
+      }
+      if (recovered) {
+        await this.recordEvent({
+          type: 'subscription.recovered',
+          accountId,
+          correlationId: String(subscription.id),
+          data: { stripeSubscriptionId: subscription.id },
+        })
+      }
     }))
   }
 
@@ -777,6 +848,8 @@ export class Payvora {
     if (!accountId) return
     const account = await store.getAccount(accountId)
     if (!account) return
+    if (account.stripeSubscriptionId && account.stripeSubscriptionId !== subscription.id) return
+    if (account.status === 'canceled' && !account.stripeSubscriptionId) return
     await this.withEvents(() => store.transaction(async () => {
       if (account.creditsBalance > 0) {
         await this.mutateCredits({ accountId, amount: account.creditsBalance, reason: 'subscription_ended', idempotencyKey: `sub-end:${subscription.id}:${eventId}`, direction: 'debit', kind: 'expire' })
@@ -1211,6 +1284,12 @@ export class Payvora {
 }
 
 
+function accountPaused(account: { pauseStartsAt: string | null; pauseEndsAt: string | null }, now: Date): boolean {
+  if (!account.pauseStartsAt || !account.pauseEndsAt) return false
+  const time = now.getTime()
+  return time >= Date.parse(account.pauseStartsAt) && time < Date.parse(account.pauseEndsAt)
+}
+
 function creditEventType(kind: string): 'credit.granted' | 'credit.debited' | 'credit.refunded' | 'credit.expired' | 'credit.auto_top_up' {
   if (kind === 'debit') return 'credit.debited'
   if (kind === 'refund') return 'credit.refunded'
@@ -1252,6 +1331,13 @@ export const HTTP_ROUTES = [
   { method: 'POST', path: '/v1/portal', auth: 'owner', summary: 'Stripe Customer Portal' },
   { method: 'POST', path: '/v1/discounts/validate', auth: 'public', summary: 'Validate a discount code' },
   { method: 'POST', path: '/v1/subscriptions/change', auth: 'owner', summary: 'Upgrade or schedule downgrade' },
+  { method: 'POST', path: '/v1/subscriptions/cancel', auth: 'owner', summary: 'Cancel a subscription' },
+  { method: 'POST', path: '/v1/subscriptions/reactivate', auth: 'owner', summary: 'Reactivate a subscription' },
+  { method: 'POST', path: '/v1/subscriptions/pause', auth: 'owner', summary: 'Pause a subscription for skipped cycles' },
+  { method: 'POST', path: '/v1/subscriptions/resume', auth: 'owner', summary: 'Resume a paused subscription' },
+  { method: 'POST', path: '/v1/subscriptions/preview-change', auth: 'owner', summary: 'Preview a subscription change' },
+  { method: 'POST', path: '/v1/subscriptions/renew-early', auth: 'owner', summary: 'Renew a subscription early' },
+  { method: 'POST', path: '/v1/subscriptions/save-offer', auth: 'owner', summary: 'Grant a retention save offer' },
   { method: 'POST', path: '/v1/subscriptions/cancel-scheduled-downgrade', auth: 'owner', summary: 'Cancel scheduled downgrade' },
   { method: 'GET', path: '/v1/admin/discounts', auth: 'admin', summary: 'List discount codes' },
   { method: 'POST', path: '/v1/admin/discounts', auth: 'admin', summary: 'Create or update a discount code' },

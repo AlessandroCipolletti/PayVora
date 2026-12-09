@@ -22,6 +22,32 @@ export function createWebhooks(host: ModuleHost) {
         await store.audit({ accountId: event.data.object?.metadata?.accountId ?? null, action: 'webhook_received', payload: { eventId: event.id, type: event.type } })
         if (event.type === 'checkout.session.completed') await host.onCheckoutCompleted(event.data.object)
         if (event.type === 'invoice.paid') await host.onInvoicePaid(event.data.object)
+        if (event.type === 'invoice.marked_uncollectible') {
+          const subscriptionId = event.data.object?.subscription
+          if (typeof subscriptionId === 'string' && host.stripe) {
+            const subscription = await host.stripe.retrieveSubscription(subscriptionId)
+            await host.onSubscriptionDeleted(subscription, event.id)
+          }
+        }
+        if (event.type === 'subscription_schedule.completed' || event.type === 'subscription_schedule.released' || event.type === 'subscription_schedule.canceled') {
+          const scheduleId = event.data.object?.id
+          if (typeof scheduleId === 'string') {
+            const scheduled = await store.findAccountByScheduleId(scheduleId)
+            if (scheduled) await store.updateAccount(scheduled.accountId, { pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
+          }
+        }
+        if (event.type === 'setup_intent.succeeded') {
+          const customerId = event.data.object?.customer
+          if (typeof customerId === 'string' && host.stripe) {
+            const pastDue = await host.stripe.listPastDueSubscriptions(customerId)
+            for (const subscription of pastDue) {
+              const paid = await host.stripe.payLatestOpenInvoice({ customerId, subscriptionId: subscription.id })
+              if (!paid.paid) continue
+              const current = await host.stripe.retrieveSubscription(subscription.id)
+              await host.onSubscriptionUpdated(current)
+            }
+          }
+        }
         if (event.type === 'invoice.payment_failed') {
           const accountId = event.data.object?.metadata?.accountId ?? null
           const invoiceId = event.data.object?.id ?? null

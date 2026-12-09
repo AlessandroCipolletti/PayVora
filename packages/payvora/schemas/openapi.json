@@ -243,6 +243,62 @@
         }
       }
     },
+    "/v1/subscriptions/cancel": {
+      "post": {
+        "summary": "Cancel a subscription",
+        "operationId": "post_v1_subscriptions_cancel",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Cancel a subscription" } }
+      }
+    },
+    "/v1/subscriptions/reactivate": {
+      "post": {
+        "summary": "Reactivate a subscription",
+        "operationId": "post_v1_subscriptions_reactivate",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Reactivate a subscription" } }
+      }
+    },
+    "/v1/subscriptions/pause": {
+      "post": {
+        "summary": "Pause a subscription for skipped cycles",
+        "operationId": "post_v1_subscriptions_pause",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Pause a subscription for skipped cycles" } }
+      }
+    },
+    "/v1/subscriptions/resume": {
+      "post": {
+        "summary": "Resume a paused subscription",
+        "operationId": "post_v1_subscriptions_resume",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Resume a paused subscription" } }
+      }
+    },
+    "/v1/subscriptions/preview-change": {
+      "post": {
+        "summary": "Preview a subscription change",
+        "operationId": "post_v1_subscriptions_preview_change",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Preview a subscription change" } }
+      }
+    },
+    "/v1/subscriptions/renew-early": {
+      "post": {
+        "summary": "Renew a subscription early",
+        "operationId": "post_v1_subscriptions_renew_early",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Renew a subscription early" } }
+      }
+    },
+    "/v1/subscriptions/save-offer": {
+      "post": {
+        "summary": "Grant a retention save offer",
+        "operationId": "post_v1_subscriptions_save_offer",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Grant a retention save offer" } }
+      }
+    },
     "/v1/admin/discounts": {
       "get": {
         "summary": "List discount codes",

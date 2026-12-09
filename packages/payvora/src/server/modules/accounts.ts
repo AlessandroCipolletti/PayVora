@@ -20,10 +20,10 @@ export function createAccounts(host: ModuleHost) {
 
 export function createPortal(host: ModuleHost) {
   return {
-    createSession: async (input: { accountId: string; returnUrl: string }) => {
+    createSession: async (input: { accountId: string; returnUrl: string; configurationId?: string; features?: { allowCancel?: boolean; allowPlanSwitch?: boolean; allowPaymentMethodUpdate?: boolean; allowInvoiceHistory?: boolean; allowCustomerUpdate?: boolean } }) => {
       const account = await (await host.use()).getAccount(input.accountId)
       if (!account?.stripeCustomerId) throw new PayvoraError('ACCOUNT_NOT_FOUND', {}, 'Stripe customer is missing')
-      return host.requireStripe().createPortalSession({ customerId: account.stripeCustomerId, returnUrl: input.returnUrl })
+      return host.requireStripe().createPortalSession({ customerId: account.stripeCustomerId, returnUrl: input.returnUrl, configurationId: input.configurationId, features: input.features })
     },
   }
 }

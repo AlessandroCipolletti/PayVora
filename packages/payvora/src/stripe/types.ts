@@ -11,7 +11,35 @@ export interface StripeSubscription {
   cancel_at_period_end: boolean
   current_period_end: number
   metadata: Record<string, string>
-  items: { data: Array<{ price: { id: string; unit_amount: number; recurring?: { interval: string } }; current_period_end?: number }> }
+  items: { data: Array<{ id?: string; price: { id: string; unit_amount: number; currency?: string; recurring?: { interval: string } }; current_period_end?: number }> }
+  pause_collection?: { behavior: 'void'; resumes_at: number } | null
+}
+
+export interface PortalFeatures {
+  allowCancel?: boolean
+  allowPlanSwitch?: boolean
+  allowPaymentMethodUpdate?: boolean
+  allowInvoiceHistory?: boolean
+  allowCustomerUpdate?: boolean
+}
+
+export interface UpdateSubscriptionInput {
+  subscriptionId: string
+  priceId?: string
+  cancelAtPeriodEnd?: boolean
+  billingCycleAnchor?: 'now'
+  prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice'
+  metadata?: Record<string, string>
+  creditGrant?: 'full' | 'none'
+  paymentBehavior?: 'error_if_incomplete' | 'pending_if_incomplete'
+  pauseCollection?: { behavior: 'void'; resumesAt: number } | null
+  couponId?: string
+}
+
+export interface UpdateSubscriptionResult {
+  subscription: StripeSubscription
+  invoiceEvent?: StripeEvent
+  requiresAction?: { clientSecret: string; paymentIntentId: string; invoiceId: string }
 }
 
 export interface CheckoutSessionResult {
@@ -69,17 +97,14 @@ export interface StripePort {
     idempotencyKey: string
   }): Promise<CheckoutSessionResult>
   expireCheckoutSession(sessionId: string): Promise<void>
-  createPortalSession(input: { customerId: string; returnUrl: string }): Promise<{ url: string }>
+  createPortalSession(input: { customerId: string; returnUrl: string; configurationId?: string; features?: PortalFeatures }): Promise<{ url: string; configurationId?: string }>
   retrieveSubscription(subscriptionId: string): Promise<StripeSubscription>
-  updateSubscription(input: {
-    subscriptionId: string
-    priceId?: string
-    cancelAtPeriodEnd?: boolean
-    billingCycleAnchor?: 'now'
-    prorationBehavior?: 'none'
-    metadata?: Record<string, string>
-    creditGrant?: 'full' | 'none'
-  }): Promise<{ subscription: StripeSubscription; invoiceEvent?: StripeEvent }>
+  updateSubscription(input: UpdateSubscriptionInput): Promise<UpdateSubscriptionResult>
+  cancelSubscription(input: { subscriptionId: string; invoiceNow?: boolean }): Promise<StripeSubscription>
+  previewUpcomingInvoice(input: { subscriptionId: string; priceId: string; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice'; billingCycleAnchor?: 'now' }): Promise<{ amountDue: number; currency: string; subtotal: number }>
+  voidOpenInvoices(subscriptionId: string): Promise<string[]>
+  listPastDueSubscriptions(customerId: string): Promise<Array<{ id: string }>>
+  payLatestOpenInvoice(input: { customerId: string; subscriptionId: string }): Promise<{ invoiceId: string | null; paid: boolean }>
   payOffSession(input: { customerId: string; priceId: string; quantity: number; metadata: Record<string, string>; idempotencyKey: string }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }>
   createCoupon(input: { percentOff?: number; amountOffCents?: number; currency?: string; duration: 'once' }): Promise<{ id: string }>
   createPromotionCode(input: { couponId: string; code: string }): Promise<{ id: string; code: string }>

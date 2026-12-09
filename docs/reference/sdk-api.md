@@ -41,7 +41,7 @@ import { createPayvoraHandler } from 'payvora/http'
 
 `discounts.upsert`, `list`, `sync`, `deactivate`, `validate`, `listRedemptions`.
 
-`portal.createSession`. `subscriptions.change`, `cancelScheduledDowngrade`, `applyDueDowngrades`.
+`portal.createSession` accepts `returnUrl` plus `configurationId` or `features` (`allowCancel`, `allowPlanSwitch`, `allowPaymentMethodUpdate`, `allowInvoiceHistory`, `allowCustomerUpdate`). `subscriptions.change`, `previewChange`, `cancel`, `reactivate`, `pause`, `resume`, `renewEarly`, `grantSaveOffer`, `cancelScheduledDowngrade`, `applyDueDowngrades`. `change` accepts `currency` and `prorationMode` (`none`, `stripe_proration`, `unspent_credit_coupon`). A same-plan month/year switch is allowed. An upgrade that needs 3DS returns `requires_action` and does not mark the account past due.
 
 `admin.listAccounts`, `listPayments`, `listAudit`, `grantCredits`, `refund`. `listPayments` can filter on `planId`, `packageId`, and `oneTimePriceId`.
 

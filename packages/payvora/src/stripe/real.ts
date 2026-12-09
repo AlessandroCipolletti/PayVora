@@ -1,7 +1,7 @@
-import { PayvoraError } from '../errors.js'
+import { isPayvoraError, PayvoraError } from '../errors.js'
 import type { RequestMetadataTag } from '../config.js'
 import { subscriptionPeriodEndUnix } from '../server/modules/period.js'
-import type { CreatedPrice, PaymentIntentResult, SptRecord, StripeEvent, StripePort, StripeSubscription } from './types.js'
+import type { CreatedPrice, PaymentIntentResult, PortalFeatures, SptRecord, StripePort, StripeSubscription, UpdateSubscriptionInput, UpdateSubscriptionResult } from './types.js'
 
 /**
  * Stripe REST adapter. SPT confirmation uses payment_method_data[shared_payment_granted_token].
@@ -156,24 +156,30 @@ export class RealStripe implements StripePort {
     await this.request('POST', `/checkout/sessions/${sessionId}/expire`)
   }
 
-  async createPortalSession(input: { customerId: string; returnUrl: string }): Promise<{ url: string }> {
-    const session = await this.request('POST', '/billing_portal/sessions', { customer: input.customerId, return_url: input.returnUrl })
-    return { url: session.url }
+  async createPortalSession(input: { customerId: string; returnUrl: string; configurationId?: string; features?: PortalFeatures }): Promise<{ url: string; configurationId?: string }> {
+    let configurationId = input.configurationId
+    if (!configurationId && input.features) {
+      const features = input.features
+      const configuration = await this.request('POST', '/billing_portal/configurations', {
+        features: {
+          subscription_cancel: { enabled: features.allowCancel !== false },
+          subscription_update: { enabled: features.allowPlanSwitch === true },
+          payment_method_update: { enabled: features.allowPaymentMethodUpdate !== false },
+          invoice_history: { enabled: features.allowInvoiceHistory !== false },
+          customer_update: { enabled: features.allowCustomerUpdate === true, allowed_updates: features.allowCustomerUpdate ? ['email', 'address'] : [] },
+        },
+      })
+      configurationId = configuration.id
+    }
+    const session = await this.request('POST', '/billing_portal/sessions', { customer: input.customerId, return_url: input.returnUrl, configuration: configurationId })
+    return { url: session.url, configurationId }
   }
 
   async retrieveSubscription(subscriptionId: string): Promise<StripeSubscription> {
     return mapSubscription(await this.request('GET', `/subscriptions/${subscriptionId}`), '')
   }
 
-  async updateSubscription(input: {
-    subscriptionId: string
-    priceId?: string
-    cancelAtPeriodEnd?: boolean
-    billingCycleAnchor?: 'now'
-    prorationBehavior?: 'none'
-    metadata?: Record<string, string>
-    creditGrant?: 'full' | 'none'
-  }): Promise<{ subscription: StripeSubscription; invoiceEvent?: StripeEvent }> {
+  async updateSubscription(input: UpdateSubscriptionInput): Promise<UpdateSubscriptionResult> {
     const current = await this.retrieveSubscription(input.subscriptionId)
     const body: Record<string, unknown> = {
       proration_behavior: input.prorationBehavior ?? 'none',
@@ -181,15 +187,36 @@ export class RealStripe implements StripePort {
       cancel_at_period_end: input.cancelAtPeriodEnd,
     }
     if (input.billingCycleAnchor) body.billing_cycle_anchor = input.billingCycleAnchor
+    if (input.paymentBehavior) body.payment_behavior = input.paymentBehavior
+    if (input.couponId) body.discounts = [{ coupon: input.couponId }]
+    if (input.pauseCollection) body.pause_collection = { behavior: 'void', resumes_at: input.pauseCollection.resumesAt }
+    if (input.pauseCollection === null) body.pause_collection = ''
     if (input.priceId) {
-      body.items = [{ id: current.items.data[0] ? undefined : undefined, price: input.priceId }]
-      const itemId = (current as unknown as { items: { data: Array<{ id?: string }> } }).items.data[0]?.id
+      const itemId = current.items.data[0]?.id
       body.items = [{ id: itemId, price: input.priceId }]
     }
-    const subscription = await this.request('POST', `/subscriptions/${input.subscriptionId}`, { ...body, expand: ['latest_invoice'] })
+    let subscription: any
+    try {
+      subscription = await this.request('POST', `/subscriptions/${input.subscriptionId}`, { ...body, expand: ['latest_invoice'] })
+    } catch (error) {
+      if ((input.priceId || input.billingCycleAnchor === 'now') && input.paymentBehavior !== 'pending_if_incomplete' && isAuthenticationRequired(error)) {
+        subscription = await this.request('POST', `/subscriptions/${input.subscriptionId}`, { ...body, payment_behavior: 'pending_if_incomplete', expand: ['latest_invoice.payment_intent'] })
+        const invoice = typeof subscription.latest_invoice === 'string' ? await this.request('GET', `/invoices/${subscription.latest_invoice}`) : subscription.latest_invoice
+        const intent = invoice?.payment_intent
+        return {
+          subscription: mapSubscription(subscription, ''),
+          requiresAction: {
+            clientSecret: typeof intent === 'object' ? intent?.client_secret ?? '' : '',
+            paymentIntentId: typeof intent === 'string' ? intent : intent?.id ?? '',
+            invoiceId: invoice?.id ?? '',
+          },
+        }
+      }
+      throw error
+    }
     let invoice = subscription.latest_invoice
     if (typeof invoice === 'string') invoice = await this.request('GET', `/invoices/${invoice}`)
-    const invoiceEvent = invoice && input.priceId
+    const invoiceEvent = invoice && (input.priceId || input.billingCycleAnchor)
       ? {
           id: `evt_local_${invoice.id ?? invoice}`,
           type: 'invoice.paid',
@@ -197,6 +224,54 @@ export class RealStripe implements StripePort {
         }
       : undefined
     return { subscription: mapSubscription(subscription, ''), invoiceEvent }
+  }
+
+  async cancelSubscription(input: { subscriptionId: string; invoiceNow?: boolean }): Promise<StripeSubscription> {
+    const query = new URLSearchParams()
+    query.set('invoice_now', input.invoiceNow ? 'true' : 'false')
+    query.set('prorate', input.invoiceNow ? 'true' : 'false')
+    return mapSubscription(await this.request('DELETE', `/subscriptions/${input.subscriptionId}?${query.toString()}`), '')
+  }
+
+  async previewUpcomingInvoice(input: { subscriptionId: string; priceId: string; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice'; billingCycleAnchor?: 'now' }): Promise<{ amountDue: number; currency: string; subtotal: number }> {
+    const current = await this.retrieveSubscription(input.subscriptionId)
+    const preview = await this.request('POST', '/invoices/create_preview', {
+      subscription: input.subscriptionId,
+      subscription_details: {
+        proration_behavior: input.prorationBehavior ?? 'none',
+        billing_cycle_anchor: input.billingCycleAnchor,
+        items: [{ id: current.items.data[0]?.id, price: input.priceId }],
+      },
+    })
+    return { amountDue: Number(preview.amount_due ?? 0), currency: String(preview.currency ?? ''), subtotal: Number(preview.subtotal ?? 0) }
+  }
+
+  async voidOpenInvoices(subscriptionId: string): Promise<string[]> {
+    const voided: string[] = []
+    for (const status of ['open', 'draft']) {
+      const listed = await this.request('GET', `/invoices?${new URLSearchParams({ subscription: subscriptionId, status, limit: '100' }).toString()}`)
+      for (const invoice of listed.data ?? []) {
+        if (status === 'open') await this.request('POST', `/invoices/${invoice.id}/void`, {})
+        else await this.request('DELETE', `/invoices/${invoice.id}`)
+        voided.push(invoice.id)
+      }
+    }
+    return voided
+  }
+
+  async listPastDueSubscriptions(customerId: string): Promise<Array<{ id: string }>> {
+    const query = new URLSearchParams({ customer: customerId, status: 'past_due', limit: '100' })
+    const listed = await this.request('GET', `/subscriptions?${query.toString()}`)
+    return (listed.data ?? []).map((subscription: { id: string }) => ({ id: subscription.id }))
+  }
+
+  async payLatestOpenInvoice(input: { customerId: string; subscriptionId: string }): Promise<{ invoiceId: string | null; paid: boolean }> {
+    const query = new URLSearchParams({ customer: input.customerId, subscription: input.subscriptionId, status: 'open', limit: '1' })
+    const listed = await this.request('GET', `/invoices?${query.toString()}`)
+    const invoice = listed.data?.[0]
+    if (!invoice?.id) return { invoiceId: null, paid: false }
+    const paid = await this.request('POST', `/invoices/${invoice.id}/pay`, {})
+    return { invoiceId: paid.id ?? invoice.id, paid: paid.status === 'paid' }
   }
 
   async payOffSession(input: { customerId: string; priceId: string; quantity: number; metadata: Record<string, string>; idempotencyKey: string }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }> {
@@ -343,6 +418,12 @@ function mapSubscription(subscription: Record<string, any>, fallbackCustomer: st
     metadata: subscription.metadata ?? {},
     items: subscription.items ?? { data: [] },
   }
+}
+
+function isAuthenticationRequired(error: unknown): boolean {
+  if (!isPayvoraError(error)) return false
+  const code = String(error.details.code ?? '')
+  return code === 'authentication_required' || code === 'invoice_payment_intent_requires_action'
 }
 
 function mapIntentStatus(status: string): PaymentIntentResult['status'] {

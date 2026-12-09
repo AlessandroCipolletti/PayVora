@@ -20,6 +20,8 @@ export interface PayvoraConfigInput {
   verifiedChannels?: PaymentChannel[]
   now?: () => Date
   lock?: LockAdapter
+  blockDebitWhenPastDue?: boolean
+  blockDebitWhenPaused?: boolean
   webhookVerifier?: WebhookVerifier
   stripe?: {
     secretKey?: string
@@ -41,6 +43,8 @@ export interface ResolvedConfig {
   verifiedChannels: PaymentChannel[]
   now: () => Date
   lock?: LockAdapter
+  blockDebitWhenPastDue: boolean
+  blockDebitWhenPaused: boolean
   webhookVerifier?: WebhookVerifier
   stripe: {
     secretKey?: string
@@ -81,6 +85,8 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
     verifiedChannels: input.verifiedChannels ?? [],
     now: input.now ?? (() => new Date()),
     lock: input.lock,
+    blockDebitWhenPastDue: input.blockDebitWhenPastDue ?? true,
+    blockDebitWhenPaused: input.blockDebitWhenPaused ?? true,
     webhookVerifier: input.webhookVerifier,
     stripe: {
       secretKey: input.stripe?.secretKey,

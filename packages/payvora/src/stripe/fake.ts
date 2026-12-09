@@ -8,6 +8,8 @@ import type {
   StripeEvent,
   StripePort,
   StripeSubscription,
+  UpdateSubscriptionInput,
+  PortalFeatures,
 } from './types.js'
 
 interface FakeSession {
@@ -53,6 +55,9 @@ export class FakeStripe implements StripePort {
   readonly refunds: Array<{ id: string; paymentIntentId: string; amount: number }> = []
   readonly schedules = new Map<string, { id: string; subscriptionId: string; currentPriceId: string; nextPriceId: string; currentPeriodEnd: number; status: 'active' | 'released' }>()
   offSessionResult: 'paid' | 'failed' = 'paid'
+  upgradeOutcome: 'paid' | 'requires_action' = 'paid'
+  readonly openInvoices: Array<{ id: string; subscriptionId: string; customerId: string; status: 'open' | 'draft' | 'paid' }> = []
+  readonly portalConfigurations: Array<{ id: string; features?: PortalFeatures }> = []
   readonly voidedInvoiceIds: string[] = []
   readonly chargeTrialEnds: number[] = []
   private renewalCount = 0
@@ -188,9 +193,15 @@ export class FakeStripe implements StripePort {
     return 0
   }
 
-  async createPortalSession(input: { customerId: string; returnUrl: string }): Promise<{ url: string }> {
+  async createPortalSession(input: { customerId: string; returnUrl: string; configurationId?: string; features?: PortalFeatures }): Promise<{ url: string; configurationId?: string }> {
     if (!this.customers.has(input.customerId)) throw new PayvoraError('ACCOUNT_NOT_FOUND', { customerId: input.customerId })
-    return { url: `https://billing.stripe.test/portal/${input.customerId}?return=${encodeURIComponent(input.returnUrl)}` }
+    let configurationId = input.configurationId
+    if (!configurationId && input.features) {
+      configurationId = createId('bpc')
+      this.portalConfigurations.push({ id: configurationId, features: input.features })
+    }
+    const url = `https://billing.stripe.test/portal/${input.customerId}?return=${encodeURIComponent(input.returnUrl)}${configurationId ? `&config=${configurationId}` : ''}`
+    return { url, configurationId }
   }
 
   async retrieveSubscription(subscriptionId: string): Promise<StripeSubscription> {
@@ -199,29 +210,33 @@ export class FakeStripe implements StripePort {
     return structuredClone(subscription)
   }
 
-  async updateSubscription(input: {
-    subscriptionId: string
-    priceId?: string
-    cancelAtPeriodEnd?: boolean
-    billingCycleAnchor?: 'now'
-    metadata?: Record<string, string>
-    creditGrant?: 'full' | 'none'
-  }): Promise<{ subscription: StripeSubscription; invoiceEvent?: StripeEvent }> {
+  async updateSubscription(input: UpdateSubscriptionInput): Promise<{ subscription: StripeSubscription; invoiceEvent?: StripeEvent; requiresAction?: { clientSecret: string; paymentIntentId: string; invoiceId: string } }> {
     const subscription = this.subscriptions.get(input.subscriptionId)
     if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId: input.subscriptionId }, 'Subscription not found')
     if (input.cancelAtPeriodEnd !== undefined) subscription.cancel_at_period_end = input.cancelAtPeriodEnd
     if (input.metadata) subscription.metadata = { ...subscription.metadata, ...input.metadata }
+    if (input.pauseCollection) subscription.pause_collection = { behavior: 'void', resumes_at: input.pauseCollection.resumesAt }
+    if (input.pauseCollection === null) subscription.pause_collection = null
+    if ((input.priceId || input.billingCycleAnchor === 'now') && this.upgradeOutcome === 'requires_action') {
+      const invoiceId = createId('in')
+      const paymentIntentId = createId('pi')
+      return {
+        subscription: structuredClone(subscription),
+        requiresAction: { clientSecret: `${paymentIntentId}_secret`, paymentIntentId, invoiceId },
+      }
+    }
     if (input.priceId) {
       const price = this.prices.get(input.priceId)
       if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
-      subscription.items.data = [{ price: { id: price.id, unit_amount: price.unitAmount, recurring: price.interval ? { interval: price.interval } : undefined } }]
+      subscription.items.data = [{ price: { id: price.id, unit_amount: price.unitAmount, currency: price.currency, recurring: price.interval ? { interval: price.interval } : undefined } }]
     }
     if (input.billingCycleAnchor === 'now') {
       subscription.current_period_end = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60
     }
     let invoiceEvent: StripeEvent | undefined
-    if (input.priceId) {
+    if (input.priceId || input.billingCycleAnchor === 'now') {
       const price = subscription.items.data[0]?.price
+      const early = input.metadata?.payvora_early_renewal === '1'
       invoiceEvent = {
         id: createId('evt'),
         type: 'invoice.paid',
@@ -229,16 +244,66 @@ export class FakeStripe implements StripePort {
           object: {
             id: createId('in'),
             object: 'invoice',
-            billing_reason: 'subscription_update',
+            billing_reason: early ? 'subscription_cycle' : 'subscription_update',
             subscription: subscription.id,
-            amount_paid: price?.unit_amount ?? 0,
-            currency: 'usd',
-            metadata: { payvora_credit_grant: input.creditGrant ?? 'none' },
+            amount_paid: input.couponId ? 0 : price?.unit_amount ?? 0,
+            currency: price?.currency ?? 'usd',
+            metadata: {
+              payvora_credit_grant: input.creditGrant ?? 'none',
+              payvora_resume: input.metadata?.payvora_resume ?? '',
+              payvora_early_renewal: input.metadata?.payvora_early_renewal ?? '',
+            },
           },
         },
       }
     }
     return { subscription: structuredClone(subscription), invoiceEvent }
+  }
+
+  async cancelSubscription(input: { subscriptionId: string; invoiceNow?: boolean }): Promise<StripeSubscription> {
+    const subscription = this.subscriptions.get(input.subscriptionId)
+    if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId: input.subscriptionId }, 'Subscription not found')
+    subscription.status = 'canceled'
+    subscription.cancel_at_period_end = false
+    if (input.invoiceNow) this.voidedInvoiceIds.push(createId('in'))
+    return structuredClone(subscription)
+  }
+
+  async previewUpcomingInvoice(input: { subscriptionId: string; priceId: string; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice'; billingCycleAnchor?: 'now' }): Promise<{ amountDue: number; currency: string; subtotal: number }> {
+    const subscription = this.subscriptions.get(input.subscriptionId)
+    if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId: input.subscriptionId }, 'Subscription not found')
+    const next = this.prices.get(input.priceId)
+    if (!next) throw new PayvoraError('PRICE_NOT_FOUND')
+    const current = subscription.items.data[0]?.price.unit_amount ?? 0
+    const amountDue = input.prorationBehavior === 'always_invoice' || input.prorationBehavior === 'create_prorations' ? Math.max(0, next.unitAmount - current) : next.unitAmount
+    return { amountDue, currency: next.currency, subtotal: amountDue }
+  }
+
+  async voidOpenInvoices(subscriptionId: string): Promise<string[]> {
+    const ids: string[] = []
+    for (const invoice of this.openInvoices) {
+      if (invoice.subscriptionId !== subscriptionId) continue
+      if (invoice.status !== 'open' && invoice.status !== 'draft') continue
+      if (this.voidedInvoiceIds.includes(invoice.id)) continue
+      ids.push(invoice.id)
+      this.voidedInvoiceIds.push(invoice.id)
+    }
+    return ids
+  }
+
+  async listPastDueSubscriptions(customerId: string): Promise<Array<{ id: string }>> {
+    return [...this.subscriptions.values()]
+      .filter((subscription) => subscription.customer === customerId && subscription.status === 'past_due')
+      .map((subscription) => ({ id: subscription.id }))
+  }
+
+  async payLatestOpenInvoice(input: { customerId: string; subscriptionId: string }): Promise<{ invoiceId: string | null; paid: boolean }> {
+    const invoice = this.openInvoices.find((item) => item.subscriptionId === input.subscriptionId && item.customerId === input.customerId && item.status === 'open')
+    if (!invoice) return { invoiceId: null, paid: false }
+    invoice.status = 'paid'
+    const subscription = this.subscriptions.get(input.subscriptionId)
+    if (subscription) subscription.status = 'active'
+    return { invoiceId: invoice.id, paid: true }
   }
 
   async payOffSession(input: { customerId: string; priceId: string; quantity: number; idempotencyKey: string }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }> {

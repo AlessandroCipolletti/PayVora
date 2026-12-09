@@ -79,6 +79,14 @@ export interface AccountRow {
   email: string | null
   name: string | null
   metadata: Record<string, string> | null
+  canceledReasonCode: string | null
+  canceledCustomReason: string | null
+  canceledAt: string | null
+  pausedAt: string | null
+  pauseStartsAt: string | null
+  pauseEndsAt: string | null
+  lastPauseUsedAt: string | null
+  lastSaveOfferAt: string | null
 }
 
 export interface ListQuery {
@@ -283,6 +291,14 @@ function mapAccount(row: any): AccountRow {
     email: row.email ?? null,
     name: row.name ?? null,
     metadata: parseMetadata(row.metadata_json),
+    canceledReasonCode: row.canceled_reason_code ?? null,
+    canceledCustomReason: row.canceled_custom_reason ?? null,
+    canceledAt: row.canceled_at ?? null,
+    pausedAt: row.paused_at ?? null,
+    pauseStartsAt: row.pause_starts_at ?? null,
+    pauseEndsAt: row.pause_ends_at ?? null,
+    lastPauseUsedAt: row.last_pause_used_at ?? null,
+    lastSaveOfferAt: row.last_save_offer_at ?? null,
   }
 }
 
@@ -421,6 +437,18 @@ export class PayvoraStore {
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [7, this.iso()])
       version = 7
     }
+    if (version < 8) {
+      await this.addColumn('payvora_accounts', 'canceled_reason_code', 'TEXT')
+      await this.addColumn('payvora_accounts', 'canceled_custom_reason', 'TEXT')
+      await this.addColumn('payvora_accounts', 'canceled_at', 'TEXT')
+      await this.addColumn('payvora_accounts', 'paused_at', 'TEXT')
+      await this.addColumn('payvora_accounts', 'pause_starts_at', 'TEXT')
+      await this.addColumn('payvora_accounts', 'pause_ends_at', 'TEXT')
+      await this.addColumn('payvora_accounts', 'last_pause_used_at', 'TEXT')
+      await this.addColumn('payvora_accounts', 'last_save_offer_at', 'TEXT')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [8, this.iso()])
+      version = 8
+    }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
     this.migrated = true
@@ -551,6 +579,33 @@ export class PayvoraStore {
     await this.db.run(`UPDATE payvora_plans SET ${sets.join(', ')} WHERE id=?`, values)
   }
 
+  async findPlanPriceByStripePriceId(stripePriceId: string): Promise<PriceRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_plan_prices WHERE stripe_price_id=? LIMIT 1', [stripePriceId])
+    return row ? mapPrice(row) : null
+  }
+
+  async findAccountByScheduleId(scheduleId: string): Promise<AccountRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_accounts WHERE stripe_schedule_id=? LIMIT 1', [scheduleId])
+    return row ? mapAccount(row) : null
+  }
+
+  async insertUpgradeAttempt(input: { accountId: string; fromPlanId: string | null; toPlanId: string; toInterval: string; stripeInvoiceId: string | null; failureCode: string }): Promise<string> {
+    const id = createId('upg')
+    await this.db.run(
+      `INSERT INTO payvora_upgrade_attempts (id, account_id, from_plan_id, to_plan_id, to_interval, stripe_invoice_id, failure_code, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.accountId, input.fromPlanId, input.toPlanId, input.toInterval, input.stripeInvoiceId, input.failureCode, this.iso()],
+    )
+    return id
+  }
+
+  async resolveUpgradeAttempts(accountId: string): Promise<void> {
+    await this.db.run(`UPDATE payvora_upgrade_attempts SET resolved_at=? WHERE account_id=? AND resolved_at IS NULL`, [this.iso(), accountId])
+  }
+
+  async listUpgradeAttempts(accountId: string): Promise<any[]> {
+    return this.db.all(`SELECT * FROM payvora_upgrade_attempts WHERE account_id=? ORDER BY created_at`, [accountId])
+  }
+
   async listPrices(planId: string): Promise<PriceRow[]> {
     const rows = await this.db.all<any>(`SELECT * FROM payvora_plan_prices WHERE plan_id=? ORDER BY ${this.quoteIdent('interval')}`, [planId])
     return rows.map(mapPrice)
@@ -671,6 +726,14 @@ export class PayvoraStore {
       email: 'email',
       name: 'name',
       metadata: 'metadata_json',
+      canceledReasonCode: 'canceled_reason_code',
+      canceledCustomReason: 'canceled_custom_reason',
+      canceledAt: 'canceled_at',
+      pausedAt: 'paused_at',
+      pauseStartsAt: 'pause_starts_at',
+      pauseEndsAt: 'pause_ends_at',
+      lastPauseUsedAt: 'last_pause_used_at',
+      lastSaveOfferAt: 'last_save_offer_at',
     }
     const sets: string[] = []
     const values: unknown[] = []

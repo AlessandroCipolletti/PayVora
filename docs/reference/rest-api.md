@@ -41,6 +41,13 @@ Auth:
 | POST | `/v1/credits/debit-with-top-up` | owner |
 | POST | `/v1/portal` | owner |
 | POST | `/v1/subscriptions/change` | owner |
+| POST | `/v1/subscriptions/preview-change` | owner |
+| POST | `/v1/subscriptions/cancel` | owner |
+| POST | `/v1/subscriptions/reactivate` | owner |
+| POST | `/v1/subscriptions/pause` | owner |
+| POST | `/v1/subscriptions/resume` | owner |
+| POST | `/v1/subscriptions/renew-early` | owner |
+| POST | `/v1/subscriptions/save-offer` | owner |
 | POST | `/v1/subscriptions/cancel-scheduled-downgrade` | owner |
 | POST | `/v1/accounts/{accountId}/purchases/credit-package` | owner |
 | POST | `/v1/accounts/{accountId}/purchases/subscription` | owner |

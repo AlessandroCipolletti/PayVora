@@ -20,6 +20,7 @@ export type PayvoraDomainEvent =
   | EventEnvelope<'subscription.canceled', { stripeSubscriptionId: string | null }>
   | EventEnvelope<'subscription.cancel_scheduled', { stripeSubscriptionId: string | null; cancelAtPeriodEnd: boolean }>
   | EventEnvelope<'subscription.cancel_reverted', { stripeSubscriptionId: string | null; cancelAtPeriodEnd: boolean }>
+  | EventEnvelope<'subscription.reactivated', { stripeSubscriptionId: string | null }>
   | EventEnvelope<'subscription.paused', { stripeSubscriptionId: string | null }>
   | EventEnvelope<'subscription.resumed', { stripeSubscriptionId: string | null }>
   | EventEnvelope<'subscription.past_due', { stripeSubscriptionId: string | null }>

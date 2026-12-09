@@ -82,7 +82,7 @@ test('listeners run after commit, retries back off, and replay publishes a dead 
   await payvora.close()
 })
 
-test('schema 7 adds outbox delivery columns to a version 6 database', async () => {
+test('schema 7 outbox columns survive the migration to schema 8', async () => {
   const driver = await openDriver('sqlite::memory:')
   await driver.exec(`CREATE TABLE payvora_schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`)
   await driver.exec(`INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (6, '2020-01-01T00:00:00.000Z')`)
@@ -100,7 +100,7 @@ test('schema 7 adds outbox delivery columns to a version 6 database', async () =
   )
   const store = new PayvoraStore(driver, () => new Date('2026-01-01T00:00:00.000Z'))
   await store.migrate()
-  assert.equal(await store.schemaVersion(), 7)
+  assert.equal(await store.schemaVersion(), 8)
   const migrated = await driver.get<{ status: string; attempts: number }>('SELECT status, attempts FROM payvora_outbox WHERE id=?', ['out_old'])
   assert.equal(migrated?.status, 'published')
   assert.equal(Number(migrated?.attempts), 0)

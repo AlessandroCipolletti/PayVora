@@ -10,7 +10,7 @@ payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconc
 | --- | --- |
 | `info --json` | Package name and manifest version |
 | `doctor --json` | Schema, Stripe mode, and channel checks. Exit 1 when not ok |
-| `migrate` | Apply `payvora_*` tables through schema 7 |
+| `migrate` | Apply `payvora_*` tables through schema 8 |
 | `migrate status` | Applied version against the required version |
 | `migrate plan` | Whether apply is needed |
 | `inspect --json` | Package manager, framework, Payvora, Filevora, database URL presence. No secret values |

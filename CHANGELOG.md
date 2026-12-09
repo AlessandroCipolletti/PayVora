@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Subscription lifecycle
+
+Schema 8 stores pause windows, cancel reasons, save-offer cooldowns, and upgrade attempts. Hosts can cancel, reactivate, pause a cycle, resume with payment, preview a change, switch month and year on the same plan, renew early, and grant a save offer. Upgrades keep the subscription currency, choose a proration mode, and return a 3DS action without marking the account past due. Portal sessions can restrict self-serve cancel. Past-due webhooks are re-read from Stripe before a debit is blocked. A replaced subscription is canceled without wiping the new one.
+
 ### Lifecycle events
 
 Schema 7 extends the outbox with delivery status, attempts, backoff, and a lease. Billing changes write a typed domain event in the same transaction. Listeners run after commit. A thrown listener is retried with backoff and then dead-lettered. `outbox.processBatch`, admin replay, doctor, reconcile, and `payvora worker run` drain that queue.

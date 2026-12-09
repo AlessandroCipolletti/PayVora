@@ -85,8 +85,27 @@ CREATE TABLE IF NOT EXISTS payvora_accounts (
   email TEXT,
   name TEXT,
   metadata_json TEXT,
+  canceled_reason_code TEXT,
+  canceled_custom_reason TEXT,
+  canceled_at TEXT,
+  paused_at TEXT,
+  pause_starts_at TEXT,
+  pause_ends_at TEXT,
+  last_pause_used_at TEXT,
+  last_save_offer_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_upgrade_attempts (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  from_plan_id TEXT,
+  to_plan_id TEXT,
+  to_interval TEXT,
+  stripe_invoice_id TEXT,
+  failure_code TEXT,
+  resolved_at TEXT,
+  created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payvora_credit_ledger (
   id TEXT PRIMARY KEY,

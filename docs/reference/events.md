@@ -35,6 +35,11 @@ Billing changes write a typed `PayvoraDomainEvent` in the same database transact
 | `subscription.canceled` | Stripe deletes the subscription |
 | `subscription.cancel_scheduled` | Cancel at period end turns on |
 | `subscription.cancel_reverted` | Cancel at period end turns off |
+| `subscription.reactivated` | The host clears a scheduled cancel |
+| `subscription.paused` | A skip-a-cycle pause is scheduled |
+| `subscription.resumed` | A pause is cleared or a skipped cycle is paid |
+| `subscription.past_due` | A subscription enters past-due status |
+| `subscription.recovered` | A past-due subscription returns to active |
 | `invoice.paid` | A renewal or upgrade invoice is paid |
 | `invoice.payment_failed` | Stripe reports a failed invoice |
 | `credit.granted`, `credit.debited`, `credit.refunded`, `credit.expired` | The credit ledger changes |
@@ -44,7 +49,7 @@ Billing changes write a typed `PayvoraDomainEvent` in the same database transact
 | `payment.refunded` | An order or purchase refund is recorded |
 | `dispute.updated` | A dispute status changes |
 
-`subscription.paused`, `subscription.resumed`, `subscription.past_due`, `subscription.recovered`, `credit.threshold_crossed`, `trial.*`, and `voucher.*` are reserved types. Current flows do not emit them.
+`credit.threshold_crossed`, `trial.*`, and `voucher.*` are reserved types. Current flows do not emit them.
 
 A listener that throws does not undo the billing change. The row stays pending, `attempts` increases, and `next_attempt_at` moves out by exponential backoff, capped at one hour. After `max_attempts` (8) the row becomes `dead_letter`. `outbox.processBatch({ limit, leaseMs })` claims due rows, runs listeners, and publishes or retries them. `outbox.listDeadLetters` and `outbox.replay(id)` retry one dead letter. Admin HTTP exposes `GET /v1/admin/outbox/dead-letters` and `POST /v1/admin/outbox/{id}/replay`.
 
