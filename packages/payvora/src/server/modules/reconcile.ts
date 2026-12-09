@@ -17,6 +17,16 @@ export async function runDoctor(host: ModuleHost, requiredVersion: number) {
   checks.push({ id: 'webhook_secret', ok: host.config.stripe.mode === 'fake' || Boolean(host.config.stripe.webhookSecret), level: host.config.stripe.webhookSecret || host.config.stripe.mode === 'fake' ? 'pass' : 'fail', code: host.config.stripe.webhookSecret ? undefined : 'WEBHOOK_SECRET_MISSING' })
   checks.push({ id: 'live_gate', ok: host.config.stripe.mode !== 'live' || host.config.liveAuthorized, level: host.config.stripe.mode === 'live' && !host.config.liveAuthorized ? 'fail' : 'pass', code: host.config.stripe.mode === 'live' && !host.config.liveAuthorized ? 'LIVE_MODE_NOT_AUTHORIZED' : undefined })
   checks.push({ id: 'channels', ok: true, level: 'pass', detail: host.config.stripe.channels.join(',') || 'none' })
+  const sqliteImplementation = host.store.db.sqliteImplementation
+  if (sqliteImplementation) {
+    checks.push({
+      id: 'sqlite_driver',
+      ok: true,
+      level: sqliteImplementation === 'node:sqlite' ? 'warn' : 'pass',
+      code: sqliteImplementation === 'node:sqlite' ? 'SQLITE_DRIVER_FALLBACK' : undefined,
+      detail: sqliteImplementation,
+    })
+  }
   const outbox = version >= requiredVersion ? await host.store.outboxCounts() : { pending: 0, dead: 0 }
   checks.push({ id: 'outbox', ok: true, level: outbox.dead > 0 ? 'warn' : 'pass', detail: `pending ${outbox.pending}, dead ${outbox.dead}` })
   const mppWithoutProfile = host.config.stripe.channels.includes('mpp') && !host.config.stripe.businessProfileId

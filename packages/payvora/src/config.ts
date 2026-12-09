@@ -12,7 +12,7 @@ export type WebhookVerifier = (input: { rawBody: string; signature: string; secr
 export type RequestMetadataTag = Record<string, string> | (() => Record<string, string> | undefined)
 
 export interface PayvoraConfigInput {
-  storage: { databaseUrl: string }
+  storage: { databaseUrl: string; sqlite?: 'better-sqlite3' | 'node:sqlite' }
   currency?: string
   quoteTtlSeconds?: number
   autoMigrate?: boolean
@@ -54,6 +54,7 @@ export interface PayvoraConfigInput {
 
 export interface ResolvedConfig {
   databaseUrl: string
+  sqliteDriver?: 'better-sqlite3' | 'node:sqlite'
   currency: string
   quoteTtlSeconds: number
   autoMigrate: boolean
@@ -131,9 +132,14 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
   if (!input.storage?.databaseUrl) {
     throw new PayvoraError('INVALID_INPUT', { field: 'storage.databaseUrl' }, 'storage.databaseUrl is required')
   }
+  const sqliteDriver = input.storage.sqlite
+  if (sqliteDriver !== undefined && sqliteDriver !== 'better-sqlite3' && sqliteDriver !== 'node:sqlite') {
+    throw new PayvoraError('INVALID_INPUT', { field: 'storage.sqlite' })
+  }
   const mode = input.stripe?.mode ?? (input.stripe?.secretKey?.startsWith('sk_live') ? 'live' : input.stripe?.secretKey ? 'test' : 'fake')
   return {
     databaseUrl: input.storage.databaseUrl,
+    sqliteDriver,
     currency: (input.currency ?? 'usd').toLowerCase(),
     quoteTtlSeconds: input.quoteTtlSeconds ?? 15 * 60,
     autoMigrate: input.autoMigrate ?? false,

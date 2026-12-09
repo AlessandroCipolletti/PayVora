@@ -38,7 +38,7 @@ Capability status, including every `unsupported` flag, is the source of truth: [
 | --- | --- |
 | Node | `>=22.13`, ESM |
 | Package | `payvora`. No Nest/Next framework packages |
-| Metadata DB | `sqlite:`, `postgres:` / `postgresql:` (optional `pg`), `mysql:` / `mariadb:` (optional `mysql2`) |
+| Metadata DB | `sqlite:` (optional `better-sqlite3`, `node:sqlite` fallback), `postgres:` / `postgresql:` (optional `pg`), `mysql:` / `mariadb:` (optional `mysql2`) |
 | Schema | Version 5 via `payvora migrate`. Import does not migrate. `autoMigrate` defaults to false |
 | Stripe modes | `fake` (tests/local), `test` (`sk_test_`), `live` |
 | Live charges | Refused until `PAYVORA_LIVE_AUTHORIZED=true` |

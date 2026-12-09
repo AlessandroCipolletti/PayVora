@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### SQLite driver
+
+`sqlite:` URLs open with optional `better-sqlite3`. If that package cannot be loaded, Payvora uses `node:sqlite` and `payvora doctor` warns. File databases use WAL. `storage.sqlite` can force either driver.
+
 ### SQLite transactions
 
 Concurrent work on one SQLite connection no longer shares a single transaction. A rollback in one caller leaves another caller's committed writes in place. A transaction started inside a transaction still joins that transaction.

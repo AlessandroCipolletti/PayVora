@@ -16,6 +16,9 @@
     "test:stripe-test": "node --experimental-strip-types scripts/stripe-test.ts",
     "payvora": "node --experimental-strip-types packages/payvora/src/cli/main.ts"
   },
+  "pnpm": {
+    "onlyBuiltDependencies": ["better-sqlite3"]
+  },
   "devDependencies": {
     "@types/node": "^24.10.1",
     "@eslint/js": "^9.39.1",

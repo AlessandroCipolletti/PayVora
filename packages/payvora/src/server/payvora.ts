@@ -140,7 +140,7 @@ export class Payvora {
   }
 
   private async open(): Promise<void> {
-    const driver = await openDriver(this.config.databaseUrl)
+    const driver = await openDriver(this.config.databaseUrl, this.config.sqliteDriver ? { sqlite: this.config.sqliteDriver } : undefined)
     this.storeInstance = new PayvoraStore(driver, this.config.now)
     this.storeInstance.reportAmount = (currency, amountCents, at) => this.reportingOf(currency, amountCents, at)
     if (this.config.autoMigrate) await this.storeInstance.migrate()

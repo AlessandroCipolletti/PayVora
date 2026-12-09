@@ -1,8 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { PayvoraError } from '../errors.js'
+import { isPayvoraError, PayvoraError } from '../errors.js'
+
+export type SqliteImplementation = 'better-sqlite3' | 'node:sqlite'
 
 export interface SqlDriver {
   dialect: 'sqlite' | 'postgres' | 'mysql'
+  sqliteImplementation?: SqliteImplementation
   exec(sql: string): Promise<void>
   get<T>(sql: string, params?: unknown[]): Promise<T | undefined>
   all<T>(sql: string, params?: unknown[]): Promise<T[]>
@@ -79,13 +82,47 @@ function isIgnorableDdlError(error: unknown): boolean {
 
 const sqliteTransaction = new AsyncLocalStorage<true>()
 
+interface SyncStatement {
+  get(...params: Array<string | number | bigint | null | Uint8Array>): unknown
+  all(...params: Array<string | number | bigint | null | Uint8Array>): unknown[]
+  run(...params: Array<string | number | bigint | null | Uint8Array>): { changes?: number | bigint }
+}
+
+interface SyncDatabase {
+  exec(sql: string): unknown
+  prepare(sql: string): SyncStatement
+  close(): void
+}
+
+function sqliteBind(params: unknown[] = []): Array<string | number | bigint | null | Uint8Array> {
+  return params.map((value) => {
+    if (value === undefined || value === null) return null
+    if (value === true) return 1
+    if (value === false) return 0
+    return value
+  }) as Array<string | number | bigint | null | Uint8Array>
+}
+
+function sqliteRow<T>(row: unknown): T | undefined {
+  if (row === undefined || row === null) return undefined
+  if (typeof row !== 'object') return row as T
+  const output: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
+    output[key] = typeof value === 'bigint' ? Number(value) : value
+  }
+  return output as T
+}
+
 class SqliteDriver implements SqlDriver {
   dialect = 'sqlite' as const
+  readonly sqliteImplementation: SqliteImplementation
   private queue: Promise<void> = Promise.resolve()
-  private readonly db: import('node:sqlite').DatabaseSync
-  constructor(db: import('node:sqlite').DatabaseSync) {
+  private readonly db: SyncDatabase
+  constructor(db: SyncDatabase, implementation: SqliteImplementation, file: boolean) {
     this.db = db
+    this.sqliteImplementation = implementation
     db.exec('PRAGMA foreign_keys = ON')
+    if (file) db.exec('PRAGMA journal_mode = WAL')
   }
 
   private exclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -99,15 +136,15 @@ class SqliteDriver implements SqlDriver {
   }
 
   async get<T>(sql: string, params: unknown[] = []): Promise<T | undefined> {
-    return this.db.prepare(sql).get(...clean(params)) as T | undefined
+    return sqliteRow<T>(this.db.prepare(sql).get(...sqliteBind(params)))
   }
 
   async all<T>(sql: string, params: unknown[] = []): Promise<T[]> {
-    return this.db.prepare(sql).all(...clean(params)) as T[]
+    return this.db.prepare(sql).all(...sqliteBind(params)).map((row) => sqliteRow<T>(row) as T)
   }
 
   async run(sql: string, params: unknown[] = []): Promise<{ changes: number }> {
-    const result = this.db.prepare(sql).run(...clean(params))
+    const result = this.db.prepare(sql).run(...sqliteBind(params))
     return { changes: Number(result.changes ?? 0) }
   }
 
@@ -307,10 +344,27 @@ async function loadOptional(moduleName: string): Promise<any> {
   }
 }
 
-export async function openDriver(databaseUrl: string): Promise<SqlDriver> {
+async function openSqlite(databaseUrl: string, implementation: SqliteImplementation): Promise<SqlDriver> {
+  const path = sqlitePath(databaseUrl)
+  const file = path !== ':memory:'
+  if (implementation === 'better-sqlite3') {
+    const loaded = await loadOptional('better-sqlite3')
+    const Database = loaded.default ?? loaded
+    return new SqliteDriver(new Database(path) as SyncDatabase, implementation, file)
+  }
+  const sqlite = await import('node:sqlite')
+  return new SqliteDriver(new sqlite.DatabaseSync(path) as SyncDatabase, implementation, file)
+}
+
+export async function openDriver(databaseUrl: string, options?: { sqlite?: SqliteImplementation }): Promise<SqlDriver> {
   if (isSqliteUrl(databaseUrl)) {
-    const sqlite = await import('node:sqlite')
-    return new SqliteDriver(new sqlite.DatabaseSync(sqlitePath(databaseUrl)))
+    if (options?.sqlite === 'node:sqlite') return openSqlite(databaseUrl, 'node:sqlite')
+    try {
+      return await openSqlite(databaseUrl, 'better-sqlite3')
+    } catch (error) {
+      if (!isPayvoraError(error) || error.code !== 'STORAGE_DRIVER_MISSING') throw error
+      return openSqlite(databaseUrl, 'node:sqlite')
+    }
   }
   if (isPostgresUrl(databaseUrl)) {
     const pg = await loadOptional('pg')

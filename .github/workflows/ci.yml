@@ -24,17 +24,27 @@ jobs:
       - run: pnpm lint
 
   test:
-    name: test
+    name: test (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
+        with:
+          node-version: ${{ matrix.node }}
       - run: pnpm test
 
   recipes:
-    name: recipes
+    name: recipes (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
+        with:
+          node-version: ${{ matrix.node }}
       - run: pnpm run recipes

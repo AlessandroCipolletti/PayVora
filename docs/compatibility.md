@@ -4,7 +4,7 @@
 | --- | --- |
 | Node | `>=22.13`, ESM |
 | Package | `payvora`. No framework subpath packages |
-| SQLite | `sqlite:` using Node's built-in database |
+| SQLite | `sqlite:` via optional `better-sqlite3`. `node:sqlite` is the fallback, and doctor warns when it is in use. File databases use WAL |
 | Postgres | `postgres:` or `postgresql:` with optional `pg` |
 | MySQL / MariaDB | `mysql:` or `mariadb:` with optional `mysql2` |
 | Schema | Version 5. `payvora migrate` applies it. Import does not. `autoMigrate` defaults to false |

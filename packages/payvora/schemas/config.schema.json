@@ -8,7 +8,11 @@
     "storage": {
       "type": "object",
       "required": ["databaseUrl"],
-      "properties": { "databaseUrl": { "type": "string", "minLength": 1 } }
+      "additionalProperties": false,
+      "properties": {
+        "databaseUrl": { "type": "string", "minLength": 1 },
+        "sqlite": { "type": "string", "enum": ["better-sqlite3", "node:sqlite"] }
+      }
     },
     "currency": { "type": "string", "minLength": 3, "maxLength": 3 },
     "quoteTtlSeconds": { "type": "integer", "minimum": 1 },
