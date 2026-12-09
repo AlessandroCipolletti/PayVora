@@ -1,6 +1,6 @@
 import { PayvoraError } from '../../errors.js'
-import type { AccountRow, CreditBucket, CreditLotRow, LedgerRow, PayvoraStore } from '../../storage/store.js'
-import { ledgerResult, positive } from './helpers.js'
+import type { AccountRow, CreditBucket, CreditLotRow, CreditReservationRow, LedgerRow, PayvoraStore } from '../../storage/store.js'
+import { ledgerResult, nonNegative, positive } from './helpers.js'
 import type { ModuleHost } from './host.js'
 
 const BUCKETS: CreditBucket[] = ['rollover', 'plan', 'promo', 'topup', 'trial']
@@ -13,6 +13,18 @@ export function createCredits(host: ModuleHost) {
     getBalance: async (accountId: string) => balanceView(await host.use(), accountId, host.config.now().toISOString()),
     listLedger: async (query: { accountId: string; kind?: string; bucket?: string; from?: string; to?: string; sourceType?: string; cursor?: string; limit?: number }) => (await host.use()).listLedger(query),
     expireDueLots: async () => expireDueLots(await host.use(), host),
+    reserve: (input: { accountId: string; amount: number; reason: string; idempotencyKey: string; ttlSeconds?: number; metadata?: Record<string, unknown> }) => host.withLock(`credits:${input.accountId}`, () => reserveCredits(host, input)),
+    capture: async (input: { reservationId: string; accountId?: string; actualAmount?: number; idempotencyKey: string }) => {
+      const existing = await (await host.use()).getCreditReservation(input.reservationId)
+      if (!existing || (input.accountId && existing.accountId !== input.accountId)) throw new PayvoraError('RESERVATION_NOT_FOUND')
+      return host.withLock(`credits:${existing.accountId}`, () => captureReservation(host, input))
+    },
+    release: async (input: { reservationId: string; accountId?: string; reason?: string; idempotencyKey: string }) => {
+      const existing = await (await host.use()).getCreditReservation(input.reservationId)
+      if (!existing || (input.accountId && existing.accountId !== input.accountId)) throw new PayvoraError('RESERVATION_NOT_FOUND')
+      return host.withLock(`credits:${existing.accountId}`, () => releaseReservation(host, input))
+    },
+    expireDueReservations: () => expireDueReservations(host),
     rollPlanLots: async (accountId: string) => {
       const store = await host.use()
       return host.withEvents(() => store.transaction(async () => {
@@ -189,9 +201,11 @@ export async function balanceView(store: PayvoraStore, accountId: string, nowIso
     if (lot.frozen) frozen += lot.remainingAmount
   }
   const available = lots.reduce((sum, lot) => sum + (lot.frozen ? 0 : lot.remainingAmount), 0)
+  const reserved = await store.sumHeldReservations(accountId)
   return {
     total: available + frozen,
     available,
+    reserved,
     frozen,
     byBucket,
     lots: lots.map((lot) => ({ id: lot.id, bucket: lot.bucket, remainingAmount: lot.remainingAmount, initialAmount: lot.initialAmount, expiresAt: lot.expiresAt, frozen: lot.frozen, sourceType: lot.sourceType })),
@@ -374,8 +388,9 @@ async function assertSpendingLimit(store: PayvoraStore, account: AccountRow, amo
   if (account.spendingLimitCredits == null) return
   const period = account.spendingLimitPeriod === 'day' || account.spendingLimitPeriod === 'week' || account.spendingLimitPeriod === 'month' ? account.spendingLimitPeriod : 'month'
   const used = await store.sumDebitsSince(account.accountId, windowStart(now, period))
-  if (used + amount > account.spendingLimitCredits) {
-    throw new PayvoraError('SPENDING_LIMIT_REACHED', { limit: account.spendingLimitCredits, period, used, amount })
+  const held = await store.sumHeldReservations(account.accountId)
+  if (used + held + amount > account.spendingLimitCredits) {
+    throw new PayvoraError('SPENDING_LIMIT_REACHED', { limit: account.spendingLimitCredits, period, used: used + held, amount })
   }
 }
 
@@ -444,6 +459,219 @@ function windowStart(now: Date, period: 'day' | 'week' | 'month'): string {
   if (period === 'month') start.setUTCDate(1)
   if (period === 'week') start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7))
   return start.toISOString()
+}
+
+async function reserveCredits(host: ModuleHost, input: { accountId: string; amount: number; reason: string; idempotencyKey: string; ttlSeconds?: number; metadata?: Record<string, unknown> }) {
+  positive(input.amount)
+  if (!input.accountId) throw new PayvoraError('INVALID_INPUT', { field: 'accountId' })
+  if (!input.reason) throw new PayvoraError('INVALID_INPUT', { field: 'reason' })
+  if (!input.idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'idempotencyKey' })
+  if (input.ttlSeconds !== undefined && (!Number.isSafeInteger(input.ttlSeconds) || input.ttlSeconds <= 0)) throw new PayvoraError('INVALID_INPUT', { field: 'ttlSeconds' })
+  const store = await host.use()
+  return host.withEvents(() => store.transaction(async () => {
+    const existing = await store.getCreditReservationByKey(input.idempotencyKey)
+    if (existing) {
+      if (existing.accountId !== input.accountId) throw new PayvoraError('INVALID_INPUT', { field: 'idempotencyKey' })
+      return presentReservation(existing, true)
+    }
+    const found = await store.getAccount(input.accountId)
+    if (!found) throw new PayvoraError('ACCOUNT_NOT_FOUND')
+    await store.lockAccount(found.accountId)
+    const account = (await store.getAccount(found.accountId)) ?? found
+    const now = host.config.now()
+    const nowValue = now.toISOString()
+    if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
+    if (host.config.blockDebitWhenPastDue && account.status === 'past_due') throw new PayvoraError('SUBSCRIPTION_PAST_DUE')
+    if (host.config.blockDebitWhenPaused && accountPaused(account, now)) throw new PayvoraError('SUBSCRIPTION_PAUSED')
+    await assertSpendingLimit(store, account, input.amount, now)
+    await ensureOpeningLot(store, account, nowValue)
+    const allocations = await allocateDebit(store, account.accountId, input.amount, nowValue)
+    const expiresAt = input.ttlSeconds == null ? null : new Date(now.getTime() + input.ttlSeconds * 1000).toISOString()
+    const reservation = await store.insertCreditReservation({
+      accountId: account.accountId,
+      amount: input.amount,
+      reason: input.reason,
+      idempotencyKey: input.idempotencyKey,
+      allocations,
+      expiresAt,
+      metadata: input.metadata ?? null,
+    })
+    const balanceAfter = await store.refreshCreditBalance(account.accountId, nowValue)
+    await store.insertLedger({
+      accountId: account.accountId,
+      kind: 'hold',
+      amount: input.amount,
+      balanceAfter,
+      idempotencyKey: input.idempotencyKey,
+      reason: input.reason,
+      metadata: { reservationId: reservation.id, allocations, bucket: 'reservation' },
+    })
+    await host.recordEvent({
+      type: 'credit.reserved',
+      accountId: account.accountId,
+      correlationId: reservation.id,
+      data: { reservationId: reservation.id, amount: input.amount, balanceAfter, expiresAt },
+    })
+    return presentReservation(reservation, false)
+  }))
+}
+
+async function captureReservation(host: ModuleHost, input: { reservationId: string; accountId?: string; actualAmount?: number; idempotencyKey: string }) {
+  if (!input.idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'idempotencyKey' })
+  const store = await host.use()
+  const result = await host.withEvents(() => store.transaction(async () => {
+    const prior = await store.getLedger(input.idempotencyKey)
+    if (prior) {
+      const reservationId = typeof prior.metadata?.reservationId === 'string' ? prior.metadata.reservationId : null
+      const existing = reservationId ? await store.getCreditReservation(reservationId) : null
+      if (!existing || prior.reason !== 'reservation_captured' || existing.id !== input.reservationId || (input.accountId && existing.accountId !== input.accountId)) throw new PayvoraError('INVALID_INPUT', { field: 'idempotencyKey' })
+      return { reservation: presentReservation(existing, true), metered: false }
+    }
+    const reservation = await store.getCreditReservation(input.reservationId)
+    if (!reservation || (input.accountId && reservation.accountId !== input.accountId)) throw new PayvoraError('RESERVATION_NOT_FOUND')
+    if (reservation.status !== 'held') throw new PayvoraError('RESERVATION_SETTLED')
+    const actualAmount = input.actualAmount ?? reservation.amount
+    nonNegative(actualAmount)
+    const account = await store.getAccount(reservation.accountId)
+    if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
+    await store.lockAccount(account.accountId)
+    const now = host.config.now()
+    const nowValue = now.toISOString()
+    const delta = actualAmount - reservation.amount
+    let meteredAmount = 0
+    if (delta > 0) {
+      await assertSpendingLimit(store, account, delta, now)
+      const available = (await store.listCreditLots(account.accountId)).filter((lot) => spendable(lot, nowValue)).reduce((sum, lot) => sum + lot.remainingAmount, 0)
+      const plan = account.planId ? await store.getPlan(account.planId) : null
+      const metered = plan?.overageMode === 'metered' && account.overageEnabled && account.status === 'active' && !accountPaused(account, now)
+      if (available < delta && !metered) throw new PayvoraError('INSUFFICIENT_CREDITS', { balance: available, amount: delta })
+      if (available >= delta) {
+        await allocateDebit(store, account.accountId, delta, nowValue)
+      } else {
+        if (available > 0) await allocateDebit(store, account.accountId, available, nowValue)
+        meteredAmount = delta - available
+        await store.addMeteredOverage(account.accountId, meteredAmount)
+      }
+    } else if (delta < 0) {
+      await restoreHeld(store, reservation, reservation.amount - actualAmount)
+    }
+    await store.updateCreditReservation(reservation.id, { status: 'captured', capturedAmount: actualAmount, settledAt: nowValue })
+    const balanceAfter = await store.refreshCreditBalance(account.accountId, nowValue)
+    await store.insertLedger({
+      accountId: account.accountId,
+      kind: 'capture',
+      amount: actualAmount,
+      balanceAfter,
+      idempotencyKey: input.idempotencyKey,
+      reason: 'reservation_captured',
+      metadata: { reservationId: reservation.id, heldAmount: reservation.amount, meteredAmount, bucket: 'reservation' },
+    })
+    if (actualAmount > 0) await recordMilestones(host, store, account, balanceAfter, now)
+    await host.recordEvent({
+      type: 'credit.captured',
+      accountId: account.accountId,
+      correlationId: reservation.id,
+      data: { reservationId: reservation.id, amount: reservation.amount, capturedAmount: actualAmount, balanceAfter },
+    })
+    const settled = await store.getCreditReservation(reservation.id)
+    return { reservation: presentReservation(settled ?? reservation, false), metered: meteredAmount > 0 }
+  }))
+  if (result.metered) await publishMeteredUsage(host, result.reservation.accountId, input.idempotencyKey)
+  return result.reservation
+}
+
+async function releaseReservation(host: ModuleHost, input: { reservationId: string; accountId?: string; reason?: string; idempotencyKey: string }) {
+  if (!input.idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'idempotencyKey' })
+  const store = await host.use()
+  return host.withEvents(() => store.transaction(async () => {
+    const prior = await store.getLedger(input.idempotencyKey)
+    if (prior) {
+      const reservationId = typeof prior.metadata?.reservationId === 'string' ? prior.metadata.reservationId : null
+      const existing = reservationId ? await store.getCreditReservation(reservationId) : null
+      if (!existing || prior.reason !== 'reservation_released' || existing.id !== input.reservationId || (input.accountId && existing.accountId !== input.accountId)) throw new PayvoraError('INVALID_INPUT', { field: 'idempotencyKey' })
+      return presentReservation(existing, true)
+    }
+    const reservation = await store.getCreditReservation(input.reservationId)
+    if (!reservation || (input.accountId && reservation.accountId !== input.accountId)) throw new PayvoraError('RESERVATION_NOT_FOUND')
+    if (reservation.status !== 'held') throw new PayvoraError('RESERVATION_SETTLED')
+    return settleRelease(host, store, reservation, 'released', input.idempotencyKey, 'reservation_released', 'credit.released', input.reason)
+  }))
+}
+
+async function expireDueReservations(host: ModuleHost): Promise<{ expired: number }> {
+  const store = await host.use()
+  const nowValue = host.config.now().toISOString()
+  const due = await store.listDueCreditReservations(nowValue)
+  let expired = 0
+  for (const reservation of due) {
+    const ended = await host.withLock(`credits:${reservation.accountId}`, () => host.withEvents(() => store.transaction(async () => {
+      const current = await store.getCreditReservation(reservation.id)
+      if (!current || current.status !== 'held' || !current.expiresAt || current.expiresAt > host.config.now().toISOString()) return false
+      const key = `reservation-expire:${current.id}`
+      if (await store.getLedger(key)) return false
+      await settleRelease(host, store, current, 'expired', key, 'reservation_expired', 'credit.reservation_expired')
+      return true
+    })))
+    if (ended) expired += 1
+  }
+  return { expired }
+}
+
+async function settleRelease(host: ModuleHost, store: PayvoraStore, reservation: CreditReservationRow, status: 'released' | 'expired', idempotencyKey: string, reason: string, eventType: 'credit.released' | 'credit.reservation_expired', note?: string) {
+  await store.lockAccount(reservation.accountId)
+  const nowValue = host.config.now().toISOString()
+  await restoreHeld(store, reservation, reservation.amount)
+  await store.updateCreditReservation(reservation.id, { status, capturedAmount: 0, settledAt: nowValue })
+  const balanceAfter = await store.refreshCreditBalance(reservation.accountId, nowValue)
+  await store.insertLedger({
+    accountId: reservation.accountId,
+    kind: 'release',
+    amount: reservation.amount,
+    balanceAfter,
+    idempotencyKey,
+    reason,
+    metadata: { reservationId: reservation.id, bucket: 'reservation', note: note ?? null },
+  })
+  await host.recordEvent({
+    type: eventType,
+    accountId: reservation.accountId,
+    correlationId: reservation.id,
+    data: { reservationId: reservation.id, amount: reservation.amount, balanceAfter },
+  })
+  const settled = await store.getCreditReservation(reservation.id)
+  return presentReservation(settled ?? reservation, false)
+}
+
+async function restoreHeld(store: PayvoraStore, reservation: CreditReservationRow, restoreAmount: number): Promise<void> {
+  let left = restoreAmount
+  const lots = await store.listCreditLots(reservation.accountId)
+  for (const allocation of [...reservation.allocations].reverse()) {
+    if (left <= 0) break
+    const give = Math.min(allocation.amount, left)
+    const lot = lots.find((item) => item.id === allocation.lotId)
+    if (!lot) {
+      await store.insertCreditLot({ accountId: reservation.accountId, bucket: allocation.bucket, amount: give, sourceType: 'reservation_release', sourceId: reservation.id })
+    } else {
+      lot.remainingAmount += give
+      await store.updateCreditLot(lot.id, { remainingAmount: lot.remainingAmount })
+    }
+    left -= give
+  }
+  if (left > 0) await store.insertCreditLot({ accountId: reservation.accountId, bucket: 'promo', amount: left, sourceType: 'reservation_release', sourceId: reservation.id })
+}
+
+function presentReservation(reservation: CreditReservationRow, replayed: boolean) {
+  return {
+    id: reservation.id,
+    accountId: reservation.accountId,
+    amount: reservation.amount,
+    capturedAmount: reservation.capturedAmount,
+    status: reservation.status,
+    reason: reservation.reason,
+    expiresAt: reservation.expiresAt,
+    settledAt: reservation.settledAt,
+    replayed,
+  }
 }
 
 function accountPaused(account: { pauseStartsAt: string | null; pauseEndsAt: string | null }, now: Date): boolean {

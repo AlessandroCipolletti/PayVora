@@ -132,6 +132,30 @@ export interface CreditLotRow {
   updatedAt: string
 }
 
+export type CreditReservationStatus = 'held' | 'captured' | 'released' | 'expired'
+
+export interface CreditReservationAllocation {
+  lotId: string
+  bucket: CreditBucket
+  amount: number
+}
+
+export interface CreditReservationRow {
+  id: string
+  accountId: string
+  amount: number
+  capturedAmount: number
+  status: CreditReservationStatus
+  reason: string | null
+  idempotencyKey: string
+  allocations: CreditReservationAllocation[]
+  expiresAt: string | null
+  settledAt: string | null
+  metadata: Record<string, unknown> | null
+  createdAt: string
+  updatedAt: string
+}
+
 export type VoucherKind = 'shared' | 'personal'
 export type VoucherGrantMode = 'credits_only' | 'standalone_access_or_credits'
 
@@ -564,6 +588,25 @@ function mapLot(row: any): CreditLotRow {
   }
 }
 
+function mapReservation(row: any): CreditReservationRow {
+  const allocations = row.allocations_json ? JSON.parse(row.allocations_json) : []
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    amount: Number(row.amount),
+    capturedAmount: Number(row.captured_amount ?? 0),
+    status: row.status,
+    reason: row.reason ?? null,
+    idempotencyKey: row.idempotency_key,
+    allocations: Array.isArray(allocations) ? allocations : [],
+    expiresAt: row.expires_at ?? null,
+    settledAt: row.settled_at ?? null,
+    metadata: row.metadata_json ? JSON.parse(row.metadata_json) : null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
 function mapVoucherBatch(row: any): VoucherBatchRow {
   return {
     id: row.id,
@@ -955,6 +998,27 @@ export class PayvoraStore {
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [15, this.iso()])
       version = 15
     }
+    if (version < 16) {
+      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_credit_reservations (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        captured_amount INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        reason TEXT,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        allocations_json TEXT NOT NULL,
+        expires_at TEXT,
+        settled_at TEXT,
+        metadata_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`)
+      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_reservations_account_status ON payvora_credit_reservations(account_id, status)')
+      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_reservations_status_expires ON payvora_credit_reservations(status, expires_at)')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [16, this.iso()])
+      version = 16
+    }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
     this.migrated = true
@@ -1154,7 +1218,7 @@ export class PayvoraStore {
   }
 
   async sumDebitsSince(accountId: string, fromIso: string): Promise<number> {
-    const row = await this.db.get<{ total: number | string | null }>("SELECT COALESCE(SUM(amount), 0) AS total FROM payvora_credit_ledger WHERE account_id=? AND kind IN ('debit', 'metered_debit') AND created_at>=?", [accountId, fromIso])
+    const row = await this.db.get<{ total: number | string | null }>("SELECT COALESCE(SUM(amount), 0) AS total FROM payvora_credit_ledger WHERE account_id=? AND kind IN ('debit', 'metered_debit', 'capture') AND created_at>=?", [accountId, fromIso])
     return Number(row?.total ?? 0)
   }
 
@@ -2646,6 +2710,55 @@ export class PayvoraStore {
     if (patch.endedAt !== undefined) await this.db.run('UPDATE payvora_voucher_redemptions SET ended_at=? WHERE id=?', [patch.endedAt, id])
     if (patch.revokedAt !== undefined) await this.db.run('UPDATE payvora_voucher_redemptions SET revoked_at=? WHERE id=?', [patch.revokedAt, id])
     if (patch.creditsGranted !== undefined) await this.db.run('UPDATE payvora_voucher_redemptions SET credits_granted=? WHERE id=?', [patch.creditsGranted, id])
+  }
+
+  async insertCreditReservation(input: { accountId: string; amount: number; reason?: string | null; idempotencyKey: string; allocations: CreditReservationAllocation[]; expiresAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<CreditReservationRow> {
+    const id = createId('rsv')
+    const ts = this.iso()
+    await this.db.run(
+      `INSERT INTO payvora_credit_reservations (id, account_id, amount, captured_amount, status, reason, idempotency_key, allocations_json, expires_at, metadata_json, created_at, updated_at) VALUES (?, ?, ?, 0, 'held', ?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.accountId, input.amount, input.reason ?? null, input.idempotencyKey, JSON.stringify(input.allocations), input.expiresAt ?? null, input.metadata ? JSON.stringify(input.metadata) : null, ts, ts],
+    )
+    return (await this.getCreditReservation(id))!
+  }
+
+  async getCreditReservation(id: string): Promise<CreditReservationRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_credit_reservations WHERE id=?', [id])
+    return row ? mapReservation(row) : null
+  }
+
+  async getCreditReservationByKey(idempotencyKey: string): Promise<CreditReservationRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_credit_reservations WHERE idempotency_key=?', [idempotencyKey])
+    return row ? mapReservation(row) : null
+  }
+
+  async listDueCreditReservations(nowIsoValue: string): Promise<CreditReservationRow[]> {
+    const rows = await this.db.all<any>(
+      `SELECT * FROM payvora_credit_reservations WHERE status='held' AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, id`,
+      [nowIsoValue],
+    )
+    return rows.map(mapReservation)
+  }
+
+  async sumHeldReservations(accountId: string): Promise<number> {
+    const row = await this.db.get<{ total: number | string | null }>("SELECT COALESCE(SUM(amount), 0) AS total FROM payvora_credit_reservations WHERE account_id=? AND status='held'", [accountId])
+    return Number(row?.total ?? 0)
+  }
+
+  async updateCreditReservation(id: string, patch: { status?: CreditReservationStatus; capturedAmount?: number; settledAt?: string | null; allocations?: CreditReservationAllocation[] }): Promise<void> {
+    const current = await this.getCreditReservation(id)
+    if (!current) return
+    await this.db.run(
+      `UPDATE payvora_credit_reservations SET status=?, captured_amount=?, settled_at=?, allocations_json=?, updated_at=? WHERE id=?`,
+      [
+        patch.status ?? current.status,
+        patch.capturedAmount ?? current.capturedAmount,
+        patch.settledAt !== undefined ? patch.settledAt : current.settledAt,
+        JSON.stringify(patch.allocations ?? current.allocations),
+        this.iso(),
+        id,
+      ],
+    )
   }
 }
 

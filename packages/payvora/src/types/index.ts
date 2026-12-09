@@ -34,6 +34,10 @@ export type PayvoraDomainEvent =
   | EventEnvelope<'credit.expired', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
   | EventEnvelope<'credit.auto_top_up', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
   | EventEnvelope<'credit.threshold_crossed', { balanceAfter: number; threshold: number; periodEnd: string }>
+  | EventEnvelope<'credit.reserved', { reservationId: string; amount: number; balanceAfter: number; expiresAt: string | null }>
+  | EventEnvelope<'credit.captured', { reservationId: string; amount: number; capturedAmount: number; balanceAfter: number }>
+  | EventEnvelope<'credit.released', { reservationId: string; amount: number; balanceAfter: number }>
+  | EventEnvelope<'credit.reservation_expired', { reservationId: string; amount: number; balanceAfter: number }>
   | EventEnvelope<'order.paid', { orderId: string; channel: string; amountMinor: number; currency: string }>
   | EventEnvelope<'order.fulfilled', { orderId: string }>
   | EventEnvelope<'order.failed', { orderId: string }>

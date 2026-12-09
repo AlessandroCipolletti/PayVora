@@ -235,6 +235,6 @@ test('schema 9 backfills an existing balance into a plan lot', async () => {
   assert.equal(lots.length, 1)
   assert.equal(lots[0]?.bucket, 'plan')
   assert.equal(lots[0]?.remainingAmount, 42)
-  assert.equal(await store.schemaVersion(), 15)
+  assert.equal(await store.schemaVersion(), 16)
   await driver.close()
 })

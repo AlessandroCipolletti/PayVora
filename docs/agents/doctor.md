@@ -4,4 +4,4 @@
 
 If `mpp` is enabled without `PAYVORA_STRIPE_BUSINESS_PROFILE_ID`, the business-profile check is a warning. The command still exits 0 when every failing check passed. A missing migration or an unauthorized live mode exits 1.
 
-`payvora config validate --json` checks the environment against the config rules without printing secrets. `payvora migrate plan` says whether `payvora migrate` is still required. `payvora migrate status` reports the schema version. The required version is 15.
+`payvora config validate --json` checks the environment against the config rules without printing secrets. `payvora migrate plan` says whether `payvora migrate` is still required. `payvora migrate status` reports the schema version. The required version is 16.

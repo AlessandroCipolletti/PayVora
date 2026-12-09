@@ -111,7 +111,9 @@ async function spendingUsage(host: ModuleHost, accountId: string) {
   if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
   const period = account.spendingLimitPeriod === 'day' || account.spendingLimitPeriod === 'week' || account.spendingLimitPeriod === 'month' ? account.spendingLimitPeriod : null
   const start = period ? spendingWindowStart(host.config.now(), period) : null
-  const used = start ? await store.sumDebitsSince(account.accountId, start) : 0
+  const debits = start ? await store.sumDebitsSince(account.accountId, start) : 0
+  const held = await store.sumHeldReservations(account.accountId)
+  const used = debits + held
   const limit = account.spendingLimitCredits
   return { credits: limit, period, used, remaining: limit == null ? null : Math.max(0, limit - used) }
 }

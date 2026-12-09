@@ -44,7 +44,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 15
+export const REQUIRED_SCHEMA_VERSION = 16
 
 const CONTRACT_ACCOUNT_RESET: Partial<AccountRow> = {
   cancelAtPeriodEnd: false,
@@ -1531,6 +1531,9 @@ export const HTTP_ROUTES = [
   { method: 'POST', path: '/v1/orders/{orderId}/cancel', auth: 'order', summary: 'Cancel an unpaid order' },
   { method: 'GET', path: '/v1/orders/{orderId}/receipt', auth: 'order', summary: 'Order receipt' },
   { method: 'GET', path: '/v1/accounts/{accountId}/credits/balance', auth: 'owner', summary: 'Credit balance by bucket' },
+  { method: 'POST', path: '/v1/accounts/{accountId}/credits/reservations', auth: 'owner', summary: 'Reserve credits for a job' },
+  { method: 'POST', path: '/v1/accounts/{accountId}/credits/reservations/{reservationId}/capture', auth: 'owner', summary: 'Capture a credit reservation' },
+  { method: 'POST', path: '/v1/accounts/{accountId}/credits/reservations/{reservationId}/release', auth: 'owner', summary: 'Release a credit reservation' },
   { method: 'GET', path: '/v1/accounts/{accountId}/credits/ledger', auth: 'owner', summary: 'Credit ledger history' },
   { method: 'PUT', path: '/v1/accounts/{accountId}/spending-limit', auth: 'owner', summary: 'Set a credit spending limit' },
   { method: 'GET', path: '/v1/accounts/{accountId}/spending-limit', auth: 'owner', summary: 'Read credit spending limit usage' },

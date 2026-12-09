@@ -31,6 +31,8 @@ export const ERRORS = {
   VOUCHER_EXHAUSTED: { httpStatus: 422, retryable: false, message: 'Voucher has no redemptions left.' },
   VOUCHER_RECIPIENT_MISMATCH: { httpStatus: 403, retryable: false, message: 'Voucher recipient does not match.' },
   VOUCHER_ALREADY_REDEEMED: { httpStatus: 409, retryable: false, message: 'This account already redeemed a code from this batch.' },
+  RESERVATION_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Credit reservation not found.' },
+  RESERVATION_SETTLED: { httpStatus: 409, retryable: false, message: 'Credit reservation is already settled.' },
   PRICE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Price not found.' },
   PACKAGE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Credit package not found.' },
   ACCOUNT_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Billing account not found.' },

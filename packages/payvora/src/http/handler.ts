@@ -134,6 +134,27 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
     if (!idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'Idempotency-Key' })
     return json(await payvora.vouchers.redeem({ accountId: voucherRedeem.accountId, code: body.code, recipientHint: body.recipientHint, idempotencyKey }), 201)
   }
+  const reservationCapture = match(path, '/v1/accounts/:accountId/credits/reservations/:reservationId/capture')
+  if (method === 'POST' && reservationCapture) {
+    if (reservationCapture.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    const idempotencyKey = request.headers.get('idempotency-key') ?? body.idempotencyKey
+    if (!idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'Idempotency-Key' })
+    return json(await payvora.credits.capture({ reservationId: reservationCapture.reservationId, accountId: reservationCapture.accountId, actualAmount: body.actualAmount, idempotencyKey }))
+  }
+  const reservationRelease = match(path, '/v1/accounts/:accountId/credits/reservations/:reservationId/release')
+  if (method === 'POST' && reservationRelease) {
+    if (reservationRelease.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    const idempotencyKey = request.headers.get('idempotency-key') ?? body.idempotencyKey
+    if (!idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'Idempotency-Key' })
+    return json(await payvora.credits.release({ reservationId: reservationRelease.reservationId, accountId: reservationRelease.accountId, reason: body.reason, idempotencyKey }))
+  }
+  const reservationCreate = match(path, '/v1/accounts/:accountId/credits/reservations')
+  if (method === 'POST' && reservationCreate) {
+    if (reservationCreate.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    const idempotencyKey = request.headers.get('idempotency-key') ?? body.idempotencyKey
+    if (!idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'Idempotency-Key' })
+    return json(await payvora.credits.reserve({ accountId: reservationCreate.accountId, amount: body.amount, reason: body.reason, ttlSeconds: body.ttlSeconds, metadata: body.metadata, idempotencyKey }), 201)
+  }
   const creditBalance = match(path, '/v1/accounts/:accountId/credits/balance')
   if (method === 'GET' && creditBalance) {
     if (creditBalance.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')

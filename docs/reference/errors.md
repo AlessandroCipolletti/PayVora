@@ -21,6 +21,8 @@
 | `STRIPE_ERROR` | 502 | yes | The Stripe port failed |
 | `LIVE_MODE_NOT_AUTHORIZED` | 403 | no | Live mode needs `PAYVORA_LIVE_AUTHORIZED=true` |
 | `INSUFFICIENT_CREDITS` | 402 | no | Balance is too low |
+| `RESERVATION_NOT_FOUND` | 404 | no | Credit reservation id is missing |
+| `RESERVATION_SETTLED` | 409 | no | Credit reservation is already captured, released, or expired |
 | `INSUFFICIENT_CREDITS_RECOVERABLE` | 402 | yes | Top-up did not finish |
 | `TOP_UP_NOT_CONFIGURED` | 409 | no | The plan has no synced top-up price |
 | `AUTO_TOP_UP_NOT_ALLOWED` | 409 | no | Subscription is set to cancel |

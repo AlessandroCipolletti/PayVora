@@ -57,8 +57,11 @@ export async function runReconcile(host: ModuleHost, input: { dryRun: boolean } 
   if (dueManual.length) findings.push({ code: 'DUE_MANUAL_PLAN', detail: `${dueManual.length} manual plans` })
   const dueVouchers = await host.store.listDueVoucherRedemptions(host.config.now().toISOString())
   if (dueVouchers.length) findings.push({ code: 'DUE_VOUCHER_EXPIRY', detail: `${dueVouchers.length} voucher redemptions` })
+  const dueReservations = await host.store.listDueCreditReservations(host.config.now().toISOString())
+  if (dueReservations.length) findings.push({ code: 'DUE_CREDIT_RESERVATION', detail: `${dueReservations.length} credit reservations` })
+  const expiredReservations = input.dryRun ? 0 : (await host.credits.expireDueReservations()).expired
   const expiredVouchers = input.dryRun ? 0 : (await host.vouchers.expireDue()).expired
   const expiredLots = input.dryRun ? 0 : (await host.credits.expireDueLots()).expired
   const expiredManualPlans = input.dryRun ? [] : (await host.accounts.expireDueManualPlans()).expired
-  return { dryRun: input.dryRun, findings, appliedDowngrades, expiredAttempts, recoveredAttempts: recovered.recoveredAttempts, recoveredPurchases: purchases.recoveredPurchases, expiredLots, expiredManualPlans, expiredVouchers }
+  return { dryRun: input.dryRun, findings, appliedDowngrades, expiredAttempts, recoveredAttempts: recovered.recoveredAttempts, recoveredPurchases: purchases.recoveredPurchases, expiredLots, expiredManualPlans, expiredVouchers, expiredReservations }
 }

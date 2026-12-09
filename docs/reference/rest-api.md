@@ -57,6 +57,9 @@ Auth:
 | POST | `/v1/subscriptions/save-offer` | owner |
 | POST | `/v1/subscriptions/cancel-scheduled-downgrade` | owner |
 | GET | `/v1/accounts/{accountId}/credits/balance` | owner |
+| POST | `/v1/accounts/{accountId}/credits/reservations` | owner |
+| POST | `/v1/accounts/{accountId}/credits/reservations/{reservationId}/capture` | owner |
+| POST | `/v1/accounts/{accountId}/credits/reservations/{reservationId}/release` | owner |
 | GET | `/v1/accounts/{accountId}/credits/ledger` | owner |
 | PUT | `/v1/accounts/{accountId}/spending-limit` | owner |
 | GET | `/v1/accounts/{accountId}/spending-limit` | owner |

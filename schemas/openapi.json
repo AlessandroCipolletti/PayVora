@@ -923,6 +923,9 @@
     "/v1/admin/vouchers/batches/{batchId}/revoke": { "post": { "summary": "Revoke a voucher batch", "operationId": "post_v1_admin_vouchers_batches_batchId_revoke", "tags": ["admin"], "responses": { "200": { "description": "Revoke a voucher batch" } } } },
     "/v1/admin/vouchers/codes/{codeId}/disable": { "post": { "summary": "Disable a voucher code", "operationId": "post_v1_admin_vouchers_codes_codeId_disable", "tags": ["admin"], "responses": { "200": { "description": "Disable a voucher code" } } } },
     "/v1/admin/vouchers/codes/{codeId}/revoke": { "post": { "summary": "Revoke a voucher code", "operationId": "post_v1_admin_vouchers_codes_codeId_revoke", "tags": ["admin"], "responses": { "200": { "description": "Revoke a voucher code" } } } },
+    "/v1/accounts/{accountId}/credits/reservations": { "post": { "summary": "Reserve credits for a job", "operationId": "post_v1_accounts_accountId_credits_reservations", "tags": ["accounts"], "responses": { "201": { "description": "Reserve credits for a job" } } } },
+    "/v1/accounts/{accountId}/credits/reservations/{reservationId}/capture": { "post": { "summary": "Capture a credit reservation", "operationId": "post_v1_accounts_accountId_credits_reservations_reservationId_capture", "tags": ["accounts"], "responses": { "200": { "description": "Capture a credit reservation" } } } },
+    "/v1/accounts/{accountId}/credits/reservations/{reservationId}/release": { "post": { "summary": "Release a credit reservation", "operationId": "post_v1_accounts_accountId_credits_reservations_reservationId_release", "tags": ["accounts"], "responses": { "200": { "description": "Release a credit reservation" } } } },
     "/v1/admin/catalog/sync": {
       "post": {
         "summary": "Sync the catalog to Stripe",

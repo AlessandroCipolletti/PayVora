@@ -57,6 +57,10 @@ Billing changes write a typed `PayvoraDomainEvent` in the same database transact
 | `credit.granted`, `credit.debited`, `credit.refunded`, `credit.expired` | The credit ledger changes |
 | `credit.auto_top_up` | An automatic top-up pack is granted |
 | `credit.threshold_crossed` | Usage crosses a configured percent of the period allowance |
+| `credit.reserved` | Credits are held for a job |
+| `credit.captured` | A hold is settled at the actual cost |
+| `credit.released` | A hold is returned |
+| `credit.reservation_expired` | A hold passes its time limit and is returned |
 | `order.paid` | A guest order is paid. One row per order |
 | `order.fulfilled`, `order.failed` | Fulfillment succeeds or fails |
 | `payment.refunded` | An order, purchase, or external Stripe refund is recorded |
