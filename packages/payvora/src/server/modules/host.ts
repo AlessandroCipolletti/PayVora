@@ -23,7 +23,7 @@ export interface ModuleHost {
   stripe: StripePort | null
   catalog: { syncPlan(id: string): Promise<{ id?: string } | null | undefined>; upsertPlan(input: any): Promise<any>; syncCreditPackage(id: string): Promise<{ id?: string } | null | undefined>; syncOneTimePrice(id: string): Promise<{ id?: string } | null | undefined>; listPublicPlans(): Promise<any[]>; listCreditPackages(publicOnly?: boolean): Promise<any[]>; listOneTimePrices(publicOnly?: boolean): Promise<any[]> }
   services: { list(): Promise<any[]> }
-  credits: { grant(input: any): Promise<any>; tryDebit(input: any): Promise<any>; rollPlanLots(accountId: string): Promise<any>; expireDueLots(): Promise<{ expired: number }>; expireDueReservations(): Promise<{ expired: number }> }
+  credits: { grant(input: any): Promise<any>; tryDebit(input: any): Promise<any>; rollPlanLots(accountId: string): Promise<any>; expireDueLots(): Promise<{ expired: number }>; expireDueReservations(): Promise<{ expired: number }>; processDueDrips(): Promise<{ issued: number }> }
   checkout: { createSubscription(input: any): Promise<any>; createCreditPackage(input: any): Promise<any>; createOneTime(input: any): Promise<any> }
   discounts: { validate(input: any): Promise<any>; sync(id: string): Promise<any> }
   webhooks: { handleEvent(event: any): Promise<any> }

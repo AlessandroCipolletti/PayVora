@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Annual monthly credit drips
+
+Schema 18 adds an opt-in monthly credit drip for annual subscriptions. The default stays an upfront grant of the full year. A plan or catalog entry can instead release one twelfth at checkout and one twelfth on each later calendar month. Unused plan credits follow the plan rollover policy between drips. Drips wait while the account is paused, past due, blocked, or canceled, and a plan change or cancellation stops the old schedule.
+
 ### Credit debt
 
 Schema 17 adds an opt-in credit debt balance. It stays off unless `allowNegativeCreditBalance` is true. A refund, a lost dispute, or a voucher revocation then records the credits that were already spent and could not be clawed back. The next credit grant repays that debt before minting new credits. While debt remains and `blockDebitWhenInDebt` is left on, debits and new holds are refused. An admin can forgive some or all of the debt. Payvora does not invoice the debt in cash.

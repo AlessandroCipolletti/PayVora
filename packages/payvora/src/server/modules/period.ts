@@ -13,3 +13,12 @@ export function paidPeriodEndUnix(interval: string | undefined, nowMs: number): 
   const seconds = interval === 'year' ? 365 * 24 * 60 * 60 : 30 * 24 * 60 * 60
   return Math.floor(nowMs / 1000) + seconds
 }
+
+export function addCalendarMonths(iso: string, months: number): string {
+  const date = new Date(iso)
+  const day = date.getUTCDate()
+  const target = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1, date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds(), date.getUTCMilliseconds()))
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate()
+  target.setUTCDate(Math.min(day, lastDay))
+  return target.toISOString()
+}

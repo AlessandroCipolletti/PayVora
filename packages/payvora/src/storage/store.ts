@@ -24,6 +24,7 @@ export interface PlanRow {
   stripeMeterEventName: string | null
   billingThresholdMinor: number | null
   visibility: 'public' | 'private'
+  annualCreditReleaseMode: 'upfront' | 'monthly_drip'
   createdAt: string
   updatedAt: string
 }
@@ -129,6 +130,25 @@ export interface CreditLotRow {
   frozen: boolean
   sourceType: string | null
   sourceId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type CreditDripStatus = 'active' | 'completed' | 'canceled'
+
+export interface CreditDripRow {
+  id: string
+  accountId: string
+  stripeSubscriptionId: string | null
+  planId: string
+  catalogEntryId: string | null
+  creditsPerDrip: number
+  totalDrips: number
+  dripsIssued: number
+  periodStart: string
+  periodEnd: string | null
+  nextDripAt: string
+  status: CreditDripStatus
   createdAt: string
   updatedAt: string
 }
@@ -277,6 +297,7 @@ export interface CatalogEntryRow {
   rolloverPolicy: { enabled: boolean; maxRolloverCredits?: number | null; expiresAfterPeriods?: number | null } | null
   discountRules: { codes: string[] } | null
   trialConfig: { trialPeriodDays?: number } | null
+  annualCreditReleaseMode: 'upfront' | 'monthly_drip'
   configHash: string | null
   createdAt: string
 }
@@ -427,6 +448,7 @@ function mapPlan(row: any): PlanRow {
     stripeMeterEventName: row.stripe_meter_event_name ?? null,
     billingThresholdMinor: row.billing_threshold_minor == null ? null : Number(row.billing_threshold_minor),
     visibility: row.visibility === 'private' ? 'private' : 'public',
+    annualCreditReleaseMode: row.annual_credit_release_mode === 'monthly_drip' ? 'monthly_drip' : 'upfront',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -549,6 +571,7 @@ function mapCatalogEntry(row: any): CatalogEntryRow {
     rolloverPolicy: parseJson(row.rollover_policy_json),
     discountRules: parseJson(row.discount_rules_json),
     trialConfig: parseJson(row.trial_config_json),
+    annualCreditReleaseMode: row.annual_credit_release_mode === 'monthly_drip' ? 'monthly_drip' : 'upfront',
     configHash: row.config_hash ?? null,
     createdAt: row.created_at,
   }
@@ -1026,6 +1049,30 @@ export class PayvoraStore {
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [17, this.iso()])
       version = 17
     }
+    if (version < 18) {
+      await this.addColumn('payvora_plans', 'annual_credit_release_mode', "TEXT NOT NULL DEFAULT 'upfront'")
+      await this.addColumn('payvora_catalog_entries', 'annual_credit_release_mode', "TEXT NOT NULL DEFAULT 'upfront'")
+      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_credit_drips (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        stripe_subscription_id TEXT,
+        plan_id TEXT NOT NULL,
+        catalog_entry_id TEXT,
+        credits_per_drip INTEGER NOT NULL,
+        total_drips INTEGER NOT NULL,
+        drips_issued INTEGER NOT NULL DEFAULT 0,
+        period_start TEXT NOT NULL,
+        period_end TEXT,
+        next_drip_at TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`)
+      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_drips_status_next ON payvora_credit_drips(status, next_drip_at)')
+      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_drips_account_status ON payvora_credit_drips(account_id, status)')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [18, this.iso()])
+      version = 18
+    }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
     this.migrated = true
@@ -1072,7 +1119,7 @@ export class PayvoraStore {
     }
   }
 
-  async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility'] }): Promise<PlanRow> {
+  async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'annualCreditReleaseMode' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility']; annualCreditReleaseMode?: PlanRow['annualCreditReleaseMode'] }): Promise<PlanRow> {
     const existing = await this.db.get<any>('SELECT * FROM payvora_plans WHERE slug = ?', [input.slug])
     const ts = this.iso()
     if (!existing) {
@@ -1099,6 +1146,10 @@ export class PayvoraStore {
     if (input.overageMode !== undefined || input.billingThresholdMinor !== undefined || input.visibility !== undefined) {
       const current = (await this.getPlanBySlug(input.slug))!
       await this.db.run('UPDATE payvora_plans SET overage_mode=?, billing_threshold_minor=?, visibility=?, updated_at=? WHERE id=?', [input.overageMode ?? current.overageMode, input.billingThresholdMinor === undefined ? current.billingThresholdMinor : input.billingThresholdMinor, input.visibility ?? current.visibility, this.iso(), current.id])
+    }
+    if (input.annualCreditReleaseMode !== undefined) {
+      if (input.annualCreditReleaseMode !== 'upfront' && input.annualCreditReleaseMode !== 'monthly_drip') throw new Error('invalid annual credit release mode')
+      await this.db.run('UPDATE payvora_plans SET annual_credit_release_mode=?, updated_at=? WHERE id=?', [input.annualCreditReleaseMode, this.iso(), (await this.getPlanBySlug(input.slug))!.id])
     }
     const plan = (await this.getPlanBySlug(input.slug))!
     await this.upsertPriceRow(plan.id, plan.currency, 'month', plan.discountedMonthlyAmountCents, plan.fullMonthlyListAmountCents)
@@ -2392,17 +2443,17 @@ export class PayvoraStore {
     const id = createId('ent')
     await this.db.run(
       `INSERT INTO payvora_catalog_entries (
-        id, catalog_id, plan_id, display_order, visibility, credits_per_period, prices_json, overage_json, topup_json, rollover_policy_json, discount_rules_json, trial_config_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, input.catalogId, input.planId, input.displayOrder, input.visibility, input.creditsPerPeriod, JSON.stringify(input.prices), input.overage ? JSON.stringify(input.overage) : null, input.topup ? JSON.stringify(input.topup) : null, input.rolloverPolicy ? JSON.stringify(input.rolloverPolicy) : null, input.discountRules ? JSON.stringify(input.discountRules) : null, input.trialConfig ? JSON.stringify(input.trialConfig) : null, this.iso()],
+        id, catalog_id, plan_id, display_order, visibility, credits_per_period, prices_json, overage_json, topup_json, rollover_policy_json, discount_rules_json, trial_config_json, annual_credit_release_mode, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.catalogId, input.planId, input.displayOrder, input.visibility, input.creditsPerPeriod, JSON.stringify(input.prices), input.overage ? JSON.stringify(input.overage) : null, input.topup ? JSON.stringify(input.topup) : null, input.rolloverPolicy ? JSON.stringify(input.rolloverPolicy) : null, input.discountRules ? JSON.stringify(input.discountRules) : null, input.trialConfig ? JSON.stringify(input.trialConfig) : null, input.annualCreditReleaseMode, this.iso()],
     )
     return (await this.getCatalogEntry(id))!
   }
 
   async updateCatalogEntry(id: string, input: Omit<CatalogEntryRow, 'id' | 'catalogId' | 'createdAt'>): Promise<void> {
     await this.db.run(
-      `UPDATE payvora_catalog_entries SET plan_id=?, display_order=?, visibility=?, credits_per_period=?, prices_json=?, overage_json=?, topup_json=?, rollover_policy_json=?, discount_rules_json=?, trial_config_json=?, config_hash=? WHERE id=?`,
-      [input.planId, input.displayOrder, input.visibility, input.creditsPerPeriod, JSON.stringify(input.prices), input.overage ? JSON.stringify(input.overage) : null, input.topup ? JSON.stringify(input.topup) : null, input.rolloverPolicy ? JSON.stringify(input.rolloverPolicy) : null, input.discountRules ? JSON.stringify(input.discountRules) : null, input.trialConfig ? JSON.stringify(input.trialConfig) : null, input.configHash, id],
+      `UPDATE payvora_catalog_entries SET plan_id=?, display_order=?, visibility=?, credits_per_period=?, prices_json=?, overage_json=?, topup_json=?, rollover_policy_json=?, discount_rules_json=?, trial_config_json=?, annual_credit_release_mode=?, config_hash=? WHERE id=?`,
+      [input.planId, input.displayOrder, input.visibility, input.creditsPerPeriod, JSON.stringify(input.prices), input.overage ? JSON.stringify(input.overage) : null, input.topup ? JSON.stringify(input.topup) : null, input.rolloverPolicy ? JSON.stringify(input.rolloverPolicy) : null, input.discountRules ? JSON.stringify(input.discountRules) : null, input.trialConfig ? JSON.stringify(input.trialConfig) : null, input.annualCreditReleaseMode, input.configHash, id],
     )
   }
 
@@ -2767,6 +2818,87 @@ export class PayvoraStore {
         id,
       ],
     )
+  }
+
+  async insertCreditDrip(input: Omit<CreditDripRow, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }): Promise<CreditDripRow> {
+    const id = input.id ?? createId('drip')
+    const now = this.iso()
+    await this.db.run(
+      `INSERT INTO payvora_credit_drips (
+        id, account_id, stripe_subscription_id, plan_id, catalog_entry_id, credits_per_drip, total_drips, drips_issued, period_start, period_end, next_drip_at, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        input.accountId,
+        input.stripeSubscriptionId,
+        input.planId,
+        input.catalogEntryId,
+        input.creditsPerDrip,
+        input.totalDrips,
+        input.dripsIssued,
+        input.periodStart,
+        input.periodEnd,
+        input.nextDripAt,
+        input.status,
+        now,
+        now,
+      ],
+    )
+    return (await this.getCreditDrip(id))!
+  }
+
+  async getCreditDrip(id: string): Promise<CreditDripRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_credit_drips WHERE id=?', [id])
+    return row ? mapCreditDrip(row) : null
+  }
+
+  async getActiveCreditDrip(accountId: string): Promise<CreditDripRow | null> {
+    const row = await this.db.get<any>("SELECT * FROM payvora_credit_drips WHERE account_id=? AND status='active' ORDER BY created_at DESC LIMIT 1", [accountId])
+    return row ? mapCreditDrip(row) : null
+  }
+
+  async listDueCreditDrips(nowIsoValue: string): Promise<CreditDripRow[]> {
+    const rows = await this.db.all<any>(
+      `SELECT * FROM payvora_credit_drips WHERE status='active' AND drips_issued < total_drips AND next_drip_at <= ? ORDER BY next_drip_at, id`,
+      [nowIsoValue],
+    )
+    return rows.map(mapCreditDrip)
+  }
+
+  async updateCreditDrip(id: string, patch: Partial<Pick<CreditDripRow, 'dripsIssued' | 'nextDripAt' | 'status' | 'periodEnd'>>): Promise<CreditDripRow | null> {
+    const current = await this.getCreditDrip(id)
+    if (!current) return null
+    await this.db.run(
+      `UPDATE payvora_credit_drips SET drips_issued=?, next_drip_at=?, status=?, period_end=?, updated_at=? WHERE id=?`,
+      [patch.dripsIssued ?? current.dripsIssued, patch.nextDripAt ?? current.nextDripAt, patch.status ?? current.status, patch.periodEnd !== undefined ? patch.periodEnd : current.periodEnd, this.iso(), id],
+    )
+    return this.getCreditDrip(id)
+  }
+
+  async cancelAccountCreditDrips(accountId: string): Promise<number> {
+    const rows = await this.db.all<{ id: string }>("SELECT id FROM payvora_credit_drips WHERE account_id=? AND status='active'", [accountId])
+    if (!rows.length) return 0
+    await this.db.run("UPDATE payvora_credit_drips SET status='canceled', updated_at=? WHERE account_id=? AND status='active'", [this.iso(), accountId])
+    return rows.length
+  }
+}
+
+function mapCreditDrip(row: any): CreditDripRow {
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    stripeSubscriptionId: row.stripe_subscription_id ?? null,
+    planId: row.plan_id,
+    catalogEntryId: row.catalog_entry_id ?? null,
+    creditsPerDrip: Number(row.credits_per_drip),
+    totalDrips: Number(row.total_drips),
+    dripsIssued: Number(row.drips_issued),
+    periodStart: row.period_start,
+    periodEnd: row.period_end ?? null,
+    nextDripAt: row.next_drip_at,
+    status: row.status === 'completed' || row.status === 'canceled' ? row.status : 'active',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   }
 }
 

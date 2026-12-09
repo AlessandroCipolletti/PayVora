@@ -7,7 +7,7 @@ import { createVouchers } from './modules/vouchers.js'
 import { createCatalog } from './modules/catalog.js'
 import { createCatalogs } from './modules/catalogs.js'
 import { createCheckout, overageLine } from './modules/checkout.js'
-import { applyCreditMutation, applyClawback, createCredits, resetUnbilledMeter } from './modules/credits.js'
+import { applyCreditMutation, applyClawback, createCredits, releaseSubscriptionCredits, resetUnbilledMeter } from './modules/credits.js'
 import { createInvoices } from './modules/invoices.js'
 import { applyChargeRefund, applyDispute, clawbackMode, rememberedSourceIds } from './modules/money.js'
 import { createDiscounts } from './modules/discounts.js'
@@ -44,7 +44,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 17
+export const REQUIRED_SCHEMA_VERSION = 18
 
 const CONTRACT_ACCOUNT_RESET: Partial<AccountRow> = {
   cancelAtPeriodEnd: false,
@@ -688,8 +688,6 @@ export class Payvora {
       periodEnd = period ? new Date(period * 1000).toISOString() : null
       if (subscription.status === 'trialing') subscriptionStatus = 'trialing'
     }
-    const perPeriod = await this.catalogs.perPeriodCredits(session.metadata.catalogEntryId, plan)
-    const credits = interval === 'year' ? perPeriod * 12 : perPeriod
     const previous = await store.getAccount(accountId)
     const previousSubscriptionId = previous?.stripeSubscriptionId ?? null
     await this.withEvents(() => store.transaction(async () => {
@@ -714,9 +712,17 @@ export class Payvora {
         correlationId: String(session.id),
         data: { planId: plan.id, billingInterval: interval, stripeSubscriptionId: session.subscription ?? null },
       })
-      if (credits > 0) {
-        await this.credits.grant({ accountId, amount: credits, reason: 'subscription_checkout', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval } })
-      }
+      await releaseSubscriptionCredits(this as unknown as ModuleHost, {
+        accountId,
+        plan,
+        interval,
+        catalogEntryId: session.metadata.catalogEntryId || null,
+        subscriptionId: session.subscription ?? null,
+        idempotencyKey: `checkout:${session.id}`,
+        reason: 'subscription_checkout',
+        periodStart: this.config.now().toISOString(),
+        periodEnd,
+      })
       if (subscriptionStatus === 'trialing') {
         await this.recordEvent({ type: 'trial.started', accountId, correlationId: String(session.id), data: { planId: plan.id, endsAt: periodEnd } })
       }
@@ -811,7 +817,10 @@ export class Payvora {
         ...CONTRACT_ACCOUNT_RESET,
       })
       if (session.metadata.payvora_contract_id) await store.updateCustomContract(session.metadata.payvora_contract_id, { status: 'active', stripeSubscriptionId: session.subscription })
-      if (credits > 0) await this.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
+      if (!(await store.getLedger(`checkout:${session.id}`))) {
+        await store.cancelAccountCreditDrips(accountId)
+        if (credits > 0) await this.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
+      }
       await this.recordEvent({
         type: 'subscription.created',
         accountId,
@@ -843,7 +852,10 @@ export class Payvora {
         ...CONTRACT_ACCOUNT_RESET,
       })
       await store.updateCustomContract(contractId, { status: 'active', stripeSubscriptionId: subscription.id, stripeInvoiceId: String(invoice.id) })
-      if (credits > 0) await this.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
+      if (!(await store.getLedger(`invoice:${invoice.id}`))) {
+        await store.cancelAccountCreditDrips(accountId)
+        if (credits > 0) await this.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
+      }
       await store.insertPayment({ accountId, type: 'initial', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? 'usd', providerObjectId: String(invoice.id), planId: subscription.metadata.planId, channel: 'invoice', metadata: { contractId, grantKey: `invoice:${invoice.id}` } })
       await this.recordEvent({
         type: 'subscription.created',
@@ -877,8 +889,7 @@ export class Payvora {
     if (!accountId || !plan) return
     const interval = subscription.metadata.payvora_contract_id ? subscription.metadata.billingInterval : subscription.metadata.billingInterval === 'year' ? 'year' : 'month'
     const contractCredits = Number(subscription.metadata.creditsPerPeriod)
-    const perPeriod = await this.catalogs.perPeriodCredits(subscription.metadata.catalogEntryId, plan)
-    const credits = subscription.metadata.payvora_contract_id && Number.isFinite(contractCredits) ? contractCredits : interval === 'year' ? perPeriod * 12 : perPeriod
+    const contract = Boolean(subscription.metadata.payvora_contract_id) && Number.isFinite(contractCredits)
     const period = subscriptionPeriodEndUnix(subscription)
     const store = await this.use()
     const resumePending = subscription.metadata.payvora_resume === 'pending'
@@ -895,8 +906,26 @@ export class Payvora {
         ...(resumePending ? { pausedAt: null, pauseStartsAt: null, pauseEndsAt: null } : {}),
         ...(reason === 'subscription_cycle' ? { meteredOverageCredits: 0 } : {}),
       })
-      if (credits > 0) {
-        await this.credits.grant({ accountId, amount: credits, reason: lifecycle === 'subscription.upgraded' ? 'subscription_upgrade' : 'subscription_renewal', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { billingReason: reason } })
+      if (contract) {
+        if (!(await store.getLedger(`invoice:${invoice.id}`))) {
+          await store.cancelAccountCreditDrips(accountId)
+          if (contractCredits > 0) {
+            await this.credits.grant({ accountId, amount: contractCredits, reason: lifecycle === 'subscription.upgraded' ? 'subscription_upgrade' : 'subscription_renewal', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { billingReason: reason } })
+          }
+        }
+      } else {
+        await releaseSubscriptionCredits(this as unknown as ModuleHost, {
+          accountId,
+          plan,
+          interval,
+          catalogEntryId: subscription.metadata.catalogEntryId || null,
+          subscriptionId: subscription.id,
+          idempotencyKey: `invoice:${invoice.id}`,
+          reason: lifecycle === 'subscription.upgraded' ? 'subscription_upgrade' : 'subscription_renewal',
+          periodStart: this.config.now().toISOString(),
+          periodEnd: period ? new Date(period * 1000).toISOString() : null,
+          metadata: { billingReason: reason },
+        })
       }
       await store.insertPayment({ accountId, type: lifecycle === 'subscription.upgraded' ? 'upgrade' : 'renewal', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, planId: plan.id, channel: 'invoice', metadata: { billingInterval: interval, grantKey: `invoice:${invoice.id}` } })
       await store.audit({ accountId, action: 'invoice_paid', payload: { invoiceId: invoice.id, billingReason: reason } })
@@ -968,8 +997,12 @@ export class Payvora {
     const nextStatus = patch.status ?? account.status
     const becamePastDue = nextStatus === 'past_due' && account.status !== 'past_due'
     const recovered = nextStatus === 'active' && account.status === 'past_due'
+    const planChanged = Boolean((patch.planId && patch.planId !== account.planId) || (patch.billingInterval && patch.billingInterval !== account.billingInterval))
     await this.withEvents(() => store.transaction(async () => {
       await store.updateAccount(accountId, patch)
+      if (nextStatus === 'canceled' || planChanged) {
+        await store.cancelAccountCreditDrips(accountId)
+      }
       if (scheduled) {
         await this.recordEvent({
           type: 'subscription.cancel_scheduled',
@@ -1018,6 +1051,7 @@ export class Payvora {
       if (account.creditsBalance > 0) {
         await this.mutateCredits({ accountId, amount: account.creditsBalance, reason: 'subscription_ended', idempotencyKey: `sub-end:${subscription.id}:${eventId}`, direction: 'debit', kind: 'expire' })
       }
+      await store.cancelAccountCreditDrips(accountId)
       await store.updateAccount(accountId, { status: 'canceled', stripeSubscriptionId: null, planId: null, billingInterval: null, cancelAtPeriodEnd: false, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
       await store.audit({ accountId, action: 'subscription_ended_credits_zeroed', payload: { subscriptionId: subscription.id } })
       await this.recordEvent({

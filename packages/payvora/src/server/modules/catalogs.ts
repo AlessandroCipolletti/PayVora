@@ -16,6 +16,7 @@ type EntryInput = {
   rolloverPolicy?: CatalogEntryRow['rolloverPolicy']
   discountRules?: { codes: string[] } | null
   trialConfig?: { trialPeriodDays?: number } | null
+  annualCreditReleaseMode?: 'upfront' | 'monthly_drip'
 }
 
 export function createCatalogs(host: ModuleHost) {
@@ -275,7 +276,14 @@ function normalizeEntry(plan: PlanRow, input: EntryInput): Omit<CatalogEntryRow,
     rolloverPolicy: input.rolloverPolicy ?? null,
     discountRules: input.discountRules ? { codes: [...input.discountRules.codes].map((code) => code.trim()).filter(Boolean).sort() } : null,
     trialConfig: input.trialConfig ?? null,
+    annualCreditReleaseMode: releaseMode(input.annualCreditReleaseMode ?? plan.annualCreditReleaseMode),
   }
+}
+
+function releaseMode(mode: string | undefined): 'upfront' | 'monthly_drip' {
+  if (mode === 'monthly_drip') return 'monthly_drip'
+  if (mode === undefined || mode === 'upfront') return 'upfront'
+  throw new PayvoraError('INVALID_INPUT', { field: 'annualCreditReleaseMode' })
 }
 
 function commercial(entry: CatalogEntryRow) {
@@ -290,6 +298,7 @@ function commercial(entry: CatalogEntryRow) {
     rolloverPolicy: entry.rolloverPolicy,
     discountRules: entry.discountRules,
     trialConfig: entry.trialConfig,
+    annualCreditReleaseMode: entry.annualCreditReleaseMode,
   }
 }
 

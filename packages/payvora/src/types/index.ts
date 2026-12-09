@@ -41,6 +41,7 @@ export type PayvoraDomainEvent =
   | EventEnvelope<'credit.debt_incurred', { amount: number; debtAfter: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
   | EventEnvelope<'credit.debt_repaid', { amount: number; debtAfter: number; balanceAfter: number; idempotencyKey: string }>
   | EventEnvelope<'credit.debt_forgiven', { amount: number; debtAfter: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
+  | EventEnvelope<'credit.drip_issued', { scheduleId: string; dripIndex: number; amount: number; balanceAfter: number; nextDripAt: string | null }>
   | EventEnvelope<'order.paid', { orderId: string; channel: string; amountMinor: number; currency: string }>
   | EventEnvelope<'order.fulfilled', { orderId: string }>
   | EventEnvelope<'order.failed', { orderId: string }>

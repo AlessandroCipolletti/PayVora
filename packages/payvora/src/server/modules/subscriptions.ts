@@ -104,6 +104,7 @@ export function createSubscriptions(host: ModuleHost) {
         await store.insertUpgradeAttempt({ accountId: account.accountId, fromPlanId: account.planId, toPlanId: plan.id, toInterval: input.billingInterval, stripeInvoiceId: updated.requiresAction.invoiceId || null, failureCode: 'authentication_required' })
         return { kind: 'requires_action' as const, ...updated.requiresAction }
       }
+      await store.cancelAccountCreditDrips(account.accountId)
       await resetUnbilledMeter(host, account, `meter-reset:${account.stripeSubscriptionId}:${account.meteredOverageCredits}`)
       if (updated.invoiceEvent) await host.webhooks.handleEvent(updated.invoiceEvent)
       return { kind: 'applied' as const, account: await host.billingView(account.accountId) }
@@ -254,6 +255,7 @@ export function createSubscriptions(host: ModuleHost) {
         creditGrant: 'full',
       })
       if (updated.requiresAction) return { kind: 'requires_action' as const, ...updated.requiresAction }
+      await store.cancelAccountCreditDrips(account.accountId)
       if (updated.invoiceEvent) await host.webhooks.handleEvent(updated.invoiceEvent)
       return { kind: 'renewed' as const, account: await host.billingView(account.accountId) }
     },
@@ -312,6 +314,7 @@ export function createSubscriptions(host: ModuleHost) {
           }
         }
         await host.withEvents(() => store.transaction(async () => {
+          await store.cancelAccountCreditDrips(account.accountId)
           await store.updateAccount(account.accountId, { planId: plan.id, billingInterval: interval, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
           await store.audit({ accountId: account.accountId, action: 'downgrade_applied', payload: { planId: plan.id } })
           await host.recordEvent({

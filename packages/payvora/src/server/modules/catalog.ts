@@ -21,6 +21,7 @@ export function createCatalog(host: ModuleHost) {
       overageMode?: 'none' | 'auto_top_up' | 'metered'
       billingThresholdMinor?: number | null
       visibility?: 'public' | 'private'
+      annualCreditReleaseMode?: 'upfront' | 'monthly_drip'
     }): Promise<PlanRow> => {
       const store = await host.use()
       nonNegative(input.creditsPerPeriod)
@@ -28,6 +29,9 @@ export function createCatalog(host: ModuleHost) {
       nonNegative(input.discountedMonthlyAmountCents)
       nonNegative(input.annualDisplayMonthlyAmountCents)
       if (!input.slug || !input.name) throw new PayvoraError('INVALID_INPUT', { field: 'slug' })
+      if (input.annualCreditReleaseMode !== undefined && input.annualCreditReleaseMode !== 'upfront' && input.annualCreditReleaseMode !== 'monthly_drip') {
+        throw new PayvoraError('INVALID_INPUT', { field: 'annualCreditReleaseMode' })
+      }
       return store.upsertPlan({
         slug: input.slug,
         name: input.name,
@@ -44,6 +48,7 @@ export function createCatalog(host: ModuleHost) {
         overageMode: input.overageMode,
         billingThresholdMinor: input.billingThresholdMinor,
         visibility: input.visibility,
+        annualCreditReleaseMode: input.annualCreditReleaseMode,
       })
     },
     listPlans: async () => (await host.use()).listPlans(),

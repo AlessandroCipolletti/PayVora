@@ -1,7 +1,8 @@
 import { PayvoraError } from '../../errors.js'
-import type { AccountRow, CreditBucket, CreditLotRow, CreditReservationRow, LedgerRow, PayvoraStore } from '../../storage/store.js'
+import type { AccountRow, CreditBucket, CreditLotRow, CreditReservationRow, LedgerRow, PayvoraStore, PlanRow } from '../../storage/store.js'
 import { ledgerResult, nonNegative, positive } from './helpers.js'
 import type { ModuleHost } from './host.js'
+import { addCalendarMonths } from './period.js'
 
 const BUCKETS: CreditBucket[] = ['rollover', 'plan', 'promo', 'topup', 'trial']
 
@@ -25,6 +26,7 @@ export function createCredits(host: ModuleHost) {
       return host.withLock(`credits:${existing.accountId}`, () => releaseReservation(host, input))
     },
     expireDueReservations: () => expireDueReservations(host),
+    processDueDrips: () => processDueDrips(host),
     rollPlanLots: async (accountId: string) => {
       const store = await host.use()
       return host.withEvents(() => store.transaction(async () => {
@@ -287,22 +289,27 @@ async function ensureOpeningLot(store: PayvoraStore, account: AccountRow, nowIso
   await store.insertCreditLot({ accountId: account.accountId, bucket: 'plan', amount: account.creditsBalance, sourceType: 'backfill', sourceId: nowIsoValue })
 }
 
-async function rollPlanLots(store: PayvoraStore, account: AccountRow, now: Date): Promise<void> {
+async function rollPlanLots(store: PayvoraStore, account: AccountRow, now: Date, options?: { monthlyDrip?: boolean }): Promise<void> {
   const lots = await store.listCreditLots(account.accountId)
   const planLots = lots.filter((lot) => lot.bucket === 'plan' && lot.remainingAmount > 0 && !lot.frozen)
   const sum = planLots.reduce((total, lot) => total + lot.remainingAmount, 0)
   for (const lot of planLots) await store.updateCreditLot(lot.id, { remainingAmount: 0 })
   if (sum <= 0) return
+  const entry = account.catalogEntryId ? await store.getCatalogEntry(account.catalogEntryId) : null
   const plan = account.planId ? await store.getPlan(account.planId) : null
-  const policy = plan?.rolloverPolicy ?? { enabled: true, maxRolloverCredits: null, expiresAfterPeriods: null }
+  const policy = (entry && entry.planId === account.planId ? entry.rolloverPolicy : null) ?? plan?.rolloverPolicy ?? { enabled: true, maxRolloverCredits: null, expiresAfterPeriods: null }
   if (!policy.enabled) return
   const cap = policy.maxRolloverCredits
   const keep = cap == null ? sum : Math.min(sum, Math.max(0, cap))
   if (keep <= 0) return
   const periods = policy.expiresAfterPeriods
   if (periods != null && periods <= 0) return
-  const length = (account.billingInterval === 'year' ? 365 : 30) * 24 * 60 * 60 * 1000
-  const expiresAt = periods == null ? null : new Date(now.getTime() + periods * length).toISOString()
+  const expiresAt =
+    periods == null
+      ? null
+      : options?.monthlyDrip
+        ? addCalendarMonths(now.toISOString(), periods)
+        : new Date(now.getTime() + periods * (account.billingInterval === 'year' ? 365 : 30) * 24 * 60 * 60 * 1000).toISOString()
   await store.insertCreditLot({ accountId: account.accountId, bucket: 'rollover', amount: keep, expiresAt, sourceType: 'rollover', sourceId: account.planId })
 }
 
@@ -753,6 +760,124 @@ function presentReservation(reservation: CreditReservationRow, replayed: boolean
     settledAt: reservation.settledAt,
     replayed,
   }
+}
+
+export async function releaseSubscriptionCredits(host: ModuleHost, input: {
+  accountId: string
+  plan: PlanRow
+  interval: string
+  catalogEntryId?: string | null
+  subscriptionId?: string | null
+  idempotencyKey: string
+  reason: string
+  periodStart: string
+  periodEnd: string | null
+  metadata?: Record<string, unknown>
+}): Promise<void> {
+  const store = await host.use()
+  if (await store.getLedger(input.idempotencyKey)) return
+  await store.cancelAccountCreditDrips(input.accountId)
+  const perPeriod = await host.catalogs.perPeriodCredits(input.catalogEntryId || undefined, input.plan)
+  const mode = input.interval === 'year' ? await annualReleaseMode(store, input.plan, input.catalogEntryId) : 'upfront'
+  const drip = input.interval === 'year' && mode === 'monthly_drip'
+  const amount = drip ? perPeriod : input.interval === 'year' ? perPeriod * 12 : perPeriod
+  if (amount > 0) {
+    await host.credits.grant({
+      accountId: input.accountId,
+      amount,
+      reason: input.reason,
+      idempotencyKey: input.idempotencyKey,
+      kind: 'grant',
+      metadata: { interval: input.interval, bucket: 'plan', ...(input.metadata ?? {}), ...(drip ? { dripIndex: 1 } : {}) },
+    })
+  }
+  if (!drip) return
+  await store.insertCreditDrip({
+    accountId: input.accountId,
+    stripeSubscriptionId: input.subscriptionId ?? null,
+    planId: input.plan.id,
+    catalogEntryId: input.catalogEntryId || null,
+    creditsPerDrip: perPeriod,
+    totalDrips: 12,
+    dripsIssued: 1,
+    periodStart: input.periodStart,
+    periodEnd: input.periodEnd,
+    nextDripAt: addCalendarMonths(input.periodStart, 1),
+    status: 'active',
+  })
+}
+
+async function annualReleaseMode(store: PayvoraStore, plan: PlanRow, catalogEntryId?: string | null): Promise<'upfront' | 'monthly_drip'> {
+  if (catalogEntryId) {
+    const entry = await store.getCatalogEntry(catalogEntryId)
+    if (entry && entry.planId === plan.id) return entry.annualCreditReleaseMode === 'monthly_drip' ? 'monthly_drip' : 'upfront'
+  }
+  return plan.annualCreditReleaseMode === 'monthly_drip' ? 'monthly_drip' : 'upfront'
+}
+
+async function processDueDrips(host: ModuleHost): Promise<{ issued: number }> {
+  const store = await host.use()
+  const due = await store.listDueCreditDrips(host.config.now().toISOString())
+  let issued = 0
+  for (const drip of due) {
+    const did = await host.withLock(`drip:${drip.id}`, () => host.withEvents(() => store.transaction(() => issueDrip(host, store, drip.id))))
+    if (did) issued += 1
+  }
+  return { issued }
+}
+
+async function issueDrip(host: ModuleHost, store: PayvoraStore, id: string): Promise<boolean> {
+  const now = host.config.now()
+  const nowValue = now.toISOString()
+  const current = await store.getCreditDrip(id)
+  if (!current || current.status !== 'active' || current.dripsIssued >= current.totalDrips || current.nextDripAt > nowValue) return false
+  const account = await store.getAccount(current.accountId)
+  if (!account) return false
+  await store.lockAccount(account.accountId)
+  const fresh = (await store.getAccount(account.accountId)) ?? account
+  if (current.stripeSubscriptionId && fresh.stripeSubscriptionId !== current.stripeSubscriptionId) {
+    await store.updateCreditDrip(current.id, { status: 'canceled' })
+    return false
+  }
+  if (!dripAllowed(fresh, now)) return false
+  const nextIndex = current.dripsIssued + 1
+  const key = `drip:${current.id}:${nextIndex}`
+  const existing = await store.getLedger(key)
+  let balanceAfter = existing?.balanceAfter ?? fresh.creditsBalance
+  if (!existing) {
+    await rollPlanLots(store, fresh, now, { monthlyDrip: true })
+    if (current.creditsPerDrip > 0) {
+      const granted = await host.credits.grant({
+        accountId: fresh.accountId,
+        amount: current.creditsPerDrip,
+        reason: 'credit_drip',
+        idempotencyKey: key,
+        kind: 'grant',
+        metadata: { dripId: current.id, dripIndex: nextIndex, bucket: 'plan' },
+      })
+      balanceAfter = granted.balanceAfter
+    } else {
+      balanceAfter = (await store.getAccount(fresh.accountId))?.creditsBalance ?? balanceAfter
+    }
+  }
+  const completed = nextIndex >= current.totalDrips
+  const nextDripAt = completed ? current.nextDripAt : addCalendarMonths(current.periodStart, nextIndex)
+  await store.updateCreditDrip(current.id, { dripsIssued: nextIndex, status: completed ? 'completed' : 'active', nextDripAt })
+  await host.recordEvent({
+    type: 'credit.drip_issued',
+    accountId: fresh.accountId,
+    correlationId: key,
+    data: { scheduleId: current.id, dripIndex: nextIndex, amount: current.creditsPerDrip, balanceAfter, nextDripAt: completed ? null : nextDripAt },
+  })
+  return true
+}
+
+function dripAllowed(account: AccountRow, now: Date): boolean {
+  if (account.blockedAt) return false
+  if (account.status === 'past_due' || account.status === 'canceled') return false
+  if (account.status !== 'active' && account.status !== 'trialing') return false
+  if (accountPaused(account, now)) return false
+  return true
 }
 
 function accountPaused(account: { pauseStartsAt: string | null; pauseEndsAt: string | null }, now: Date): boolean {

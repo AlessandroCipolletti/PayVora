@@ -1,6 +1,7 @@
 import { isPayvoraError, PayvoraError } from '../../errors.js'
 import type { TrialRow } from '../../storage/store.js'
 import type { StripeSubscription } from '../../stripe/types.js'
+import { releaseSubscriptionCredits } from './credits.js'
 import type { ModuleHost } from './host.js'
 
 const RETRYABLE_DECLINES = new Set(['try_again_later', 'processing_error', 'issuer_not_available', 'approve_with_id', 'reenter_transaction', 'insufficient_funds'])
@@ -333,7 +334,6 @@ async function applyConversion(host: ModuleHost, subscription: StripeSubscriptio
   const plan = planId ? await store.getPlan(planId) : null
   if (!plan) return
   const interval = subscription.metadata.billingInterval === 'year' ? 'year' : 'month'
-  const credits = interval === 'year' ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
   const periodEnd = subscription.current_period_end ? new Date(subscription.current_period_end * 1000).toISOString() : null
   await host.withEvents(() => store.transaction(async () => {
     const fresh = await store.getTrial(trialId)
@@ -352,9 +352,17 @@ async function applyConversion(host: ModuleHost, subscription: StripeSubscriptio
       currentPeriodEnd: periodEnd,
       cancelAtPeriodEnd: false,
     })
-    if (credits > 0) {
-      await host.credits.grant({ accountId: trial.accountId, amount: credits, reason: 'trial_conversion', idempotencyKey: `trial-convert:${trial.id}`, kind: 'grant', metadata: { bucket: 'plan', interval } })
-    }
+    await releaseSubscriptionCredits(host, {
+      accountId: trial.accountId,
+      plan,
+      interval,
+      catalogEntryId: subscription.metadata.catalogEntryId || null,
+      subscriptionId: subscription.id,
+      idempotencyKey: `trial-convert:${trial.id}`,
+      reason: 'trial_conversion',
+      periodStart: host.config.now().toISOString(),
+      periodEnd,
+    })
     await store.updateTrial(trial.id, { status: 'converted', nextChargeAt: null, targetPlanId: plan.id })
     await store.insertPayment({ accountId: trial.accountId, type: 'initial', amountCents: 0, currency: trial.currency ?? plan.currency, providerObjectId: subscription.id, planId: plan.id, channel: 'trial', metadata: { trialId: trial.id, grantKey: `trial-convert:${trial.id}` } })
     await host.recordEvent({ type: 'trial.converted', accountId: trial.accountId, correlationId: trial.id, data: { planId: plan.id, endsAt: periodEnd } })

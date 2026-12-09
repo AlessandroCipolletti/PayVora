@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS payvora_plans (
   stripe_meter_event_name TEXT,
   billing_threshold_minor INTEGER,
   visibility TEXT NOT NULL DEFAULT 'public',
+  annual_credit_release_mode TEXT NOT NULL DEFAULT 'upfront',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -502,6 +503,7 @@ CREATE TABLE IF NOT EXISTS payvora_catalog_entries (
   discount_rules_json TEXT,
   trial_config_json TEXT,
   config_hash TEXT,
+  annual_credit_release_mode TEXT NOT NULL DEFAULT 'upfront',
   created_at TEXT NOT NULL,
   UNIQUE(catalog_id, plan_id)
 );
@@ -565,6 +567,24 @@ CREATE INDEX IF NOT EXISTS idx_payvora_voucher_redemptions_account ON payvora_vo
 CREATE INDEX IF NOT EXISTS idx_payvora_lots_account ON payvora_credit_lots(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_reservations_account_status ON payvora_credit_reservations(account_id, status);
 CREATE INDEX IF NOT EXISTS idx_payvora_reservations_status_expires ON payvora_credit_reservations(status, expires_at);
+CREATE TABLE IF NOT EXISTS payvora_credit_drips (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  stripe_subscription_id TEXT,
+  plan_id TEXT NOT NULL,
+  catalog_entry_id TEXT,
+  credits_per_drip INTEGER NOT NULL,
+  total_drips INTEGER NOT NULL,
+  drips_issued INTEGER NOT NULL DEFAULT 0,
+  period_start TEXT NOT NULL,
+  period_end TEXT,
+  next_drip_at TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payvora_drips_status_next ON payvora_credit_drips(status, next_drip_at);
+CREATE INDEX IF NOT EXISTS idx_payvora_drips_account_status ON payvora_credit_drips(account_id, status);
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_account ON payvora_purchases(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_intent ON payvora_purchases(stripe_payment_intent_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_attempts_order ON payvora_payment_attempts(order_id);

@@ -64,6 +64,7 @@ Billing changes write a typed `PayvoraDomainEvent` in the same database transact
 | `credit.debt_incurred` | A clawback cannot recover credits that were already spent |
 | `credit.debt_repaid` | An incoming credit grant pays down credit debt |
 | `credit.debt_forgiven` | An admin forgives credit debt |
+| `credit.drip_issued` | A later monthly drip of an annual subscription is granted |
 | `order.paid` | A guest order is paid. One row per order |
 | `order.fulfilled`, `order.failed` | Fulfillment succeeds or fails |
 | `payment.refunded` | An order, purchase, or external Stripe refund is recorded |
