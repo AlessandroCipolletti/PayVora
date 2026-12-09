@@ -16,6 +16,18 @@
     "liveAuthorized": { "type": "boolean" },
     "allowNegativeCreditBalance": { "type": "boolean" },
     "blockDebitWhenInDebt": { "type": "boolean" },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "webhookInboxDays": { "type": "integer", "minimum": 1 },
+        "publishedOutboxDays": { "type": "integer", "minimum": 1 },
+        "expiredChallengesDays": { "type": "integer", "minimum": 1 },
+        "settledReservationsDays": { "type": "integer", "minimum": 1 },
+        "batchSize": { "type": "integer", "minimum": 1 },
+        "autoPruneInWorker": { "type": "boolean" }
+      }
+    },
     "verifiedChannels": { "type": "array", "items": { "enum": ["checkout", "spt", "mpp"] } },
     "stripe": {
       "type": "object",

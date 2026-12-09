@@ -18,6 +18,14 @@ export interface ModuleHost {
     webhookVerifier?: (input: { rawBody: string; signature: string; secret?: string; nowMs: number }) => void | Promise<void>
     beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
     trialFailedCardCap: number
+    retention: {
+      webhookInboxDays: number
+      publishedOutboxDays: number
+      expiredChallengesDays: number
+      settledReservationsDays: number
+      batchSize: number
+      autoPruneInWorker: boolean
+    }
     stripe: { secretKey?: string; webhookSecret?: string; businessProfileId?: string; mode: string; channels: string[]; automaticTax?: boolean; automaticTaxFallback?: boolean }
   }
   stripe: StripePort | null

@@ -16,6 +16,14 @@ export interface TestPayvoraOptions {
   blockDebitWhenInDebt?: boolean
   beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
   trialFailedCardCap?: number
+  retention?: {
+    webhookInboxDays?: number
+    publishedOutboxDays?: number
+    expiredChallengesDays?: number
+    settledReservationsDays?: number
+    batchSize?: number
+    autoPruneInWorker?: boolean
+  }
 }
 
 export async function createTestPayvora(options: TestPayvoraOptions = {}): Promise<{ payvora: Payvora; stripe: FakeStripe }> {
@@ -33,6 +41,7 @@ export async function createTestPayvora(options: TestPayvoraOptions = {}): Promi
       blockDebitWhenInDebt: options.blockDebitWhenInDebt,
       beforeStartTrial: options.beforeStartTrial,
       trialFailedCardCap: options.trialFailedCardCap,
+      retention: options.retention,
       stripe: {
         mode: 'fake',
         secretKey: 'sk_test_fake',

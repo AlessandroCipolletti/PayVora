@@ -1146,6 +1146,14 @@ export class PayvoraStore {
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [19, this.iso()])
       version = 19
     }
+    if (version < 20) {
+      await this.ensureIndex('payvora_webhook_inbox', 'CREATE INDEX IF NOT EXISTS idx_payvora_webhook_inbox_status_handled ON payvora_webhook_inbox(status, handled_at)')
+      await this.ensureIndex('payvora_outbox', 'CREATE INDEX IF NOT EXISTS idx_payvora_outbox_status_published ON payvora_outbox(status, published_at)')
+      await this.ensureIndex('payvora_challenges', 'CREATE INDEX IF NOT EXISTS idx_payvora_challenges_expires ON payvora_challenges(expires_at)')
+      await this.ensureIndex('payvora_credit_reservations', 'CREATE INDEX IF NOT EXISTS idx_payvora_reservations_status_settled ON payvora_credit_reservations(status, settled_at)')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [20, this.iso()])
+      version = 20
+    }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
     this.migrated = true
@@ -1189,6 +1197,20 @@ export class PayvoraStore {
     } catch (error) {
       const message = error instanceof Error ? error.message : ''
       if (!/duplicate column|already exists/i.test(message)) throw error
+    }
+  }
+
+  private async ensureIndex(table: string, sql: string): Promise<void> {
+    if (this.db.dialect === 'sqlite') {
+      const exists = await this.db.get<{ ok: number }>('SELECT 1 AS ok FROM sqlite_master WHERE type=\'table\' AND name=?', [table])
+      if (!exists) return
+    }
+    const statement = this.db.dialect === 'mysql' ? sql.replace(/CREATE INDEX IF NOT EXISTS/g, 'CREATE INDEX') : sql
+    try {
+      await this.db.exec(statement)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (!/already exists|duplicate|no such table/i.test(message)) throw error
     }
   }
 
@@ -3032,6 +3054,73 @@ export class PayvoraStore {
   async listAccountAddons(accountId: string, status?: AccountAddonStatus): Promise<AccountAddonRow[]> {
     const rows = await this.db.all<any>(status ? 'SELECT * FROM payvora_account_addons WHERE account_id=? AND status=? ORDER BY created_at, id' : 'SELECT * FROM payvora_account_addons WHERE account_id=? ORDER BY created_at, id', status ? [accountId, status] : [accountId])
     return rows.map(mapAccountAddon)
+  }
+
+  async webhookInboxStatus(eventId: string): Promise<string | null> {
+    const row = await this.db.get<{ status: string | null }>('SELECT status FROM payvora_webhook_inbox WHERE event_id=?', [eventId])
+    return row?.status ?? null
+  }
+
+  async outboxStatus(id: string): Promise<string | null> {
+    const row = await this.db.get<{ status: string | null }>('SELECT status FROM payvora_outbox WHERE id=?', [id])
+    return row?.status ?? null
+  }
+
+  async pruneWebhookInbox(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
+    return this.pruneBatch(
+      `SELECT COUNT(*) AS total FROM payvora_webhook_inbox WHERE status='handled' AND handled_at IS NOT NULL AND handled_at <= ?`,
+      [cutoffIso],
+      `DELETE FROM payvora_webhook_inbox WHERE event_id IN (SELECT event_id FROM (SELECT event_id FROM payvora_webhook_inbox WHERE status='handled' AND handled_at IS NOT NULL AND handled_at <= ? LIMIT ?) AS payvora_prune_batch)`,
+      [cutoffIso],
+      batchSize,
+      dryRun,
+    )
+  }
+
+  async prunePublishedOutbox(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
+    return this.pruneBatch(
+      `SELECT COUNT(*) AS total FROM payvora_outbox WHERE status='published' AND published_at IS NOT NULL AND published_at <= ?`,
+      [cutoffIso],
+      `DELETE FROM payvora_outbox WHERE id IN (SELECT id FROM (SELECT id FROM payvora_outbox WHERE status='published' AND published_at IS NOT NULL AND published_at <= ? LIMIT ?) AS payvora_prune_batch)`,
+      [cutoffIso],
+      batchSize,
+      dryRun,
+    )
+  }
+
+  async pruneExpiredChallenges(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
+    return this.pruneBatch(
+      `SELECT COUNT(*) AS total FROM payvora_challenges WHERE expires_at <= ?`,
+      [cutoffIso],
+      `DELETE FROM payvora_challenges WHERE id IN (SELECT id FROM (SELECT id FROM payvora_challenges WHERE expires_at <= ? LIMIT ?) AS payvora_prune_batch)`,
+      [cutoffIso],
+      batchSize,
+      dryRun,
+    )
+  }
+
+  async pruneSettledReservations(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
+    return this.pruneBatch(
+      `SELECT COUNT(*) AS total FROM payvora_credit_reservations WHERE status IN ('captured', 'released', 'expired') AND settled_at IS NOT NULL AND settled_at <= ?`,
+      [cutoffIso],
+      `DELETE FROM payvora_credit_reservations WHERE id IN (SELECT id FROM (SELECT id FROM payvora_credit_reservations WHERE status IN ('captured', 'released', 'expired') AND settled_at IS NOT NULL AND settled_at <= ? LIMIT ?) AS payvora_prune_batch)`,
+      [cutoffIso],
+      batchSize,
+      dryRun,
+    )
+  }
+
+  private async pruneBatch(countSql: string, countParams: unknown[], deleteSql: string, filterParams: unknown[], batchSize: number, dryRun: boolean): Promise<number> {
+    const row = await this.db.get<{ total: number | string | null }>(countSql, countParams)
+    const total = Number(row?.total ?? 0)
+    if (dryRun || total === 0) return total
+    let deleted = 0
+    while (deleted < total) {
+      const result = await this.db.run(deleteSql, [...filterParams, batchSize])
+      if (!result.changes) break
+      deleted += result.changes
+    }
+    return deleted
   }
 
   async removeAccountAddons(accountId: string): Promise<void> {

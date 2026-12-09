@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Operational retention
+
+Schema 20 adds pruning for operational tables. `maintenance.prune` and `payvora prune` delete handled webhook inbox rows, published outbox rows, expired challenges, and settled credit reservations after a configurable window. The defaults are 30, 30, 7, and 90 days. A dry run counts without deleting. The worker does not prune unless `retention.autoPruneInWorker` is true. Ledger, payment, order, purchase, and audit rows stay, as do pending or dead-letter outbox rows, failed webhooks, and active holds.
+
 ### Seat subscriptions and recurring add-ons
 
 Schema 19 adds an optional seat count on a subscription and recurring add-ons as extra Stripe subscription items. Seat quantity defaults to 1. Credits stay unscaled unless the plan sets creditsScaleWithSeats. A seat increase grants only the extra credits. A decrease leaves the balance as it is. Add-on credits are granted at checkout and at each renewal, including the first grant of an annual monthly drip. Later drips stay the plan amount times the seat count. A Customer Portal quantity change updates the stored seats and add-ons without granting credits twice.

@@ -31,6 +31,14 @@ export interface PayvoraConfigInput {
   webhookVerifier?: WebhookVerifier
   beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
   trialFailedCardCap?: number
+  retention?: {
+    webhookInboxDays?: number
+    publishedOutboxDays?: number
+    expiredChallengesDays?: number
+    settledReservationsDays?: number
+    batchSize?: number
+    autoPruneInWorker?: boolean
+  }
   stripe?: {
     secretKey?: string
     webhookSecret?: string
@@ -64,6 +72,14 @@ export interface ResolvedConfig {
   webhookVerifier?: WebhookVerifier
   beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
   trialFailedCardCap: number
+  retention: {
+    webhookInboxDays: number
+    publishedOutboxDays: number
+    expiredChallengesDays: number
+    settledReservationsDays: number
+    batchSize: number
+    autoPruneInWorker: boolean
+  }
   stripe: {
     secretKey?: string
     webhookSecret?: string
@@ -85,6 +101,18 @@ function clampCardCap(value: number | undefined): number {
     throw new PayvoraError('INVALID_INPUT', { field: 'trialFailedCardCap' })
   }
   return value
+}
+
+function retentionDays(value: number | undefined, fallback: number, field: string): number {
+  if (value == null) return fallback
+  if (!Number.isSafeInteger(value) || value < 1) throw new PayvoraError('INVALID_INPUT', { field })
+  return value
+}
+
+function retentionBatch(value: number | undefined): number {
+  if (value == null) return 1000
+  if (!Number.isSafeInteger(value) || value < 1) throw new PayvoraError('INVALID_INPUT', { field: 'retention.batchSize' })
+  return Math.min(value, 100_000)
 }
 
 function asChannels(values: string[] | PaymentChannel[] | undefined, fallback: PaymentChannel[]): PaymentChannel[] {
@@ -124,6 +152,14 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
     webhookVerifier: input.webhookVerifier,
     beforeStartTrial: input.beforeStartTrial,
     trialFailedCardCap: clampCardCap(input.trialFailedCardCap),
+    retention: {
+      webhookInboxDays: retentionDays(input.retention?.webhookInboxDays, 30, 'retention.webhookInboxDays'),
+      publishedOutboxDays: retentionDays(input.retention?.publishedOutboxDays, 30, 'retention.publishedOutboxDays'),
+      expiredChallengesDays: retentionDays(input.retention?.expiredChallengesDays, 7, 'retention.expiredChallengesDays'),
+      settledReservationsDays: retentionDays(input.retention?.settledReservationsDays, 90, 'retention.settledReservationsDays'),
+      batchSize: retentionBatch(input.retention?.batchSize),
+      autoPruneInWorker: input.retention?.autoPruneInWorker === true,
+    },
     stripe: {
       secretKey: input.stripe?.secretKey,
       webhookSecret: input.stripe?.webhookSecret,
@@ -159,6 +195,14 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): PayvoraConf
     currency: env.PAYVORA_CURRENCY ?? 'usd',
     liveAuthorized: env.PAYVORA_LIVE_AUTHORIZED === 'true',
     verifiedChannels: verified,
+    retention: {
+      webhookInboxDays: envInt(env.PAYVORA_RETENTION_WEBHOOK_INBOX_DAYS),
+      publishedOutboxDays: envInt(env.PAYVORA_RETENTION_PUBLISHED_OUTBOX_DAYS),
+      expiredChallengesDays: envInt(env.PAYVORA_RETENTION_EXPIRED_CHALLENGES_DAYS),
+      settledReservationsDays: envInt(env.PAYVORA_RETENTION_SETTLED_RESERVATIONS_DAYS),
+      batchSize: envInt(env.PAYVORA_RETENTION_BATCH_SIZE),
+      autoPruneInWorker: env.PAYVORA_RETENTION_AUTO_PRUNE === 'true',
+    },
     stripe: {
       secretKey: env.PAYVORA_STRIPE_SECRET_KEY,
       webhookSecret: env.PAYVORA_STRIPE_WEBHOOK_SECRET,
@@ -169,12 +213,18 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): PayvoraConf
   }
 }
 
+function envInt(value: string | undefined): number | undefined {
+  if (value == null || value === '') return undefined
+  return Number(value)
+}
+
 export function validateConfigEnv(env: NodeJS.ProcessEnv = process.env): { ok: boolean; issues: string[] } {
   const issues: string[] = []
   if (!env.PAYVORA_DATABASE_URL) issues.push('PAYVORA_DATABASE_URL is required')
   if (env.PAYVORA_CURRENCY && !/^[A-Za-z]{3}$/.test(env.PAYVORA_CURRENCY)) issues.push('PAYVORA_CURRENCY must be a 3-letter code')
   if (env.PAYVORA_STRIPE_MODE && !['fake', 'test', 'live'].includes(env.PAYVORA_STRIPE_MODE)) issues.push('PAYVORA_STRIPE_MODE must be fake, test, or live')
   if (env.PAYVORA_LIVE_AUTHORIZED && !['true', 'false'].includes(env.PAYVORA_LIVE_AUTHORIZED)) issues.push('PAYVORA_LIVE_AUTHORIZED must be true or false')
+  if (env.PAYVORA_RETENTION_AUTO_PRUNE && !['true', 'false'].includes(env.PAYVORA_RETENTION_AUTO_PRUNE)) issues.push('PAYVORA_RETENTION_AUTO_PRUNE must be true or false')
   const channels = (env.PAYVORA_CHANNELS ?? 'checkout').split(',').map((part) => part.trim()).filter(Boolean)
   for (const channel of channels) {
     if (!CHANNELS.has(channel as PaymentChannel)) issues.push(`Unknown payment channel: ${channel}`)
@@ -200,6 +250,7 @@ export function redactConfig(config: ResolvedConfig): Record<string, unknown> {
     creditClawback: config.creditClawback,
     allowNegativeCreditBalance: config.allowNegativeCreditBalance,
     blockDebitWhenInDebt: config.blockDebitWhenInDebt,
+    retention: config.retention,
     hasFxRateProvider: Boolean(config.fxRateProvider),
     stripe: {
       mode: config.stripe.mode,

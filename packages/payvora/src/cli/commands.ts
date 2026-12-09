@@ -369,6 +369,15 @@ async function loadWorkerHandlers(payvora: Payvora, register: string): Promise<{
   return null
 }
 
+export async function pruneCommand(env: NodeJS.ProcessEnv = process.env, options: { dryRun?: boolean } = {}) {
+  const payvora = new Payvora(configFromEnv(env))
+  try {
+    return await payvora.maintenance.prune({ dryRun: options.dryRun === true })
+  } finally {
+    await payvora.close()
+  }
+}
+
 export async function workerCommand(env: NodeJS.ProcessEnv = process.env, options: { once?: boolean; intervalMs?: number; register?: string } = {}) {
   if (!options.register) {
     return { ok: false, code: 'INVALID_INPUT', message: 'Pass --register <module> so the worker loads service handlers before it claims jobs.' }
@@ -386,6 +395,7 @@ export async function workerCommand(env: NodeJS.ProcessEnv = process.env, option
       await payvora.credits.expireDueLots()
       await payvora.accounts.expireDueManualPlans()
       await payvora.trials.processDue()
+      if (payvora.config.retention.autoPruneInWorker) await payvora.maintenance.prune()
       return fulfillment
     }
     let running = true
@@ -401,6 +411,7 @@ export async function workerCommand(env: NodeJS.ProcessEnv = process.env, option
       await payvora.credits.expireDueLots()
       await payvora.accounts.expireDueManualPlans()
       await payvora.trials.processDue()
+      if (payvora.config.retention.autoPruneInWorker) await payvora.maintenance.prune()
       if (!running) return { ok: true, stopped: true, last: result }
       if (!result.processed && outbox.claimed === 0) await new Promise((resolve) => setTimeout(resolve, options.intervalMs ?? 1000))
     }

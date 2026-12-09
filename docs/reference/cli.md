@@ -3,14 +3,14 @@
 `payvora` reads `PAYVORA_*` from the environment. `--json` is the default except for `docs` and `mcp`.
 
 ```text
-payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconcile|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp
+payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconcile|prune|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp
 ```
 
 | Command | What it does |
 | --- | --- |
 | `info --json` | Package name and manifest version |
 | `doctor --json` | Schema, Stripe mode, and channel checks. Exit 1 when not ok |
-| `migrate` | Apply `payvora_*` tables through schema 19 |
+| `migrate` | Apply `payvora_*` tables through schema 20 |
 | `migrate status` | Applied version against the required version |
 | `migrate plan` | Whether apply is needed |
 | `inspect --json` | Package manager, framework, Payvora, Filevora, database URL presence. No secret values |
@@ -23,6 +23,8 @@ payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconc
 | `docs --topic <topic>` | A short guide. Topics include configuration, checkout, orders, credits, catalog, buyer, mcp, limitations |
 | `reconcile --json` | Dry run of stale attempts, processing PaymentIntents, and due downgrades |
 | `reconcile --apply` | Expire stale Checkout attempts, settle or release a terminal processing intent, and apply due downgrades |
+| `prune` | Delete handled webhook inbox rows, published outbox rows, expired challenges, and settled reservations older than the retention window |
+| `prune --dry-run` | Count those rows without deleting them |
 | `worker run --register <module>` | Load handlers, then claim async jobs. `--once` claims one job and exits |
 | `catalog seed --starter` | Placeholder plan, pack, one-time price, and example service |
 | `catalog sync --all` | Sync every active currency price |

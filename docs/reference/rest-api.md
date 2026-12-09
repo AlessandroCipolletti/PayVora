@@ -108,6 +108,7 @@ Auth:
 | POST | `/v1/accounts/{accountId}/tax-ids` | owner |
 | DELETE | `/v1/accounts/{accountId}/tax-ids/{taxId}` | owner |
 | POST | `/v1/admin/refunds` | admin |
+| POST | `/v1/admin/maintenance/prune` | admin |
 | GET | `/v1/admin/addons` | admin |
 | POST | `/v1/admin/addons` | admin |
 | POST | `/v1/admin/catalog/plans` | admin |

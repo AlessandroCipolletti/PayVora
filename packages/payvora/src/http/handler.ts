@@ -313,6 +313,7 @@ async function adminRoute(options: PayvoraHandlerOptions, request: Request, path
   const block = match(path, '/v1/admin/accounts/:accountId/block')
   if (method === 'POST' && block) return json(await payvora.admin.blockAccount({ ...body, accountId: block.accountId }))
   if (method === 'POST' && path === '/v1/admin/refunds') return json(await payvora.admin.refund(body))
+  if (method === 'POST' && path === '/v1/admin/maintenance/prune') return json(await payvora.admin.prune({ dryRun: body.dryRun === true }))
   if (method === 'GET' && path === '/v1/admin/addons') return json(await payvora.catalog.listAddons())
   if (method === 'POST' && path === '/v1/admin/addons') return json(await payvora.catalog.upsertAddon(body), 201)
   if (method === 'POST' && path === '/v1/admin/catalog/plans') return json(await payvora.catalog.upsertPlan(body), 201)

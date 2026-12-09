@@ -760,6 +760,14 @@
         }
       }
     },
+    "/v1/admin/maintenance/prune": {
+      "post": {
+        "summary": "Prune old operational rows",
+        "operationId": "post_v1_admin_maintenance_prune",
+        "tags": ["admin"],
+        "responses": { "200": { "description": "Prune old operational rows" } }
+      }
+    },
     "/v1/admin/addons": {
       "get": {
         "summary": "List recurring add-ons",

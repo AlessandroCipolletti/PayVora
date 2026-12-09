@@ -17,6 +17,7 @@ import { createFulfillment, createOrders, createQuotes } from './modules/orders.
 import { createPurchases } from './modules/purchases.js'
 import { runDoctor, runReconcile } from './modules/reconcile.js'
 import { createSubscriptions, syncSubscriptionItems } from './modules/subscriptions.js'
+import { createMaintenance } from './modules/maintenance.js'
 import { createWebhooks } from './modules/webhooks.js'
 import { configFromEnv, redactConfig, resolveConfig, type LockAdapter, type PayvoraConfigInput, type ResolvedConfig, type PaymentChannel } from '../config.js'
 import { isPayvoraError, PayvoraError } from '../errors.js'
@@ -44,7 +45,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 19
+export const REQUIRED_SCHEMA_VERSION = 20
 
 const CONTRACT_ACCOUNT_RESET: Partial<AccountRow> = {
   cancelAtPeriodEnd: false,
@@ -1085,9 +1086,12 @@ export class Payvora {
 
   vouchers = createVouchers(this as unknown as ModuleHost)
 
+  maintenance = createMaintenance(this as unknown as ModuleHost)
+
   admin = {
     ...createAdmin(this as unknown as ModuleHost),
     vouchers: this.vouchers.admin,
+    prune: (input?: { dryRun?: boolean }) => this.maintenance.prune(input),
   }
 
   async registerService(definition: ServiceDefinition): Promise<void> {
@@ -1599,6 +1603,7 @@ export const HTTP_ROUTES = [
   { method: 'POST', path: '/v1/accounts/{accountId}/tax-ids', auth: 'owner', summary: 'Add a customer tax ID' },
   { method: 'DELETE', path: '/v1/accounts/{accountId}/tax-ids/{taxId}', auth: 'owner', summary: 'Delete a customer tax ID' },
   { method: 'POST', path: '/v1/admin/refunds', auth: 'admin', summary: 'Refund an order, purchase, invoice, or payment' },
+  { method: 'POST', path: '/v1/admin/maintenance/prune', auth: 'admin', summary: 'Prune old operational rows' },
   { method: 'GET', path: '/v1/admin/addons', auth: 'admin', summary: 'List recurring add-ons' },
   { method: 'POST', path: '/v1/admin/addons', auth: 'admin', summary: 'Create or update a recurring add-on' },
   { method: 'POST', path: '/v1/admin/catalog/plans', auth: 'admin', summary: 'Create or update a plan' },
