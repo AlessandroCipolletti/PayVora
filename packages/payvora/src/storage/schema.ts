@@ -154,6 +154,13 @@ CREATE TABLE IF NOT EXISTS payvora_payment_logs (
   package_id TEXT,
   one_time_price_id TEXT,
   channel TEXT,
+  refunded_amount_cents INTEGER NOT NULL DEFAULT 0,
+  disputed_amount_cents INTEGER NOT NULL DEFAULT 0,
+  dispute_status TEXT,
+  reporting_currency TEXT,
+  reporting_amount_cents INTEGER,
+  reporting_refunded_cents INTEGER,
+  reporting_disputed_cents INTEGER,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payvora_audit_logs (
@@ -189,6 +196,11 @@ CREATE TABLE IF NOT EXISTS payvora_discount_codes (
   applies_to_subscription INTEGER NOT NULL DEFAULT 1,
   applies_to_credit_package INTEGER NOT NULL DEFAULT 1,
   restricted_plan_id TEXT,
+  duration TEXT NOT NULL DEFAULT 'once',
+  duration_in_months INTEGER,
+  restricted_plan_ids_json TEXT,
+  policy TEXT NOT NULL DEFAULT 'always',
+  applies_to_one_time INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -370,6 +382,7 @@ CREATE TABLE IF NOT EXISTS payvora_purchases (
   promotion_code TEXT,
   metadata_json TEXT,
   refunded_minor INTEGER NOT NULL DEFAULT 0,
+  dispute_status TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

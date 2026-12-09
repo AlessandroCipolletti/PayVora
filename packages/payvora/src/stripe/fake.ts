@@ -6,8 +6,10 @@ import type {
   PaymentIntentResult,
   SptRecord,
   StripeEvent,
+  StripeInvoice,
   StripePort,
   StripeSubscription,
+  StripeTaxId,
   UpdateSubscriptionInput,
   PortalFeatures,
 } from './types.js'
@@ -22,6 +24,8 @@ interface FakeSession {
   metadata: Record<string, string>
   subscriptionMetadata: Record<string, string>
   promotionCodeId?: string
+  allowPromotionCodes?: boolean
+  automaticTaxApplied?: boolean
   paymentMethodCollection?: 'always'
   amountSubtotal: number
   amountTotal: number
@@ -49,17 +53,20 @@ export class FakeStripe implements StripePort {
   readonly sessions = new Map<string, FakeSession>()
   readonly subscriptions = new Map<string, StripeSubscription>()
   readonly promotionCodes = new Map<string, { id: string; code: string; couponId: string; percentOff?: number; amountOffCents?: number; active: boolean }>()
-  readonly coupons = new Map<string, { id: string; percentOff?: number; amountOffCents?: number }>()
+  readonly coupons = new Map<string, { id: string; percentOff?: number; amountOffCents?: number; duration?: string; durationInMonths?: number }>()
   readonly spt = new Map<string, SptRecord>()
   readonly paymentIntents = new Map<string, PaymentIntentResult & { metadata: Record<string, string>; idempotencyKey: string }>()
   readonly refunds: Array<{ id: string; paymentIntentId: string; amount: number }> = []
   readonly schedules = new Map<string, { id: string; subscriptionId: string; currentPriceId: string; nextPriceId: string; currentPeriodEnd: number; status: 'active' | 'released' }>()
   offSessionResult: 'paid' | 'failed' = 'paid'
+  taxOutcome: 'ok' | 'fail' = 'ok'
   upgradeOutcome: 'paid' | 'requires_action' = 'paid'
   readonly openInvoices: Array<{ id: string; subscriptionId: string; customerId: string; status: 'open' | 'draft' | 'paid' }> = []
   readonly portalConfigurations: Array<{ id: string; features?: PortalFeatures }> = []
   readonly voidedInvoiceIds: string[] = []
   readonly chargeTrialEnds: number[] = []
+  readonly invoiceRecords = new Map<string, StripeInvoice>()
+  readonly taxIds = new Map<string, StripeTaxId>()
   private renewalCount = 0
   private readonly pendingOnceKeys = new Set<string>()
   private readonly failOnceKeys = new Set<string>()
@@ -146,13 +153,22 @@ export class FakeStripe implements StripePort {
     metadata: Record<string, string>
     subscriptionMetadata?: Record<string, string>
     promotionCodeId?: string
+    allowPromotionCodes?: boolean
+    automaticTax?: boolean
+    automaticTaxFallback?: boolean
     idempotencyKey: string
   }): Promise<CheckoutSessionResult> {
+    if (input.promotionCodeId && input.allowPromotionCodes) throw new PayvoraError('INVALID_INPUT', { field: 'allowPromotionCodes' })
     for (const session of this.sessions.values()) {
       if (session.metadata.idempotencyKey === input.idempotencyKey) return { id: session.id, url: session.url }
     }
     const price = this.prices.get(input.priceId)
     if (!price) throw new PayvoraError('PRICE_NOT_FOUND', { priceId: input.priceId })
+    let automaticTaxApplied = false
+    if (input.automaticTax) {
+      if (this.taxOutcome === 'fail' && !input.automaticTaxFallback) throw new PayvoraError('STRIPE_ERROR', {}, 'Tax calculation failed')
+      automaticTaxApplied = this.taxOutcome !== 'fail'
+    }
     const quantity = input.quantity ?? 1
     const amountSubtotal = price.unitAmount * quantity
     const discount = this.discountFor(amountSubtotal, input.promotionCodeId)
@@ -167,6 +183,8 @@ export class FakeStripe implements StripePort {
       metadata: { ...input.metadata, idempotencyKey: input.idempotencyKey },
       subscriptionMetadata: input.subscriptionMetadata ?? input.metadata,
       promotionCodeId: input.promotionCodeId,
+      allowPromotionCodes: input.allowPromotionCodes,
+      automaticTaxApplied,
       paymentMethodCollection: input.mode === 'subscription' ? 'always' : undefined,
       amountSubtotal,
       amountTotal: Math.max(0, amountSubtotal - discount),
@@ -306,20 +324,29 @@ export class FakeStripe implements StripePort {
     return { invoiceId: invoice.id, paid: true }
   }
 
-  async payOffSession(input: { customerId: string; priceId: string; quantity: number; idempotencyKey: string }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }> {
+  async payOffSession(input: { customerId: string; priceId: string; quantity: number; idempotencyKey: string; automaticTax?: boolean; automaticTaxFallback?: boolean }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }> {
     const price = this.prices.get(input.priceId)
     if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
+    if (input.automaticTax && this.taxOutcome === 'fail' && !input.automaticTaxFallback) {
+      const invoiceId = `in_${input.idempotencyKey}`
+      this.voidedInvoiceIds.push(invoiceId)
+      return { status: 'failed', invoiceId, amountCents: 0 }
+    }
     const invoiceId = `in_${input.idempotencyKey}`
     if (this.offSessionResult !== 'paid') {
       this.voidedInvoiceIds.push(invoiceId)
       return { status: 'failed', invoiceId, amountCents: 0 }
     }
-    return { status: 'paid', invoiceId, amountCents: price.unitAmount * input.quantity }
+    const amountCents = price.unitAmount * input.quantity
+    const paymentIntentId = createId('pi')
+    this.paymentIntents.set(paymentIntentId, { id: paymentIntentId, status: 'succeeded', amount: amountCents, currency: price.currency, metadata: {}, idempotencyKey: input.idempotencyKey })
+    this.rememberInvoice({ id: invoiceId, customerId: input.customerId, status: 'paid', amountPaid: amountCents, currency: price.currency, hostedInvoiceUrl: `https://invoice.stripe.test/${invoiceId}`, invoicePdf: `https://invoice.stripe.test/${invoiceId}.pdf`, periodStart: null, periodEnd: null, paymentIntentId, chargeId: null })
+    return { status: 'paid', invoiceId, amountCents }
   }
 
-  async createCoupon(input: { percentOff?: number; amountOffCents?: number }): Promise<{ id: string }> {
+  async createCoupon(input: { percentOff?: number; amountOffCents?: number; duration?: string; durationInMonths?: number }): Promise<{ id: string }> {
     const id = createId('coupon')
-    this.coupons.set(id, { id, percentOff: input.percentOff, amountOffCents: input.amountOffCents })
+    this.coupons.set(id, { id, percentOff: input.percentOff, amountOffCents: input.amountOffCents, duration: input.duration, durationInMonths: input.durationInMonths })
     return { id }
   }
 
@@ -414,11 +441,11 @@ export class FakeStripe implements StripePort {
     return structuredClone(subscription)
   }
 
-  async refundPayment(input: { paymentIntentId: string; amount?: number; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }> {
-    const intent = this.paymentIntents.get(input.paymentIntentId)
+  async refundPayment(input: { paymentIntentId?: string; chargeId?: string; amount?: number; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }> {
+    const intent = input.paymentIntentId ? this.paymentIntents.get(input.paymentIntentId) : undefined
     const amount = input.amount ?? intent?.amount ?? 0
     const id = createId('re')
-    this.refunds.push({ id, paymentIntentId: input.paymentIntentId, amount })
+    this.refunds.push({ id, paymentIntentId: input.paymentIntentId ?? input.chargeId ?? '', amount })
     return { id, status: 'succeeded', amount }
   }
 
@@ -479,16 +506,34 @@ export class FakeStripe implements StripePort {
     if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId }, 'Subscription not found')
     this.renewalCount += 1
     const price = subscription.items.data[0]?.price
+    const invoiceId = createId('in')
+    const amount = price?.unit_amount ?? 0
+    const paymentIntentId = createId('pi')
+    this.paymentIntents.set(paymentIntentId, { id: paymentIntentId, status: 'succeeded', amount, currency: 'usd', metadata: {}, idempotencyKey: invoiceId })
+    const periodEnd = new Date(subscription.current_period_end * 1000).toISOString()
+    this.rememberInvoice({
+      id: invoiceId,
+      customerId: subscription.customer,
+      status: 'paid',
+      amountPaid: amount,
+      currency: price?.currency ?? 'usd',
+      hostedInvoiceUrl: `https://invoice.stripe.test/${invoiceId}`,
+      invoicePdf: `https://invoice.stripe.test/${invoiceId}.pdf`,
+      periodStart: null,
+      periodEnd,
+      paymentIntentId,
+      chargeId: `ch_${invoiceId}`,
+    })
     return {
       id: `evt_renew_${subscriptionId}_${this.renewalCount}`,
       type: 'invoice.paid',
       data: {
         object: {
-          id: createId('in'),
+          id: invoiceId,
           billing_reason: 'subscription_cycle',
           subscription: subscriptionId,
-          amount_paid: price?.unit_amount ?? 0,
-          currency: 'usd',
+          amount_paid: amount,
+          currency: price?.currency ?? 'usd',
           metadata: {},
         },
       },
@@ -529,5 +574,36 @@ export class FakeStripe implements StripePort {
     const token = createId('spt')
     this.spt.set(token, { token, amountCap: amount, currency, profileId, expiresAt: null, used: false, challengeId })
     return token
+  }
+
+  async listInvoices(input: { customerId: string; status?: string; limit?: number }): Promise<StripeInvoice[]> {
+    const rows = [...this.invoiceRecords.values()].filter((invoice) => invoice.customerId === input.customerId && (!input.status || invoice.status === input.status))
+    return rows.slice(0, input.limit ?? rows.length)
+  }
+
+  async retrieveInvoice(invoiceId: string): Promise<StripeInvoice> {
+    const invoice = this.invoiceRecords.get(invoiceId)
+    if (!invoice) throw new PayvoraError('STRIPE_ERROR', { invoiceId }, 'Invoice not found')
+    return invoice
+  }
+
+  async listTaxIds(customerId: string): Promise<StripeTaxId[]> {
+    return [...this.taxIds.values()].filter((taxId) => taxId.customerId === customerId)
+  }
+
+  async createTaxId(input: { customerId: string; type: string; value: string }): Promise<StripeTaxId> {
+    const taxId = { id: createId('txi'), customerId: input.customerId, type: input.type, value: input.value }
+    this.taxIds.set(taxId.id, taxId)
+    return taxId
+  }
+
+  async deleteTaxId(input: { customerId: string; taxId: string }): Promise<void> {
+    const current = this.taxIds.get(input.taxId)
+    if (!current || current.customerId !== input.customerId) throw new PayvoraError('STRIPE_ERROR', { taxId: input.taxId }, 'Tax ID not found')
+    this.taxIds.delete(input.taxId)
+  }
+
+  private rememberInvoice(invoice: StripeInvoice): void {
+    this.invoiceRecords.set(invoice.id, invoice)
   }
 }

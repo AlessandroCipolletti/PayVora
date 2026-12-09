@@ -29,7 +29,28 @@ export function createAccounts(host: ModuleHost) {
       return spendingUsage(host, account.accountId)
     },
     getSpendingLimitUsage: async (accountId: string) => spendingUsage(host, accountId),
+    listTaxIds: async (accountId: string) => {
+      const customerId = await taxCustomer(host, accountId)
+      return host.requireStripe().listTaxIds(customerId)
+    },
+    addTaxId: async (input: { accountId: string; type: string; value: string }) => {
+      if (!input.type || !input.value) throw new PayvoraError('INVALID_INPUT', { field: 'type' })
+      const customerId = await taxCustomer(host, input.accountId)
+      return host.requireStripe().createTaxId({ customerId, type: input.type, value: input.value })
+    },
+    deleteTaxId: async (input: { accountId: string; taxId: string }) => {
+      const customerId = await taxCustomer(host, input.accountId)
+      await host.requireStripe().deleteTaxId({ customerId, taxId: input.taxId })
+      return { deleted: true, taxId: input.taxId }
+    },
   }
+}
+
+async function taxCustomer(host: ModuleHost, accountId: string): Promise<string> {
+  const store = await host.use()
+  const account = await store.getAccount(accountId)
+  if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
+  return host.ensureCustomer(account)
 }
 
 async function spendingUsage(host: ModuleHost, accountId: string) {

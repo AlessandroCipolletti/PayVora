@@ -23,6 +23,9 @@ export interface PayvoraConfigInput {
   blockDebitWhenPastDue?: boolean
   blockDebitWhenPaused?: boolean
   creditThresholdPercents?: number[]
+  reportingCurrency?: string
+  fxRateProvider?: (from: string, to: string, date: string) => number | null
+  creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full'
   webhookVerifier?: WebhookVerifier
   stripe?: {
     secretKey?: string
@@ -30,6 +33,8 @@ export interface PayvoraConfigInput {
     businessProfileId?: string
     mode?: StripeMode
     channels?: PaymentChannel[]
+    automaticTax?: boolean
+    automaticTaxFallback?: boolean
     fetchImpl?: typeof fetch
     requestMetadataTag?: RequestMetadataTag
   }
@@ -47,6 +52,9 @@ export interface ResolvedConfig {
   blockDebitWhenPastDue: boolean
   blockDebitWhenPaused: boolean
   creditThresholdPercents: number[]
+  reportingCurrency: string | null
+  fxRateProvider?: (from: string, to: string, date: string) => number | null
+  creditClawback: 'none' | 'unspent_bonus_only' | 'unspent_full'
   webhookVerifier?: WebhookVerifier
   stripe: {
     secretKey?: string
@@ -54,6 +62,8 @@ export interface ResolvedConfig {
     businessProfileId?: string
     mode: StripeMode
     channels: PaymentChannel[]
+    automaticTax: boolean
+    automaticTaxFallback: boolean
     fetchImpl: typeof fetch
     requestMetadataTag?: RequestMetadataTag
   }
@@ -90,6 +100,9 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
     blockDebitWhenPastDue: input.blockDebitWhenPastDue ?? true,
     blockDebitWhenPaused: input.blockDebitWhenPaused ?? true,
     creditThresholdPercents: (input.creditThresholdPercents ?? [70, 80, 90, 100]).filter((value) => Number.isSafeInteger(value) && value > 0 && value <= 100),
+    reportingCurrency: input.reportingCurrency ? input.reportingCurrency.toLowerCase() : null,
+    fxRateProvider: input.fxRateProvider,
+    creditClawback: input.creditClawback === 'unspent_bonus_only' || input.creditClawback === 'unspent_full' ? input.creditClawback : 'none',
     webhookVerifier: input.webhookVerifier,
     stripe: {
       secretKey: input.stripe?.secretKey,
@@ -97,6 +110,8 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
       businessProfileId: input.stripe?.businessProfileId,
       mode,
       channels: asChannels(input.stripe?.channels, mode === 'fake' ? ['checkout'] : input.stripe?.secretKey ? ['checkout'] : []),
+      automaticTax: input.stripe?.automaticTax === true,
+      automaticTaxFallback: input.stripe?.automaticTaxFallback === true,
       fetchImpl: input.stripe?.fetchImpl ?? fetch,
       requestMetadataTag: input.stripe?.requestMetadataTag,
     },
@@ -161,9 +176,14 @@ export function redactConfig(config: ResolvedConfig): Record<string, unknown> {
     autoMigrate: config.autoMigrate,
     liveAuthorized: config.liveAuthorized,
     verifiedChannels: config.verifiedChannels,
+    reportingCurrency: config.reportingCurrency,
+    creditClawback: config.creditClawback,
+    hasFxRateProvider: Boolean(config.fxRateProvider),
     stripe: {
       mode: config.stripe.mode,
       channels: config.stripe.channels,
+      automaticTax: config.stripe.automaticTax,
+      automaticTaxFallback: config.stripe.automaticTaxFallback,
       hasSecretKey: Boolean(config.stripe.secretKey),
       hasWebhookSecret: Boolean(config.stripe.webhookSecret),
       hasRequestMetadataTag: Boolean(config.stripe.requestMetadataTag),

@@ -134,6 +134,26 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
   if (spendingLimit && spendingLimit.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
   if (method === 'PUT' && spendingLimit) return json(await payvora.accounts.setSpendingLimit({ accountId: spendingLimit.accountId, credits: body.credits ?? null, period: body.period }))
   if (method === 'GET' && spendingLimit) return json(await payvora.accounts.getSpendingLimitUsage(spendingLimit.accountId))
+  const invoice = match(path, '/v1/accounts/:accountId/invoices/:invoiceId')
+  if (method === 'GET' && invoice) {
+    if (invoice.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    return json(await payvora.invoices.get({ accountId: invoice.accountId, invoiceId: invoice.invoiceId }))
+  }
+  const invoices = match(path, '/v1/accounts/:accountId/invoices')
+  if (method === 'GET' && invoices) {
+    if (invoices.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    const params = new URL(request.url).searchParams
+    return json(await payvora.invoices.list({ accountId: invoices.accountId, status: params.get('status') ?? undefined, limit: params.get('limit') ? Number(params.get('limit')) : undefined }))
+  }
+  const taxId = match(path, '/v1/accounts/:accountId/tax-ids/:taxId')
+  if (method === 'DELETE' && taxId) {
+    if (taxId.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    return json(await payvora.accounts.deleteTaxId({ accountId: taxId.accountId, taxId: taxId.taxId }))
+  }
+  const taxIds = match(path, '/v1/accounts/:accountId/tax-ids')
+  if (taxIds && taxIds.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+  if (method === 'GET' && taxIds) return json(await payvora.accounts.listTaxIds(taxIds.accountId))
+  if (method === 'POST' && taxIds) return json(await payvora.accounts.addTaxId({ accountId: taxIds.accountId, type: body.type, value: body.value }), 201)
   const offSessionPack = match(path, '/v1/accounts/:accountId/purchases/credit-package/off-session')
   if (method === 'POST' && offSessionPack) {
     if (offSessionPack.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')

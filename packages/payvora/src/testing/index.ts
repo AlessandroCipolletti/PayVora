@@ -7,6 +7,11 @@ export interface TestPayvoraOptions {
   now?: () => Date
   channels?: Array<'checkout' | 'spt' | 'mpp'>
   businessProfileId?: string
+  automaticTax?: boolean
+  automaticTaxFallback?: boolean
+  reportingCurrency?: string
+  fxRateProvider?: (from: string, to: string, date: string) => number | null
+  creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full'
 }
 
 export async function createTestPayvora(options: TestPayvoraOptions = {}): Promise<{ payvora: Payvora; stripe: FakeStripe }> {
@@ -17,12 +22,17 @@ export async function createTestPayvora(options: TestPayvoraOptions = {}): Promi
       autoMigrate: true,
       now: options.now,
       verifiedChannels: ['checkout', 'spt', 'mpp'],
+      reportingCurrency: options.reportingCurrency,
+      fxRateProvider: options.fxRateProvider,
+      creditClawback: options.creditClawback,
       stripe: {
         mode: 'fake',
         secretKey: 'sk_test_fake',
         webhookSecret: 'whsec_test',
         businessProfileId: options.businessProfileId ?? 'profile_test',
         channels: options.channels ?? ['checkout', 'spt', 'mpp'],
+        automaticTax: options.automaticTax,
+        automaticTaxFallback: options.automaticTaxFallback,
       },
     },
     { stripe },

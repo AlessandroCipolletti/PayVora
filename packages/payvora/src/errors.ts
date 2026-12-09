@@ -87,6 +87,7 @@ export const ERRORS = {
   FEATURE_NOT_AVAILABLE: { httpStatus: 501, retryable: false, message: 'This feature is not available.' },
   CHALLENGE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Payment challenge not found.' },
   CURRENCY_NOT_AVAILABLE: { httpStatus: 409, retryable: false, message: 'That currency is not priced on this offer.' },
+  CURRENCY_MISMATCH: { httpStatus: 409, retryable: false, message: 'The discount currency does not match the charge.' },
   ACCOUNT_REQUIRED: { httpStatus: 401, retryable: false, message: 'An account is required for this purchase.' },
   GUEST_NOT_ALLOWED: { httpStatus: 403, retryable: false, message: 'Guests cannot buy this product.' },
   PURCHASE_KIND_INVALID: { httpStatus: 422, retryable: false, message: 'Purchase kind is invalid.' },

@@ -1,7 +1,7 @@
 import { isPayvoraError, PayvoraError } from '../errors.js'
 import type { RequestMetadataTag } from '../config.js'
 import { subscriptionPeriodEndUnix } from '../server/modules/period.js'
-import type { CreatedPrice, PaymentIntentResult, PortalFeatures, SptRecord, StripePort, StripeSubscription, UpdateSubscriptionInput, UpdateSubscriptionResult } from './types.js'
+import type { CreatedPrice, PaymentIntentResult, PortalFeatures, SptRecord, StripeInvoice, StripePort, StripeSubscription, StripeTaxId, UpdateSubscriptionInput, UpdateSubscriptionResult } from './types.js'
 
 /**
  * Stripe REST adapter. SPT confirmation uses payment_method_data[shared_payment_granted_token].
@@ -127,6 +127,9 @@ export class RealStripe implements StripePort {
     metadata: Record<string, string>
     subscriptionMetadata?: Record<string, string>
     promotionCodeId?: string
+    allowPromotionCodes?: boolean
+    automaticTax?: boolean
+    automaticTaxFallback?: boolean
     idempotencyKey: string
   }): Promise<{ id: string; url: string }> {
     const body: Record<string, unknown> = {
@@ -147,9 +150,19 @@ export class RealStripe implements StripePort {
       body.payment_method_collection = 'always'
       body.subscription_data = { metadata: input.subscriptionMetadata ?? input.metadata }
     }
+    if (input.promotionCodeId && input.allowPromotionCodes) throw new PayvoraError('INVALID_INPUT', { field: 'allowPromotionCodes' })
     if (input.promotionCodeId) body.discounts = [{ promotion_code: input.promotionCodeId }]
-    const session = await this.request('POST', '/checkout/sessions', body, input.idempotencyKey)
-    return { id: session.id, url: session.url }
+    if (input.allowPromotionCodes) body.allow_promotion_codes = true
+    if (input.automaticTax) body.automatic_tax = { enabled: true }
+    try {
+      const session = await this.request('POST', '/checkout/sessions', body, input.idempotencyKey)
+      return { id: session.id, url: session.url }
+    } catch (error) {
+      if (!input.automaticTax || !input.automaticTaxFallback) throw error
+      delete body.automatic_tax
+      const session = await this.request('POST', '/checkout/sessions', body, `${input.idempotencyKey}:notax`)
+      return { id: session.id, url: session.url }
+    }
   }
 
   async expireCheckoutSession(sessionId: string): Promise<void> {
@@ -274,13 +287,19 @@ export class RealStripe implements StripePort {
     return { invoiceId: paid.id ?? invoice.id, paid: paid.status === 'paid' }
   }
 
-  async payOffSession(input: { customerId: string; priceId: string; quantity: number; metadata: Record<string, string>; idempotencyKey: string }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }> {
+  async payOffSession(input: { customerId: string; priceId: string; quantity: number; metadata: Record<string, string>; idempotencyKey: string; automaticTax?: boolean; automaticTaxFallback?: boolean }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }> {
     let invoiceItemId: string | null = null
     let invoiceId: string | null = null
     try {
       const item = await this.request('POST', '/invoiceitems', { customer: input.customerId, price: input.priceId, quantity: input.quantity, metadata: input.metadata }, `${input.idempotencyKey}:item`)
       invoiceItemId = item.id ?? null
-      const invoice = await this.request('POST', '/invoices', { customer: input.customerId, collection_method: 'charge_automatically', auto_advance: true, metadata: input.metadata }, `${input.idempotencyKey}:invoice`)
+      const invoice = await this.request('POST', '/invoices', {
+        customer: input.customerId,
+        collection_method: 'charge_automatically',
+        auto_advance: true,
+        metadata: input.metadata,
+        ...(input.automaticTax ? { automatic_tax: { enabled: true } } : {}),
+      }, `${input.idempotencyKey}:invoice`)
       invoiceId = invoice.id
       const paid = await this.request('POST', `/invoices/${invoice.id}/pay`, {}, `${input.idempotencyKey}:pay`)
       if (paid.status !== 'paid') {
@@ -290,6 +309,9 @@ export class RealStripe implements StripePort {
       return { status: 'paid', invoiceId: paid.id, amountCents: paid.amount_paid ?? 0 }
     } catch (error) {
       await this.cleanupOffSession(invoiceId, invoiceItemId)
+      if (input.automaticTax && input.automaticTaxFallback) {
+        return this.payOffSession({ ...input, automaticTax: false, automaticTaxFallback: false, idempotencyKey: `${input.idempotencyKey}:notax` })
+      }
       if (invoiceId) return { status: 'failed', invoiceId, amountCents: 0 }
       throw error
     }
@@ -316,12 +338,13 @@ export class RealStripe implements StripePort {
     }
   }
 
-  async createCoupon(input: { percentOff?: number; amountOffCents?: number; currency?: string; duration: 'once' }): Promise<{ id: string }> {
+  async createCoupon(input: { percentOff?: number; amountOffCents?: number; currency?: string; duration: 'once' | 'repeating' | 'forever'; durationInMonths?: number }): Promise<{ id: string }> {
     const coupon = await this.request('POST', '/coupons', {
       percent_off: input.percentOff,
       amount_off: input.amountOffCents,
       currency: input.currency,
       duration: input.duration,
+      duration_in_months: input.duration === 'repeating' ? input.durationInMonths : undefined,
     })
     return { id: coupon.id }
   }
@@ -402,10 +425,57 @@ export class RealStripe implements StripePort {
     return mapSubscription(subscription, input.customerId)
   }
 
-  async refundPayment(input: { paymentIntentId: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }> {
-    const refund = await this.request('POST', '/refunds', { payment_intent: input.paymentIntentId, amount: input.amount, reason: input.reason }, input.idempotencyKey)
+  async refundPayment(input: { paymentIntentId?: string; chargeId?: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }> {
+    const refund = await this.request('POST', '/refunds', { payment_intent: input.paymentIntentId, charge: input.chargeId, amount: input.amount, reason: input.reason }, input.idempotencyKey)
     return { id: refund.id, status: refund.status, amount: refund.amount }
   }
+
+  async listInvoices(input: { customerId: string; status?: string; limit?: number }): Promise<StripeInvoice[]> {
+    const query = new URLSearchParams({ customer: input.customerId, limit: String(input.limit ?? 10) })
+    if (input.status) query.set('status', input.status)
+    const listed = await this.request('GET', `/invoices?${query.toString()}`)
+    return (listed.data ?? []).map((invoice: Record<string, any>) => mapInvoice(invoice))
+  }
+
+  async retrieveInvoice(invoiceId: string): Promise<StripeInvoice> {
+    return mapInvoice(await this.request('GET', `/invoices/${invoiceId}`))
+  }
+
+  async listTaxIds(customerId: string): Promise<StripeTaxId[]> {
+    const listed = await this.request('GET', `/customers/${customerId}/tax_ids`)
+    return (listed.data ?? []).map((taxId: Record<string, any>) => mapTaxId(taxId, customerId))
+  }
+
+  async createTaxId(input: { customerId: string; type: string; value: string }): Promise<StripeTaxId> {
+    const created = await this.request('POST', `/customers/${input.customerId}/tax_ids`, { type: input.type, value: input.value })
+    return mapTaxId(created, input.customerId)
+  }
+
+  async deleteTaxId(input: { customerId: string; taxId: string }): Promise<void> {
+    await this.request('DELETE', `/customers/${input.customerId}/tax_ids/${input.taxId}`)
+  }
+}
+
+function mapInvoice(invoice: Record<string, any>): StripeInvoice {
+  const start = invoice.period_start ? new Date(Number(invoice.period_start) * 1000).toISOString() : null
+  const end = invoice.period_end ? new Date(Number(invoice.period_end) * 1000).toISOString() : null
+  return {
+    id: invoice.id,
+    customerId: typeof invoice.customer === 'string' ? invoice.customer : invoice.customer?.id ?? null,
+    status: invoice.status ?? 'open',
+    amountPaid: Number(invoice.amount_paid ?? 0),
+    currency: invoice.currency ?? 'usd',
+    hostedInvoiceUrl: invoice.hosted_invoice_url ?? null,
+    invoicePdf: invoice.invoice_pdf ?? null,
+    periodStart: start,
+    periodEnd: end,
+    paymentIntentId: typeof invoice.payment_intent === 'string' ? invoice.payment_intent : invoice.payment_intent?.id ?? null,
+    chargeId: typeof invoice.charge === 'string' ? invoice.charge : invoice.charge?.id ?? null,
+  }
+}
+
+function mapTaxId(taxId: Record<string, any>, customerId: string): StripeTaxId {
+  return { id: taxId.id, customerId, type: taxId.type, value: taxId.value }
 }
 
 function mapSubscription(subscription: Record<string, any>, fallbackCustomer: string): StripeSubscription {

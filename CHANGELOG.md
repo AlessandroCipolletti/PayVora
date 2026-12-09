@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Refunds, invoices, tax, and discounts
+
+Schema 10 stores refunded and disputed amounts, optional reporting-currency totals, and discount duration, plan limits, and one-time applicability. Admins can refund an order, a purchase, a payment log, a Stripe invoice, or a payment intent. A full refund can claw back unspent credits. Refunds and disputes that start in Stripe update the same records. Invoice list and retrieval, opt-in Automatic Tax, and customer tax IDs are available. Discounts can repeat, last forever, target several plans, apply to one-time prices, and resolve to a single best offer.
+
 ### Credit lots
 
 Schema 9 stores credit lots and usage milestones. Debits spend rollover, then plan credits, then promo and trial, then top-ups. Unused plan credits follow the plan rollover policy on renewal, upgrade, downgrade, and early renewal. Cancel expires plan and rollover credits and freezes paid top-ups until the next subscription. Hosts can read a balance breakdown, page the ledger, set a spending cap, and buy a credit pack on the saved card with Checkout as the fallback.

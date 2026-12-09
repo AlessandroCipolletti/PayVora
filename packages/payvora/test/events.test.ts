@@ -100,7 +100,7 @@ test('schema 7 outbox columns survive the migration to schema 8', async () => {
   )
   const store = new PayvoraStore(driver, () => new Date('2026-01-01T00:00:00.000Z'))
   await store.migrate()
-  assert.equal(await store.schemaVersion(), 9)
+  assert.equal(await store.schemaVersion(), 10)
   const migrated = await driver.get<{ status: string; attempts: number }>('SELECT status, attempts FROM payvora_outbox WHERE id=?', ['out_old'])
   assert.equal(migrated?.status, 'published')
   assert.equal(Number(migrated?.attempts), 0)
@@ -234,7 +234,9 @@ test('billing flows emit the typed domain event catalog', async () => {
   const p2 = await payvora.orders.payCheckout({ orderId: o2.orderId, accessToken: o2.accessToken!, ...urls, idempotencyKey: 'p2' })
   const completed2 = stripe.completeCheckout(p2.sessionId)
   await payvora.webhooks.handleEvent(completed2)
-  await payvora.webhooks.handleEvent({ id: 'evt_disp', type: 'charge.dispute.created', data: { object: { payment_intent: completed2.data.object.payment_intent, status: 'needs_response' } } })
+  await payvora.webhooks.handleEvent({ id: 'evt_disp', type: 'charge.dispute.created', data: { object: { payment_intent: completed2.data.object.payment_intent, status: 'needs_response', amount: 500 } } })
+  await payvora.webhooks.handleEvent({ id: 'evt_disp_up', type: 'charge.dispute.updated', data: { object: { payment_intent: completed2.data.object.payment_intent, status: 'under_review', amount: 500 } } })
+  await payvora.webhooks.handleEvent({ id: 'evt_disp_closed', type: 'charge.dispute.closed', data: { object: { payment_intent: completed2.data.object.payment_intent, status: 'won', amount: 500 } } })
 
   for (const expected of [
     'subscription.created',
@@ -256,7 +258,9 @@ test('billing flows emit the typed domain event catalog', async () => {
     'order.fulfilled',
     'order.failed',
     'payment.refunded',
+    'dispute.created',
     'dispute.updated',
+    'dispute.closed',
   ] as const) {
     assert.ok(types.includes(expected), `missing event ${expected}`)
   }

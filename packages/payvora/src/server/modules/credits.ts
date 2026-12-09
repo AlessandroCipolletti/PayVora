@@ -60,6 +60,8 @@ export function createCredits(host: ModuleHost) {
           quantity: packs,
           metadata: { accountId: account.accountId, kind: 'auto_top_up', currency },
           idempotencyKey: `topup:${input.idempotencyKey}`,
+          automaticTax: host.config.stripe.automaticTax === true,
+          automaticTaxFallback: host.config.stripe.automaticTaxFallback === true,
         })
         if (paid.status !== 'paid') throw new PayvoraError('INSUFFICIENT_CREDITS_RECOVERABLE', { reasonCode: 'TOP_UP_FAILED' })
         await host.mutateCredits({
@@ -71,7 +73,7 @@ export function createCredits(host: ModuleHost) {
           kind: 'topup',
           metadata: { invoiceId: paid.invoiceId, packs, currency },
         })
-        await store.insertPayment({ accountId: account.accountId, type: 'auto_top_up', amountCents: paid.amountCents, currency, providerObjectId: paid.invoiceId, planId: plan.id, channel: 'auto_top_up', metadata: { packs, currency } })
+        await store.insertPayment({ accountId: account.accountId, type: 'auto_top_up', amountCents: paid.amountCents, currency, providerObjectId: paid.invoiceId, planId: plan.id, channel: 'auto_top_up', metadata: { packs, currency, grantKey: `topup-grant:${input.idempotencyKey}` } })
         await store.audit({ accountId: account.accountId, action: 'auto_top_up_granted', payload: { packs, invoiceId: paid.invoiceId, currency } })
         return host.mutateCredits({ ...input, direction: 'debit', kind: 'debit' })
       })
@@ -261,6 +263,42 @@ async function allocateDebit(store: PayvoraStore, accountId: string, amount: num
     left -= take
   }
   return allocations
+}
+
+export async function applyClawback(store: PayvoraStore, host: ModuleHost, input: { accountId: string | null; sourceIds: string[]; mode?: string; idempotencyKey: string }): Promise<number> {
+  const mode = input.mode ?? 'none'
+  if (!input.accountId || mode === 'none' || input.sourceIds.length === 0) return 0
+  const existing = await store.getLedger(input.idempotencyKey)
+  if (existing) return existing.amount
+  const lots = await store.listCreditLots(input.accountId)
+  let amount = 0
+  const allocations: Array<{ lotId: string; bucket: string; amount: number }> = []
+  for (const lot of lots) {
+    if (!lot.sourceId || !input.sourceIds.includes(lot.sourceId) || lot.remainingAmount <= 0) continue
+    if (mode === 'unspent_bonus_only' && lot.bucket !== 'promo' && lot.bucket !== 'trial') continue
+    if (mode !== 'unspent_full' && mode !== 'unspent_bonus_only') continue
+    amount += lot.remainingAmount
+    allocations.push({ lotId: lot.id, bucket: lot.bucket, amount: lot.remainingAmount })
+    await store.updateCreditLot(lot.id, { remainingAmount: 0 })
+  }
+  if (amount <= 0) return 0
+  const balanceAfter = await store.refreshCreditBalance(input.accountId, host.config.now().toISOString())
+  await store.insertLedger({
+    accountId: input.accountId,
+    kind: 'debit',
+    amount,
+    balanceAfter,
+    idempotencyKey: input.idempotencyKey,
+    reason: 'refund_clawback',
+    metadata: { allocations, sourceType: 'refund_clawback' },
+  })
+  await host.recordEvent({
+    type: 'credit.debited',
+    accountId: input.accountId,
+    correlationId: input.idempotencyKey,
+    data: { amount, balanceAfter, reason: 'refund_clawback', idempotencyKey: input.idempotencyKey },
+  })
+  return amount
 }
 
 async function restoreDebit(store: PayvoraStore, accountId: string, originalDebitKey: string, amount: number): Promise<void> {

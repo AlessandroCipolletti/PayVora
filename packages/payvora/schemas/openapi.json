@@ -663,9 +663,47 @@
         }
       }
     },
+    "/v1/accounts/{accountId}/invoices": {
+      "get": {
+        "summary": "List Stripe invoices",
+        "operationId": "get_v1_accounts_accountId_invoices",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "List Stripe invoices" } }
+      }
+    },
+    "/v1/accounts/{accountId}/invoices/{invoiceId}": {
+      "get": {
+        "summary": "Read a Stripe invoice",
+        "operationId": "get_v1_accounts_accountId_invoices_invoiceId",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Read a Stripe invoice" } }
+      }
+    },
+    "/v1/accounts/{accountId}/tax-ids": {
+      "get": {
+        "summary": "List customer tax IDs",
+        "operationId": "get_v1_accounts_accountId_tax_ids",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "List customer tax IDs" } }
+      },
+      "post": {
+        "summary": "Add a customer tax ID",
+        "operationId": "post_v1_accounts_accountId_tax_ids",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Add a customer tax ID" } }
+      }
+    },
+    "/v1/accounts/{accountId}/tax-ids/{taxId}": {
+      "delete": {
+        "summary": "Delete a customer tax ID",
+        "operationId": "delete_v1_accounts_accountId_tax_ids_taxId",
+        "tags": ["owner"],
+        "responses": { "200": { "description": "Delete a customer tax ID" } }
+      }
+    },
     "/v1/admin/refunds": {
       "post": {
-        "summary": "Refund an order or purchase",
+        "summary": "Refund an order, purchase, invoice, or payment",
         "operationId": "post_v1_admin_refunds",
         "tags": [
           "admin"

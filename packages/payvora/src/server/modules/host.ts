@@ -11,8 +11,10 @@ export interface ModuleHost {
     blockDebitWhenPastDue: boolean
     blockDebitWhenPaused: boolean
     creditThresholdPercents: number[]
+    reportingCurrency?: string | null
+    creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full'
     webhookVerifier?: (input: { rawBody: string; signature: string; secret?: string; nowMs: number }) => void | Promise<void>
-    stripe: { secretKey?: string; webhookSecret?: string; businessProfileId?: string; mode: string; channels: string[] }
+    stripe: { secretKey?: string; webhookSecret?: string; businessProfileId?: string; mode: string; channels: string[]; automaticTax?: boolean; automaticTaxFallback?: boolean }
   }
   stripe: StripePort | null
   catalog: { syncPlan(id: string): Promise<{ id?: string } | null | undefined>; syncCreditPackage(id: string): Promise<{ id?: string } | null | undefined>; syncOneTimePrice(id: string): Promise<{ id?: string } | null | undefined>; listPublicPlans(): Promise<any[]>; listCreditPackages(publicOnly?: boolean): Promise<any[]>; listOneTimePrices(publicOnly?: boolean): Promise<any[]> }

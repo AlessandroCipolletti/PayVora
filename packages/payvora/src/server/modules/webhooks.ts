@@ -65,6 +65,7 @@ export function createWebhooks(host: ModuleHost) {
         if (event.type === 'customer.subscription.deleted') await host.onSubscriptionDeleted(event.data.object, event.id)
         if (event.type.startsWith('payment_intent.')) await host.onPaymentIntent(event)
         if (event.type.startsWith('charge.dispute.')) await host.onDispute(event)
+        if (event.type === 'charge.refunded') await host.onChargeRefunded(event)
         await store.finishWebhook(event.id)
         return { duplicate: false }
       } catch (error) {

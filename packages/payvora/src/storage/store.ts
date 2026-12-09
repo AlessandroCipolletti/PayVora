@@ -196,6 +196,13 @@ function mapPayment(row: any) {
     oneTimePriceId: row.one_time_price_id ?? null,
     channel: row.channel ?? null,
     metadata: row.metadata_json ? JSON.parse(row.metadata_json) : null,
+    refundedAmountCents: Number(row.refunded_amount_cents ?? 0),
+    disputedAmountCents: Number(row.disputed_amount_cents ?? 0),
+    disputeStatus: row.dispute_status ?? null,
+    reportingCurrency: row.reporting_currency ?? null,
+    reportingAmountCents: row.reporting_amount_cents == null ? null : Number(row.reporting_amount_cents),
+    reportingRefundedCents: row.reporting_refunded_cents == null ? null : Number(row.reporting_refunded_cents),
+    reportingDisputedCents: row.reporting_disputed_cents == null ? null : Number(row.reporting_disputed_cents),
     createdAt: row.created_at,
   }
 }
@@ -393,6 +400,7 @@ function likeTerm(q?: string): string | null {
 
 export class PayvoraStore {
   migrated = false
+  reportAmount: ((currency: string, amountCents: number, at: string) => { currency: string; amountCents: number } | null) | null = null
   readonly db: SqlDriver
   private readonly clock: () => Date
 
@@ -514,6 +522,23 @@ export class PayvoraStore {
       }
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [9, this.iso()])
       version = 9
+    }
+    if (version < 10) {
+      await this.addColumn('payvora_payment_logs', 'refunded_amount_cents', 'INTEGER NOT NULL DEFAULT 0')
+      await this.addColumn('payvora_payment_logs', 'disputed_amount_cents', 'INTEGER NOT NULL DEFAULT 0')
+      await this.addColumn('payvora_payment_logs', 'dispute_status', 'TEXT')
+      await this.addColumn('payvora_payment_logs', 'reporting_currency', 'TEXT')
+      await this.addColumn('payvora_payment_logs', 'reporting_amount_cents', 'INTEGER')
+      await this.addColumn('payvora_payment_logs', 'reporting_refunded_cents', 'INTEGER')
+      await this.addColumn('payvora_payment_logs', 'reporting_disputed_cents', 'INTEGER')
+      await this.addColumn('payvora_purchases', 'dispute_status', 'TEXT')
+      await this.addColumn('payvora_discount_codes', 'duration', "TEXT NOT NULL DEFAULT 'once'")
+      await this.addColumn('payvora_discount_codes', 'duration_in_months', 'INTEGER')
+      await this.addColumn('payvora_discount_codes', 'restricted_plan_ids_json', 'TEXT')
+      await this.addColumn('payvora_discount_codes', 'policy', "TEXT NOT NULL DEFAULT 'always'")
+      await this.addColumn('payvora_discount_codes', 'applies_to_one_time', 'INTEGER NOT NULL DEFAULT 0')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [10, this.iso()])
+      version = 10
     }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
@@ -988,10 +1013,42 @@ export class PayvoraStore {
       const existing = await this.db.get('SELECT id FROM payvora_payment_logs WHERE provider_object_id=? AND type=?', [input.providerObjectId, input.type])
       if (existing) return
     }
+    const createdAt = this.iso()
+    const reported = input.amountCents > 0 ? this.reportAmount?.(input.currency, input.amountCents, createdAt) ?? null : null
     await this.db.run(
-      `INSERT INTO payvora_payment_logs (id, account_id, order_id, type, amount_cents, currency, provider_object_id, metadata_json, plan_id, package_id, one_time_price_id, channel, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [createId('pay'), input.accountId ?? null, input.orderId ?? null, input.type, input.amountCents, input.currency, input.providerObjectId ?? null, input.metadata ? JSON.stringify(input.metadata) : null, input.planId ?? null, input.packageId ?? null, input.oneTimePriceId ?? null, input.channel ?? null, this.iso()],
+      `INSERT INTO payvora_payment_logs (id, account_id, order_id, type, amount_cents, currency, provider_object_id, metadata_json, plan_id, package_id, one_time_price_id, channel, refunded_amount_cents, disputed_amount_cents, reporting_currency, reporting_amount_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)`,
+      [createId('pay'), input.accountId ?? null, input.orderId ?? null, input.type, input.amountCents, input.currency, input.providerObjectId ?? null, input.metadata ? JSON.stringify(input.metadata) : null, input.planId ?? null, input.packageId ?? null, input.oneTimePriceId ?? null, input.channel ?? null, reported?.currency ?? null, reported?.amountCents ?? null, createdAt],
     )
+  }
+
+  async getPayment(id: string): Promise<any | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_payment_logs WHERE id=?', [id])
+    return row ? mapPayment(row) : null
+  }
+
+  async findPaymentByProvider(providerObjectId: string): Promise<any | null> {
+    const row = await this.db.get<any>(`SELECT * FROM payvora_payment_logs WHERE provider_object_id=? AND type <> 'refund' ORDER BY created_at DESC LIMIT 1`, [providerObjectId])
+    return row ? mapPayment(row) : null
+  }
+
+  async listPaymentsForOrder(orderId: string): Promise<any[]> {
+    const rows = await this.db.all<any>(`SELECT * FROM payvora_payment_logs WHERE order_id=? AND type <> 'refund' AND amount_cents > 0 ORDER BY created_at ASC`, [orderId])
+    return rows.map(mapPayment)
+  }
+
+  async setPaymentRefunded(id: string, refundedAmountCents: number): Promise<void> {
+    const current = await this.getPayment(id)
+    if (!current) return
+    const next = Math.max(0, Math.min(current.amountCents, refundedAmountCents))
+    const reported = this.reportAmount?.(current.currency, next, current.createdAt) ?? null
+    await this.db.run('UPDATE payvora_payment_logs SET refunded_amount_cents=?, reporting_refunded_cents=? WHERE id=?', [next, reported?.amountCents ?? null, id])
+  }
+
+  async setPaymentDispute(id: string, input: { status: string; disputedAmountCents: number }): Promise<void> {
+    const current = await this.getPayment(id)
+    if (!current) return
+    const reported = this.reportAmount?.(current.currency, input.disputedAmountCents, current.createdAt) ?? null
+    await this.db.run('UPDATE payvora_payment_logs SET dispute_status=?, disputed_amount_cents=?, reporting_disputed_cents=? WHERE id=?', [input.status, input.disputedAmountCents, reported?.amountCents ?? null, id])
   }
 
   async listPayments(query: ListQuery = {}): Promise<Page<any>> {
@@ -1100,14 +1157,14 @@ export class PayvoraStore {
     if (!existing) {
       const id = createId('dsc')
       await this.db.run(
-        `INSERT INTO payvora_discount_codes (id, code, kind, usage_mode, percent_off, amount_off_cents, currency, is_active, expires_at, max_redemptions, applies_to_subscription, applies_to_credit_package, restricted_plan_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, input.code, input.kind, input.usageMode, input.percentOff ?? null, input.amountOffCents ?? null, input.currency ?? null, input.isActive === false ? 0 : 1, input.expiresAt ?? null, input.maxRedemptions ?? null, input.appliesToSubscription === false ? 0 : 1, input.appliesToCreditPackage === false ? 0 : 1, input.restrictedPlanId ?? null, ts, ts],
+        `INSERT INTO payvora_discount_codes (id, code, kind, usage_mode, percent_off, amount_off_cents, currency, is_active, expires_at, max_redemptions, applies_to_subscription, applies_to_credit_package, restricted_plan_id, duration, duration_in_months, restricted_plan_ids_json, policy, applies_to_one_time, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, input.code, input.kind, input.usageMode, input.percentOff ?? null, input.amountOffCents ?? null, input.currency ?? null, input.isActive === false ? 0 : 1, input.expiresAt ?? null, input.maxRedemptions ?? null, input.appliesToSubscription === false ? 0 : 1, input.appliesToCreditPackage === false ? 0 : 1, input.restrictedPlanId ?? null, input.duration ?? 'once', input.durationInMonths ?? null, input.restrictedPlanIds ? JSON.stringify(input.restrictedPlanIds) : null, input.policy ?? 'always', input.appliesToOneTime ? 1 : 0, ts, ts],
       )
     } else {
       await this.db.run(
-        `UPDATE payvora_discount_codes SET kind=?, usage_mode=?, percent_off=?, amount_off_cents=?, currency=?, is_active=?, expires_at=?, max_redemptions=?, applies_to_subscription=?, applies_to_credit_package=?, restricted_plan_id=?, updated_at=? WHERE id=?`,
-        [input.kind, input.usageMode, input.percentOff ?? null, input.amountOffCents ?? null, input.currency ?? null, input.isActive === false ? 0 : 1, input.expiresAt ?? null, input.maxRedemptions ?? null, input.appliesToSubscription === false ? 0 : 1, input.appliesToCreditPackage === false ? 0 : 1, input.restrictedPlanId ?? null, ts, existing.id],
+        `UPDATE payvora_discount_codes SET kind=?, usage_mode=?, percent_off=?, amount_off_cents=?, currency=?, is_active=?, expires_at=?, max_redemptions=?, applies_to_subscription=?, applies_to_credit_package=?, restricted_plan_id=?, duration=?, duration_in_months=?, restricted_plan_ids_json=?, policy=?, applies_to_one_time=?, updated_at=? WHERE id=?`,
+        [input.kind, input.usageMode, input.percentOff ?? null, input.amountOffCents ?? null, input.currency ?? null, input.isActive === false ? 0 : 1, input.expiresAt ?? null, input.maxRedemptions ?? null, input.appliesToSubscription === false ? 0 : 1, input.appliesToCreditPackage === false ? 0 : 1, input.restrictedPlanId ?? null, input.duration ?? existing.duration ?? 'once', input.durationInMonths ?? null, input.restrictedPlanIds ? JSON.stringify(input.restrictedPlanIds) : null, input.policy ?? existing.policy ?? 'always', input.appliesToOneTime ? 1 : 0, ts, existing.id],
       )
     }
     return this.getDiscountByCode(input.code)
@@ -1130,6 +1187,10 @@ export class PayvoraStore {
 
   async markDiscountStripe(id: string, couponId: string, promotionCodeId: string): Promise<void> {
     await this.db.run('UPDATE payvora_discount_codes SET stripe_coupon_id=?, stripe_promotion_code_id=?, updated_at=? WHERE id=?', [couponId, promotionCodeId, this.iso(), id])
+  }
+
+  async clearDiscountStripe(id: string): Promise<void> {
+    await this.db.run('UPDATE payvora_discount_codes SET stripe_coupon_id=NULL, stripe_promotion_code_id=NULL, updated_at=? WHERE id=?', [this.iso(), id])
   }
 
   async deactivateDiscount(id: string): Promise<void> {
@@ -1620,7 +1681,7 @@ export class PayvoraStore {
     return row ? mapPurchase(row) : null
   }
 
-  async updatePurchase(id: string, patch: { state?: string; paymentIntentId?: string | null; checkoutSessionId?: string | null; checkoutUrl?: string | null; amountMinor?: number; refundedMinor?: number }): Promise<void> {
+  async updatePurchase(id: string, patch: { state?: string; paymentIntentId?: string | null; checkoutSessionId?: string | null; checkoutUrl?: string | null; amountMinor?: number; refundedMinor?: number; disputeStatus?: string | null }): Promise<void> {
     await this.db.run(
       `UPDATE payvora_purchases SET
          state=COALESCE(?, state),
@@ -1629,9 +1690,10 @@ export class PayvoraStore {
          checkout_url=COALESCE(?, checkout_url),
          amount_minor=COALESCE(?, amount_minor),
          refunded_minor=COALESCE(?, refunded_minor),
+         dispute_status=COALESCE(?, dispute_status),
          updated_at=?
        WHERE id=?`,
-      [patch.state ?? null, patch.paymentIntentId ?? null, patch.checkoutSessionId ?? null, patch.checkoutUrl ?? null, patch.amountMinor ?? null, patch.refundedMinor ?? null, this.iso(), id],
+      [patch.state ?? null, patch.paymentIntentId ?? null, patch.checkoutSessionId ?? null, patch.checkoutUrl ?? null, patch.amountMinor ?? null, patch.refundedMinor ?? null, patch.disputeStatus ?? null, this.iso(), id],
     )
   }
 
@@ -1727,8 +1789,19 @@ function mapPurchase(row: any) {
     promotionCode: row.promotion_code,
     metadata: row.metadata_json ? JSON.parse(row.metadata_json) : null,
     refundedMinor: Number(row.refunded_minor ?? 0),
+    disputeStatus: row.dispute_status ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  }
+}
+
+function parsePlanIds(value: string | null | undefined): string[] {
+  if (!value) return []
+  try {
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === 'string') : []
+  } catch {
+    return []
   }
 }
 
@@ -1749,6 +1822,11 @@ function mapDiscount(row: any) {
     appliesToSubscription: bit(row.applies_to_subscription),
     appliesToCreditPackage: bit(row.applies_to_credit_package),
     restrictedPlanId: row.restricted_plan_id,
+    duration: row.duration ?? 'once',
+    durationInMonths: row.duration_in_months == null ? null : Number(row.duration_in_months),
+    restrictedPlanIds: parsePlanIds(row.restricted_plan_ids_json),
+    policy: row.policy ?? 'always',
+    appliesToOneTime: bit(row.applies_to_one_time),
   }
 }
 

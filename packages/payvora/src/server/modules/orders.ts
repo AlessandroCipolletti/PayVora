@@ -93,6 +93,8 @@ export function createOrders(host: ModuleHost) {
         successUrl: input.successUrl,
         cancelUrl: input.cancelUrl,
         metadata: { kind: 'order', orderId: order.id, attemptId: attempt.id },
+        automaticTax: host.config.stripe.automaticTax === true,
+        automaticTaxFallback: host.config.stripe.automaticTaxFallback === true,
         idempotencyKey: input.idempotencyKey,
       })
       await (await host.use()).updateAttempt(attempt.id, { checkoutSessionId: session.id, checkoutUrl: session.url })

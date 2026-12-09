@@ -15,7 +15,8 @@ Payvora does not grant credits from the browser return URL. The signed webhook i
 | `payment_intent.succeeded` | Settles a guest attempt, or an account purchase that is not Checkout, after credits are granted |
 | `payment_intent.payment_failed` | Releases the channel |
 | `payment_intent.canceled` | Releases the channel and marks the purchase canceled |
-| `charge.dispute.*` | Records the dispute. An open dispute blocks refunds with `DISPUTE_OPEN` |
+| `charge.refunded` | Records a full or partial refund made in Stripe and can claw back unspent credits |
+| `charge.dispute.*` | Records the dispute on the order, purchase, or payment. An open dispute blocks refunds with `DISPUTE_OPEN` |
 
 Checkout purchases settle from `checkout.session.completed`. A PaymentIntent webhook does not settle a purchase whose channel is Checkout.
 
@@ -47,8 +48,10 @@ Billing changes write a typed `PayvoraDomainEvent` in the same database transact
 | `credit.threshold_crossed` | Usage crosses a configured percent of the period allowance |
 | `order.paid` | A guest order is paid. One row per order |
 | `order.fulfilled`, `order.failed` | Fulfillment succeeds or fails |
-| `payment.refunded` | An order or purchase refund is recorded |
+| `payment.refunded` | An order, purchase, or external Stripe refund is recorded |
+| `dispute.created` | A dispute is opened |
 | `dispute.updated` | A dispute status changes |
+| `dispute.closed` | A dispute is closed |
 
 `trial.*` and `voucher.*` are reserved types. Current flows do not emit them.
 

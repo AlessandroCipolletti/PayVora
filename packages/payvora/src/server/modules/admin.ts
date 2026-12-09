@@ -12,9 +12,10 @@ export function createAdmin(host: ModuleHost) {
       const query = typeof accountIdOrQuery === 'string' ? { accountId: accountIdOrQuery } : accountIdOrQuery
       return (await host.use()).listAudit(query)
     },
-    refund: async (input: { orderId?: string; purchaseId?: string; amountMinor?: number; reason?: string }) => {
-      if (input.orderId) return host.refundOrder({ orderId: input.orderId, amountMinor: input.amountMinor, reason: input.reason, actor: 'admin' })
-      if (input.purchaseId) return host.refundPurchase({ purchaseId: input.purchaseId, amountMinor: input.amountMinor, reason: input.reason })
+    refund: async (input: { orderId?: string; purchaseId?: string; paymentLogId?: string; stripeInvoiceId?: string; paymentIntentId?: string; amountMinor?: number; reason?: string; creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full' }) => {
+      if (input.orderId) return host.refundOrder({ orderId: input.orderId, amountMinor: input.amountMinor, reason: input.reason, actor: 'admin', creditClawback: input.creditClawback })
+      if (input.purchaseId) return host.refundPurchase({ purchaseId: input.purchaseId, amountMinor: input.amountMinor, reason: input.reason, creditClawback: input.creditClawback })
+      if (input.paymentLogId || input.stripeInvoiceId || input.paymentIntentId) return host.refundPaymentLog(input)
       throw new PayvoraError('INVALID_INPUT', { field: 'orderId' })
     },
     grantCredits: async (input: { accountId: string; amount: number; reason: string; idempotencyKey: string }) => {

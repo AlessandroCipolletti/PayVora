@@ -22,13 +22,15 @@ export function createPurchases(host: ModuleHost) {
           quantity: 1,
           metadata: { accountId: account.accountId, kind: 'credit_package', packageId: pack.id },
           idempotencyKey: `offsession-pack:${input.idempotencyKey}`,
+          automaticTax: host.config.stripe.automaticTax === true,
+          automaticTaxFallback: host.config.stripe.automaticTaxFallback === true,
         })
       } catch {
         paid = { status: 'failed' }
       }
       if (paid.status === 'paid') {
         const granted = await host.credits.grant({ accountId: account.accountId, amount: pack.creditsAmount, reason: 'credit_package', idempotencyKey: `pack-offsession:${input.idempotencyKey}`, kind: 'topup', metadata: { invoiceId: paid.invoiceId ?? null, packageId: pack.id, sourceType: 'credit_package' } })
-        await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: paid.amountCents ?? price.amountCents, currency: price.currency, providerObjectId: paid.invoiceId, packageId: pack.id, channel: 'off_session', metadata: { packageId: pack.id } })
+        await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: paid.amountCents ?? price.amountCents, currency: price.currency, providerObjectId: paid.invoiceId, packageId: pack.id, channel: 'off_session', metadata: { packageId: pack.id, grantKey: `pack-offsession:${input.idempotencyKey}` } })
         return { status: 'paid' as const, replayed: granted.replayed, balanceAfter: granted.balanceAfter, invoiceId: paid.invoiceId ?? null }
       }
       const session = await host.checkout.createCreditPackage({ accountId: account.accountId, packageId: pack.id, currency: input.currency, successUrl: input.successUrl, cancelUrl: input.cancelUrl, idempotencyKey: `offsession-checkout:${input.idempotencyKey}` })
