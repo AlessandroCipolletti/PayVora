@@ -4,7 +4,7 @@
 
 ### Stripe API version
 
-Every Stripe request sends `Stripe-Version: 2026-11-18.endive`. `stripe.apiVersion` or `PAYVORA_STRIPE_API_VERSION` can replace it with another `YYYY-MM-DD.lettername` value. Empty and preview versions fail config validation. A webhook rendered with a different `api_version` is still handled. `payvora doctor` warns when a stored event differs, and the webhook endpoint should be created at the pinned version.
+Every Stripe request sends `Stripe-Version: 2026-11-18.endive`. `stripe.apiVersion` or `PAYVORA_STRIPE_API_VERSION` can replace it with another `YYYY-MM-DD.lettername` value. Empty and preview versions fail config validation. A webhook rendered with a different `api_version` is still handled. `payvora doctor` warns when a stored event differs, and the webhook endpoint should be created at the pinned version. Resetting a subscription billing cycle sends `billing_cycle_anchor[type]=now`.
 
 ### SQLite driver
 

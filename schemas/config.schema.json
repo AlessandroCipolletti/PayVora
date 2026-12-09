@@ -41,7 +41,7 @@
         "businessProfileId": { "type": "string" },
         "mode": { "enum": ["fake", "test", "live"] },
         "channels": { "type": "array", "items": { "enum": ["checkout", "spt", "mpp"] } },
-        "apiVersion": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}\\.[a-z]+$" }
+        "apiVersion": { "type": "string", "pattern": "^(?!.*\\.preview$)[0-9]{4}-[0-9]{2}-[0-9]{2}\\.[a-z]+$" }
       }
     }
   }

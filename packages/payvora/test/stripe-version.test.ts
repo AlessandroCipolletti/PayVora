@@ -20,10 +20,36 @@ test('every RealStripe request sends Stripe-Version and an override replaces it'
     { method: 'GET', version: STRIPE_API_VERSION },
   ])
 
+  await stripe.deleteTaxId({ customerId: 'cus_1', taxId: 'txi_1' })
+  assert.equal(seen.at(-1)?.method, 'DELETE')
+  assert.equal(seen.at(-1)?.version, STRIPE_API_VERSION)
+
   const overridden = new RealStripe({ secretKey: 'sk_test_example', fetchImpl, apiVersion: '2025-03-31.basil' })
   await overridden.retrievePaymentIntent('pi_1')
   assert.equal(seen.at(-1)?.version, '2025-03-31.basil')
   assert.throws(() => new RealStripe({ secretKey: 'sk_test_example', apiVersion: '2026-11-18.preview' }), (error: PayvoraError) => error.code === 'INVALID_INPUT')
+})
+
+test('subscription updates use the pinned billing cycle anchor shape', async () => {
+  const bodies: string[] = []
+  const stripe = new RealStripe({
+    secretKey: 'sk_test_example',
+    fetchImpl: async (input, init) => {
+      bodies.push(String(init?.body ?? ''))
+      const url = String(input)
+      if (url.includes('/subscriptions/sub_anchor') && (init?.method ?? 'GET') === 'GET') {
+        return new Response(JSON.stringify({ id: 'sub_anchor', status: 'active', items: { data: [{ id: 'si_1', price: { id: 'price_old' } }] }, metadata: {} }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ id: 'sub_anchor', status: 'active', items: { data: [{ id: 'si_1', price: { id: 'price_new' } }] }, latest_invoice: { id: 'in_1', amount_paid: 0, currency: 'usd' }, metadata: {} }), { status: 200 })
+    },
+  })
+  await stripe.updateSubscription({ subscriptionId: 'sub_anchor', billingCycleAnchor: 'now', pauseCollection: null })
+  const updated = decodeURIComponent(bodies.at(-1) ?? '')
+  assert.match(updated, /billing_cycle_anchor\[type\]=now/)
+  assert.doesNotMatch(updated, /billing_cycle_anchor=now(?:&|$)/)
+  assert.match(updated, /(?:^|&)pause_collection=(?:&|$)/)
+  await stripe.previewUpcomingInvoice({ subscriptionId: 'sub_anchor', priceId: 'price_new', billingCycleAnchor: 'now' })
+  assert.ok(decodeURIComponent(bodies.at(-1) ?? '').includes('billing_cycle_anchor][type]=now'))
 })
 
 test('createPayvora sends the configured Stripe version', async () => {
@@ -73,6 +99,13 @@ test('a webhook from another api version is still handled and doctor warns', asy
   const before = await payvora.doctor()
   assert.equal(before.checks.find((check) => check.id === 'stripe_api_version')?.detail, STRIPE_API_VERSION)
   assert.equal(before.checks.find((check) => check.id === 'webhook_api_version')?.level, 'pass')
+  await payvora.webhooks.handleEvent({
+    id: 'evt_same_version',
+    type: 'invoice.payment_failed',
+    api_version: STRIPE_API_VERSION,
+    data: { object: { id: 'in_same', metadata: {} } },
+  })
+  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'webhook_api_version')?.level, 'pass')
   const handled = await payvora.webhooks.handleEvent({
     id: 'evt_old_version',
     type: 'invoice.payment_failed',
@@ -87,4 +120,20 @@ test('a webhook from another api version is still handled and doctor warns', asy
   assert.equal(check?.detail, '2024-09-30.acacia')
   assert.equal(report.ok, true)
   await payvora.close()
+
+  const overridden = createPayvora({
+    storage: { databaseUrl: 'sqlite::memory:' },
+    autoMigrate: true,
+    stripe: { mode: 'fake', apiVersion: '2025-03-31.basil' },
+  })
+  await overridden.migrate()
+  assert.equal((await overridden.doctor()).checks.find((check) => check.id === 'stripe_api_version')?.detail, '2025-03-31.basil')
+  await overridden.webhooks.handleEvent({
+    id: 'evt_override_version',
+    type: 'invoice.payment_failed',
+    api_version: '2025-03-31.basil',
+    data: { object: { id: 'in_override', metadata: {} } },
+  })
+  assert.equal((await overridden.doctor()).checks.find((check) => check.id === 'webhook_api_version')?.level, 'pass')
+  await overridden.close()
 })

@@ -295,7 +295,7 @@ export class RealStripe implements StripePort {
       metadata: input.metadata,
       cancel_at_period_end: input.cancelAtPeriodEnd,
     }
-    if (input.billingCycleAnchor) body.billing_cycle_anchor = input.billingCycleAnchor
+    if (input.billingCycleAnchor === 'now') body.billing_cycle_anchor = { type: 'now' }
     if (input.paymentBehavior) body.payment_behavior = input.paymentBehavior
     if (input.couponId) body.discounts = [{ coupon: input.couponId }]
     if (input.pauseCollection) body.pause_collection = { behavior: 'void', resumes_at: input.pauseCollection.resumesAt }
@@ -385,7 +385,7 @@ export class RealStripe implements StripePort {
       subscription: input.subscriptionId,
       subscription_details: {
         proration_behavior: input.prorationBehavior ?? 'none',
-        billing_cycle_anchor: input.billingCycleAnchor,
+        billing_cycle_anchor: input.billingCycleAnchor === 'now' ? { type: 'now' } : undefined,
         items: [{ id: current.items.data[0]?.id, price: input.priceId }],
       },
     })

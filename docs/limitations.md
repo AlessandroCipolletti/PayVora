@@ -16,4 +16,4 @@
 
 ## Revalidate with live Stripe
 
-Tests never call Stripe. These calls still need a live check before production: the invoice charge id (the pinned Invoice has no `charge` field), SetupIntent `mandate_data` beside `payment_method_options`, subscription cancel `invoice_now` and `prorate`, clearing `pause_collection` with an empty string, and the MPP challenge receipt.
+Tests never call Stripe. These calls still need a live check before production: the invoice charge id (the pinned Invoice and Invoice Payment objects have no `charge` field), a SetupIntent `mandate_data` value (the pinned API accepts it only when that request also sets `confirm` to true, and Payvora creates the intent for the browser to confirm), and the MPP challenge receipt.

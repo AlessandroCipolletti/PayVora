@@ -15,13 +15,14 @@ Sources: [API versioning](https://docs.stripe.com/api-versions) and the [changel
 ## Field audit against this version
 
 - Subscription `current_period_end` is on each subscription item. Payvora still prefers a top-level value, then the first item, so older webhook payloads keep working.
+- Resetting the billing cycle on a subscription update sends `billing_cycle_anchor[type]=now`. The same object is sent on an invoice preview. The response field stays a unix timestamp.
 - Invoice payments are `payments` and `confirmation_secret`. Upgrade and off-session subscription calls expand those fields and still read a legacy `payment_intent` when a response has one.
 - Shared Payment Granted Tokens are `GET /v1/shared_payment/granted_tokens/:id`. Amount, currency, and expiry come from `usage_limits`. A consumed, resolved, or revoked token uses `deactivated_reason`. The profile is `agent_details.network_business_profile`. Confirm sends `payment_method_data[shared_payment_granted_token]` with no card type.
-- Billing meters, meter events, subscription schedules, Customer Portal configuration, and customer tax IDs still match the calls Payvora already makes.
+- Cancel still sends `invoice_now` and `prorate`. Clearing a pause sends an empty `pause_collection`. Billing meters, meter events, subscription schedules, Customer Portal configuration, customer tax IDs, and SetupIntent `payment_method_options` match the pinned reference.
 
 ## Revalidate with live Stripe
 
-The docs do not settle these, so they stay for a live check: invoice charge id (the pinned Invoice object has no `charge`), SetupIntent `mandate_data` next to `payment_method_options`, subscription cancel `invoice_now` and `prorate`, clearing `pause_collection` with an empty string, and the MPP challenge receipt shape.
+The docs do not settle these, so they stay for a live check: invoice charge id (the pinned Invoice and Invoice Payment objects have no `charge`), SetupIntent `mandate_data` (accepted only with `confirm=true`, while Payvora leaves confirmation to the browser), and the MPP challenge receipt shape.
 
 ## Upgrade
 
