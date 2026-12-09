@@ -41,6 +41,10 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
     return json(report, report.ok ? 200 : 503)
   }
   if (method === 'GET' && path === '/v1/plans') return json(await payvora.catalog.listPublicPlans())
+  if (method === 'GET' && path === '/v1/catalog/resolve') {
+    const params = new URL(request.url).searchParams
+    return json(await payvora.catalogs.resolveForAccount({ accountId: params.get('accountId') ?? undefined, cohortCatalogId: params.get('cohortCatalogId') ?? undefined }))
+  }
   if (method === 'GET' && path === '/v1/credit-packages') return json(await payvora.catalog.listCreditPackages(true))
   if (method === 'GET' && path === '/v1/one-time-prices') return json(await payvora.catalog.listOneTimePrices(true))
   if (method === 'GET' && path === '/v1/services') return json(await payvora.services.list())
@@ -210,6 +214,13 @@ async function adminRoute(options: PayvoraHandlerOptions, request: Request, path
   const method = request.method.toUpperCase()
   const page = pageQuery(request)
   if (method === 'GET' && path === '/v1/admin/discounts') return json(await payvora.discounts.list())
+  if (method === 'POST' && path === '/v1/admin/catalogs') return json(await payvora.catalogs.createDraft(body), 201)
+  const catalogEntries = match(path, '/v1/admin/catalogs/:catalogId/entries')
+  if (method === 'POST' && catalogEntries) return json(await payvora.catalogs.upsertEntry(catalogEntries.catalogId, body))
+  const catalogPublish = match(path, '/v1/admin/catalogs/:catalogId/publish')
+  if (method === 'POST' && catalogPublish) return json(await payvora.catalogs.publish(catalogPublish.catalogId))
+  const catalogDraft = match(path, '/v1/admin/catalogs/:catalogId')
+  if (method === 'DELETE' && catalogDraft) return json(await payvora.catalogs.deleteDraft(catalogDraft.catalogId))
   if (method === 'POST' && path === '/v1/admin/discounts') return json(await payvora.discounts.upsert(body), 201)
   const sync = match(path, '/v1/admin/discounts/:discountId/sync')
   if (method === 'POST' && sync) return json(await payvora.discounts.sync(sync.discountId))

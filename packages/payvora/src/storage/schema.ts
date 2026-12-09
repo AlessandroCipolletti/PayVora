@@ -148,6 +148,8 @@ CREATE TABLE IF NOT EXISTS payvora_accounts (
   manual_plan_label TEXT,
   manual_plan_expires_at TEXT,
   blocked_at TEXT,
+  catalog_id TEXT,
+  catalog_entry_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -471,8 +473,40 @@ CREATE TABLE IF NOT EXISTS payvora_trial_signals (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_payvora_ledger_account ON payvora_credit_ledger(account_id);
+CREATE TABLE IF NOT EXISTS payvora_catalogs (
+  id TEXT PRIMARY KEY,
+  version INTEGER NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL,
+  parent_catalog_id TEXT,
+  is_overlay INTEGER NOT NULL DEFAULT 0,
+  overlay_starts_at TEXT,
+  overlay_ends_at TEXT,
+  config_hash TEXT,
+  metadata_json TEXT,
+  created_at TEXT NOT NULL,
+  published_at TEXT
+);
+CREATE TABLE IF NOT EXISTS payvora_catalog_entries (
+  id TEXT PRIMARY KEY,
+  catalog_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  display_order INTEGER NOT NULL DEFAULT 0,
+  visibility TEXT NOT NULL DEFAULT 'public',
+  credits_per_period INTEGER NOT NULL,
+  prices_json TEXT NOT NULL,
+  overage_json TEXT,
+  topup_json TEXT,
+  rollover_policy_json TEXT,
+  discount_rules_json TEXT,
+  trial_config_json TEXT,
+  config_hash TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(catalog_id, plan_id)
+);
 CREATE INDEX IF NOT EXISTS idx_payvora_trials_account ON payvora_trials(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_trial_signals_account ON payvora_trial_signals(account_id);
+CREATE INDEX IF NOT EXISTS idx_payvora_catalog_entries_catalog ON payvora_catalog_entries(catalog_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_lots_account ON payvora_credit_lots(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_account ON payvora_purchases(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_intent ON payvora_purchases(stripe_payment_intent_id);

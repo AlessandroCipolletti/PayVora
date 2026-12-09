@@ -4,6 +4,7 @@ import { createAccounts, createPortal } from './modules/accounts.js'
 import { createAdmin } from './modules/admin.js'
 import { createTrials } from './modules/trials.js'
 import { createCatalog } from './modules/catalog.js'
+import { createCatalogs } from './modules/catalogs.js'
 import { createCheckout, overageLine } from './modules/checkout.js'
 import { applyCreditMutation, applyClawback, createCredits, resetUnbilledMeter } from './modules/credits.js'
 import { createInvoices } from './modules/invoices.js'
@@ -42,7 +43,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 13
+export const REQUIRED_SCHEMA_VERSION = 14
 
 const CONTRACT_ACCOUNT_RESET: Partial<AccountRow> = {
   cancelAtPeriodEnd: false,
@@ -176,6 +177,8 @@ export class Payvora {
   }
 
   catalog = createCatalog(this as unknown as ModuleHost)
+
+  catalogs = createCatalogs(this as unknown as ModuleHost)
 
   accounts = createAccounts(this as unknown as ModuleHost)
 
@@ -684,7 +687,8 @@ export class Payvora {
       periodEnd = period ? new Date(period * 1000).toISOString() : null
       if (subscription.status === 'trialing') subscriptionStatus = 'trialing'
     }
-    const credits = interval === 'year' ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
+    const perPeriod = await this.catalogs.perPeriodCredits(session.metadata.catalogEntryId, plan)
+    const credits = interval === 'year' ? perPeriod * 12 : perPeriod
     const previous = await store.getAccount(accountId)
     const previousSubscriptionId = previous?.stripeSubscriptionId ?? null
     await this.withEvents(() => store.transaction(async () => {
@@ -700,6 +704,7 @@ export class Payvora {
         pendingDowngradePlanId: null,
         pendingDowngradeInterval: null,
         stripeScheduleId: null,
+        ...(session.metadata.catalogId ? { catalogId: session.metadata.catalogId, catalogEntryId: session.metadata.catalogEntryId || null } : {}),
       })
       await store.audit({ accountId, action: 'checkout_completed', payload: { sessionId: session.id, planId: plan.id, billingInterval: interval } })
       await this.recordEvent({
@@ -871,7 +876,8 @@ export class Payvora {
     if (!accountId || !plan) return
     const interval = subscription.metadata.payvora_contract_id ? subscription.metadata.billingInterval : subscription.metadata.billingInterval === 'year' ? 'year' : 'month'
     const contractCredits = Number(subscription.metadata.creditsPerPeriod)
-    const credits = subscription.metadata.payvora_contract_id && Number.isFinite(contractCredits) ? contractCredits : interval === 'year' ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
+    const perPeriod = await this.catalogs.perPeriodCredits(subscription.metadata.catalogEntryId, plan)
+    const credits = subscription.metadata.payvora_contract_id && Number.isFinite(contractCredits) ? contractCredits : interval === 'year' ? perPeriod * 12 : perPeriod
     const period = subscriptionPeriodEndUnix(subscription)
     const store = await this.use()
     const resumePending = subscription.metadata.payvora_resume === 'pending'
@@ -884,6 +890,7 @@ export class Payvora {
         status: subscription.status === 'active' || resumePending ? 'active' : subscription.status,
         currentPeriodEnd: period ? new Date(period * 1000).toISOString() : null,
         stripeSubscriptionId: subscription.id,
+        ...(subscription.metadata.catalogId ? { catalogId: subscription.metadata.catalogId, catalogEntryId: subscription.metadata.catalogEntryId || null } : {}),
         ...(resumePending ? { pausedAt: null, pauseStartsAt: null, pauseEndsAt: null } : {}),
         ...(reason === 'subscription_cycle' ? { meteredOverageCredits: 0 } : {}),
       })
@@ -1444,6 +1451,7 @@ function buildOpenApi() {
 export const HTTP_ROUTES = [
   { method: 'GET', path: '/health', auth: 'public', summary: 'Readiness' },
   { method: 'GET', path: '/v1/plans', auth: 'public', summary: 'Public plan catalog' },
+  { method: 'GET', path: '/v1/catalog/resolve', auth: 'public', summary: 'Resolve the catalog for an account' },
   { method: 'GET', path: '/v1/credit-packages', auth: 'public', summary: 'Public credit packages' },
   { method: 'GET', path: '/v1/one-time-prices', auth: 'public', summary: 'Public one-time prices' },
   { method: 'GET', path: '/v1/accounts/{accountId}', auth: 'owner', summary: 'Account billing state' },
@@ -1473,6 +1481,10 @@ export const HTTP_ROUTES = [
   { method: 'POST', path: '/v1/subscriptions/save-offer', auth: 'owner', summary: 'Grant a retention save offer' },
   { method: 'POST', path: '/v1/subscriptions/cancel-scheduled-downgrade', auth: 'owner', summary: 'Cancel scheduled downgrade' },
   { method: 'GET', path: '/v1/admin/discounts', auth: 'admin', summary: 'List discount codes' },
+  { method: 'POST', path: '/v1/admin/catalogs', auth: 'admin', summary: 'Create a draft catalog' },
+  { method: 'POST', path: '/v1/admin/catalogs/{catalogId}/entries', auth: 'admin', summary: 'Add or replace a draft catalog entry' },
+  { method: 'POST', path: '/v1/admin/catalogs/{catalogId}/publish', auth: 'admin', summary: 'Publish a draft catalog' },
+  { method: 'DELETE', path: '/v1/admin/catalogs/{catalogId}', auth: 'admin', summary: 'Delete a draft catalog' },
   { method: 'POST', path: '/v1/admin/discounts', auth: 'admin', summary: 'Create or update a discount code' },
   { method: 'POST', path: '/v1/admin/discounts/{discountId}/sync', auth: 'admin', summary: 'Sync a discount code to Stripe' },
   { method: 'POST', path: '/v1/admin/discounts/{discountId}/deactivate', auth: 'admin', summary: 'Deactivate a discount code' },

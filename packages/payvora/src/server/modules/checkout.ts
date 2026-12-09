@@ -5,14 +5,15 @@ import type { ModuleHost } from './host.js'
 
 export function createCheckout(host: ModuleHost) {
   return {
-    createSubscription: async (input: { accountId: string; planId: string; billingInterval: 'month' | 'year'; successUrl: string; cancelUrl: string; userId?: string; promotionCode?: string; allowPromotionCodes?: boolean; idempotencyKey?: string; currency?: string; trialPeriodDays?: number }) => {
+    createSubscription: async (input: { accountId: string; planId: string; billingInterval: 'month' | 'year'; successUrl: string; cancelUrl: string; userId?: string; promotionCode?: string; allowPromotionCodes?: boolean; idempotencyKey?: string; currency?: string; trialPeriodDays?: number; cohortCatalogId?: string }) => {
       const store = await host.use()
       if (!host.channelEnabled('checkout')) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'checkout' })
       const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
       if (!plan || !plan.isActive) throw new PayvoraError('PLAN_NOT_FOUND')
-      const price = await host.requireSyncedPlanPrice(plan, input.billingInterval, input.currency)
       const account = await store.ensureAccount(input.accountId, input.userId)
       if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
+      const terms = await host.catalogs.termsFor(account, plan.id, input.billingInterval, input.currency, input.cohortCatalogId)
+      const price = terms ?? await host.requireSyncedPlanPrice(plan, input.billingInterval, input.currency)
       const discount = input.promotionCode ? await host.discounts.validate({ code: input.promotionCode, context: 'subscription', planId: plan.id, userId: input.userId, accountId: account.accountId, currency: price.currency }) : null
       if (account.stripeSubscriptionId && (account.status === 'active' || account.status === 'trialing')) {
         throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', {}, 'This account already has an active subscription')
@@ -33,7 +34,8 @@ export function createCheckout(host: ModuleHost) {
         }
       }
       const idempotencyKey = input.idempotencyKey ?? createId('idem')
-      const metadata = { kind: 'subscription', accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval, userId: input.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '' }
+      const catalogMeta = terms?.metadata ?? {}
+      const metadata = { kind: 'subscription', accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval, userId: input.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '', ...catalogMeta }
       const session = await stripe.createCheckoutSession({
         mode: 'subscription',
         customerId,
@@ -41,7 +43,7 @@ export function createCheckout(host: ModuleHost) {
         successUrl: input.successUrl,
         cancelUrl: input.cancelUrl,
         metadata,
-        subscriptionMetadata: { accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval },
+        subscriptionMetadata: { accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval, ...catalogMeta },
         promotionCodeId: discount?.stripePromotionCodeId ?? undefined,
         ...checkoutExtras(host, input.allowPromotionCodes, input.promotionCode),
         ...overage,

@@ -23,7 +23,7 @@ export interface ModuleHost {
   services: { list(): Promise<any[]> }
   credits: { grant(input: any): Promise<any>; tryDebit(input: any): Promise<any>; rollPlanLots(accountId: string): Promise<any>; expireDueLots(): Promise<{ expired: number }> }
   checkout: { createSubscription(input: any): Promise<any>; createCreditPackage(input: any): Promise<any>; createOneTime(input: any): Promise<any> }
-  discounts: { validate(input: any): Promise<any> }
+  discounts: { validate(input: any): Promise<any>; sync(id: string): Promise<any> }
   webhooks: { handleEvent(event: any): Promise<any> }
   use(): Promise<PayvoraStore>
   requireStripe(): StripePort

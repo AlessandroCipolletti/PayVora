@@ -14,6 +14,7 @@ Auth:
 | --- | --- | --- |
 | GET | `/health` | public |
 | GET | `/v1/plans` | public |
+| GET | `/v1/catalog/resolve` | public |
 | GET | `/v1/credit-packages` | public |
 | GET | `/v1/one-time-prices` | public |
 | GET | `/v1/services` | public |
@@ -64,6 +65,10 @@ Auth:
 | GET | `/v1/admin/accounts/{accountId}/credits/ledger` | admin |
 | POST | `/v1/accounts/{accountId}/purchases/subscription` | owner |
 | GET | `/v1/admin/discounts` | admin |
+| POST | `/v1/admin/catalogs` | admin |
+| POST | `/v1/admin/catalogs/{catalogId}/entries` | admin |
+| POST | `/v1/admin/catalogs/{catalogId}/publish` | admin |
+| DELETE | `/v1/admin/catalogs/{catalogId}` | admin |
 | POST | `/v1/admin/discounts` | admin |
 | POST | `/v1/admin/discounts/{discountId}/sync` | admin |
 | POST | `/v1/admin/discounts/{discountId}/deactivate` | admin |

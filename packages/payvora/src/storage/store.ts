@@ -112,6 +112,8 @@ export interface AccountRow {
   manualPlanLabel: string | null
   manualPlanExpiresAt: string | null
   blockedAt: string | null
+  catalogId: string | null
+  catalogEntryId: string | null
 }
 
 export type CreditBucket = 'rollover' | 'plan' | 'promo' | 'topup' | 'trial'
@@ -155,6 +157,62 @@ export interface TrialRow {
   cancelReason: string | null
   createdAt: string
   updatedAt: string
+}
+
+export type CatalogStatus = 'draft' | 'published' | 'archived'
+
+export interface CatalogPrice {
+  currency: string
+  interval: string
+  intervalCount: number
+  promotionalAmountCents: number
+  listAmountCents: number
+  stripePriceId?: string | null
+}
+
+export interface CatalogOverage {
+  mode: 'none' | 'auto_top_up' | 'metered'
+  billingThresholdMinor?: number | null
+  prices?: { currency: string; interval: string; unitAmountMinor: number; stripePriceId?: string | null }[]
+}
+
+export interface CatalogTopUp {
+  currency: string
+  amountCents: number
+  credits: number
+  stripePriceId?: string | null
+}
+
+export interface CatalogRow {
+  id: string
+  version: number
+  name: string
+  status: CatalogStatus
+  parentCatalogId: string | null
+  isOverlay: boolean
+  overlayStartsAt: string | null
+  overlayEndsAt: string | null
+  configHash: string | null
+  metadata: Record<string, unknown> | null
+  createdAt: string
+  publishedAt: string | null
+}
+
+export interface CatalogEntryRow {
+  id: string
+  catalogId: string
+  planId: string
+  displayOrder: number
+  visibility: 'public' | 'private'
+  creditsPerPeriod: number
+  prices: CatalogPrice[]
+  overage: CatalogOverage | null
+  topup: CatalogTopUp | null
+  rolloverPolicy: { enabled: boolean; maxRolloverCredits?: number | null; expiresAfterPeriods?: number | null } | null
+  discountRules: { codes: string[] } | null
+  trialConfig: { trialPeriodDays?: number } | null
+  configHash: string | null
+  createdAt: string
 }
 
 export interface ListQuery {
@@ -388,6 +446,53 @@ function mapAccount(row: any): AccountRow {
     manualPlanLabel: row.manual_plan_label ?? null,
     manualPlanExpiresAt: row.manual_plan_expires_at ?? null,
     blockedAt: row.blocked_at ?? null,
+    catalogId: row.catalog_id ?? null,
+    catalogEntryId: row.catalog_entry_id ?? null,
+  }
+}
+
+function mapCatalog(row: any): CatalogRow {
+  return {
+    id: row.id,
+    version: Number(row.version),
+    name: row.name,
+    status: row.status,
+    parentCatalogId: row.parent_catalog_id ?? null,
+    isOverlay: bit(row.is_overlay),
+    overlayStartsAt: row.overlay_starts_at ?? null,
+    overlayEndsAt: row.overlay_ends_at ?? null,
+    configHash: row.config_hash ?? null,
+    metadata: parseJson(row.metadata_json),
+    createdAt: row.created_at,
+    publishedAt: row.published_at ?? null,
+  }
+}
+
+function mapCatalogEntry(row: any): CatalogEntryRow {
+  return {
+    id: row.id,
+    catalogId: row.catalog_id,
+    planId: row.plan_id,
+    displayOrder: Number(row.display_order ?? 0),
+    visibility: row.visibility === 'private' ? 'private' : 'public',
+    creditsPerPeriod: Number(row.credits_per_period),
+    prices: parseJson(row.prices_json) ?? [],
+    overage: parseJson(row.overage_json),
+    topup: parseJson(row.topup_json),
+    rolloverPolicy: parseJson(row.rollover_policy_json),
+    discountRules: parseJson(row.discount_rules_json),
+    trialConfig: parseJson(row.trial_config_json),
+    configHash: row.config_hash ?? null,
+    createdAt: row.created_at,
+  }
+}
+
+function parseJson<T>(value: unknown): T | null {
+  if (!value || typeof value !== 'string') return null
+  try {
+    return JSON.parse(value) as T
+  } catch {
+    return null
   }
 }
 
@@ -683,6 +788,44 @@ export class PayvoraStore {
       await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_trial_signals_account ON payvora_trial_signals(account_id)')
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [13, this.iso()])
       version = 13
+    }
+    if (version < 14) {
+      await this.addColumn('payvora_accounts', 'catalog_id', 'TEXT')
+      await this.addColumn('payvora_accounts', 'catalog_entry_id', 'TEXT')
+      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_catalogs (
+        id TEXT PRIMARY KEY,
+        version INTEGER NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        status TEXT NOT NULL,
+        parent_catalog_id TEXT,
+        is_overlay INTEGER NOT NULL DEFAULT 0,
+        overlay_starts_at TEXT,
+        overlay_ends_at TEXT,
+        config_hash TEXT,
+        metadata_json TEXT,
+        created_at TEXT NOT NULL,
+        published_at TEXT
+      )`)
+      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_catalog_entries (
+        id TEXT PRIMARY KEY,
+        catalog_id TEXT NOT NULL,
+        plan_id TEXT NOT NULL,
+        display_order INTEGER NOT NULL DEFAULT 0,
+        visibility TEXT NOT NULL DEFAULT 'public',
+        credits_per_period INTEGER NOT NULL,
+        prices_json TEXT NOT NULL,
+        overage_json TEXT,
+        topup_json TEXT,
+        rollover_policy_json TEXT,
+        discount_rules_json TEXT,
+        trial_config_json TEXT,
+        config_hash TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE(catalog_id, plan_id)
+      )`)
+      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_catalog_entries_catalog ON payvora_catalog_entries(catalog_id)')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [14, this.iso()])
+      version = 14
     }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
@@ -1089,6 +1232,8 @@ export class PayvoraStore {
       manualPlanLabel: 'manual_plan_label',
       manualPlanExpiresAt: 'manual_plan_expires_at',
       blockedAt: 'blocked_at',
+      catalogId: 'catalog_id',
+      catalogEntryId: 'catalog_entry_id',
     }
     const sets: string[] = []
     const values: unknown[] = []
@@ -1980,6 +2125,97 @@ export class PayvoraStore {
   async countTrialSignals(accountId: string): Promise<number> {
     const row = await this.db.get<{ total: number | string | null }>('SELECT COUNT(*) AS total FROM payvora_trial_signals WHERE account_id=?', [accountId])
     return Number(row?.total ?? 0)
+  }
+
+  async nextCatalogVersion(): Promise<number> {
+    const row = await this.db.get<{ version: number | string | null }>('SELECT MAX(version) AS version FROM payvora_catalogs')
+    return Number(row?.version ?? 0) + 1
+  }
+
+  async insertCatalog(input: { name: string; parentCatalogId?: string | null; isOverlay?: boolean; overlayStartsAt?: string | null; overlayEndsAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<CatalogRow> {
+    const id = createId('cat')
+    const version = await this.nextCatalogVersion()
+    await this.db.run(
+      `INSERT INTO payvora_catalogs (id, version, name, status, parent_catalog_id, is_overlay, overlay_starts_at, overlay_ends_at, metadata_json, created_at)
+       VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`,
+      [id, version, input.name, input.parentCatalogId ?? null, input.isOverlay ? 1 : 0, input.overlayStartsAt ?? null, input.overlayEndsAt ?? null, input.metadata ? JSON.stringify(input.metadata) : null, this.iso()],
+    )
+    return (await this.getCatalog(id))!
+  }
+
+  async getCatalog(id: string): Promise<CatalogRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_catalogs WHERE id=?', [id])
+    return row ? mapCatalog(row) : null
+  }
+
+  async updateCatalog(id: string, patch: { status?: CatalogStatus; configHash?: string | null; publishedAt?: string | null }): Promise<void> {
+    const sets: string[] = []
+    const values: unknown[] = []
+    if (patch.status !== undefined) {
+      sets.push('status=?')
+      values.push(patch.status)
+    }
+    if (patch.configHash !== undefined) {
+      sets.push('config_hash=?')
+      values.push(patch.configHash)
+    }
+    if (patch.publishedAt !== undefined) {
+      sets.push('published_at=?')
+      values.push(patch.publishedAt)
+    }
+    if (!sets.length) return
+    values.push(id)
+    await this.db.run(`UPDATE payvora_catalogs SET ${sets.join(', ')} WHERE id=?`, values)
+  }
+
+  async archiveOtherDefaults(exceptId: string): Promise<void> {
+    await this.db.run(`UPDATE payvora_catalogs SET status='archived' WHERE status='published' AND is_overlay=0 AND id<>?`, [exceptId])
+  }
+
+  async publishedDefault(): Promise<CatalogRow | null> {
+    const row = await this.db.get<any>(`SELECT * FROM payvora_catalogs WHERE status='published' AND is_overlay=0 ORDER BY version DESC LIMIT 1`)
+    return row ? mapCatalog(row) : null
+  }
+
+  async activeOverlay(nowIsoValue: string): Promise<CatalogRow | null> {
+    const row = await this.db.get<any>(
+      `SELECT * FROM payvora_catalogs WHERE status='published' AND is_overlay=1 AND overlay_starts_at IS NOT NULL AND overlay_ends_at IS NOT NULL AND overlay_starts_at<=? AND overlay_ends_at>=? ORDER BY version DESC LIMIT 1`,
+      [nowIsoValue, nowIsoValue],
+    )
+    return row ? mapCatalog(row) : null
+  }
+
+  async insertCatalogEntry(input: Omit<CatalogEntryRow, 'id' | 'configHash' | 'createdAt'>): Promise<CatalogEntryRow> {
+    const id = createId('ent')
+    await this.db.run(
+      `INSERT INTO payvora_catalog_entries (
+        id, catalog_id, plan_id, display_order, visibility, credits_per_period, prices_json, overage_json, topup_json, rollover_policy_json, discount_rules_json, trial_config_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.catalogId, input.planId, input.displayOrder, input.visibility, input.creditsPerPeriod, JSON.stringify(input.prices), input.overage ? JSON.stringify(input.overage) : null, input.topup ? JSON.stringify(input.topup) : null, input.rolloverPolicy ? JSON.stringify(input.rolloverPolicy) : null, input.discountRules ? JSON.stringify(input.discountRules) : null, input.trialConfig ? JSON.stringify(input.trialConfig) : null, this.iso()],
+    )
+    return (await this.getCatalogEntry(id))!
+  }
+
+  async updateCatalogEntry(id: string, input: Omit<CatalogEntryRow, 'id' | 'catalogId' | 'createdAt'>): Promise<void> {
+    await this.db.run(
+      `UPDATE payvora_catalog_entries SET plan_id=?, display_order=?, visibility=?, credits_per_period=?, prices_json=?, overage_json=?, topup_json=?, rollover_policy_json=?, discount_rules_json=?, trial_config_json=?, config_hash=? WHERE id=?`,
+      [input.planId, input.displayOrder, input.visibility, input.creditsPerPeriod, JSON.stringify(input.prices), input.overage ? JSON.stringify(input.overage) : null, input.topup ? JSON.stringify(input.topup) : null, input.rolloverPolicy ? JSON.stringify(input.rolloverPolicy) : null, input.discountRules ? JSON.stringify(input.discountRules) : null, input.trialConfig ? JSON.stringify(input.trialConfig) : null, input.configHash, id],
+    )
+  }
+
+  async getCatalogEntry(id: string): Promise<CatalogEntryRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_catalog_entries WHERE id=?', [id])
+    return row ? mapCatalogEntry(row) : null
+  }
+
+  async listCatalogEntries(catalogId: string): Promise<CatalogEntryRow[]> {
+    const rows = await this.db.all<any>('SELECT * FROM payvora_catalog_entries WHERE catalog_id=? ORDER BY display_order ASC, plan_id ASC', [catalogId])
+    return rows.map(mapCatalogEntry)
+  }
+
+  async deleteCatalog(id: string): Promise<void> {
+    await this.db.run('DELETE FROM payvora_catalog_entries WHERE catalog_id=?', [id])
+    await this.db.run('DELETE FROM payvora_catalogs WHERE id=?', [id])
   }
 
   async upsertPlanOveragePrice(planId: string, currency: string, interval: string, unitAmountMinor: number): Promise<OveragePriceRow> {

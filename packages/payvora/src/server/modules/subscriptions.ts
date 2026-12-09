@@ -70,8 +70,9 @@ export function createSubscriptions(host: ModuleHost) {
         await stripe.releaseSubscriptionSchedule(account.stripeScheduleId)
         await store.updateAccount(account.accountId, { pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
       }
-      const price = await syncedPrice(store, plan.id, input.billingInterval, currency)
-      if (!price.stripePriceId) throw new PayvoraError('PRICE_NOT_FOUND')
+      const terms = await host.catalogs.termsFor(account, plan.id, input.billingInterval, currency)
+      const stripePriceId = terms?.stripePriceId ?? (await syncedPrice(store, plan.id, input.billingInterval, currency)).stripePriceId
+      if (!stripePriceId) throw new PayvoraError('PRICE_NOT_FOUND')
       const mode = input.prorationMode ?? 'none'
       const proration = prorationRequest(mode)
       let couponId: string | undefined
@@ -85,14 +86,14 @@ export function createSubscriptions(host: ModuleHost) {
       try {
         updated = await stripe.updateSubscription({
           subscriptionId: account.stripeSubscriptionId,
-          priceId: price.stripePriceId,
+          priceId: stripePriceId,
           meteredPriceId: overage.meteredPriceId,
           billingThresholdMinor: overage.billingThresholdMinor,
           billingCycleAnchor: proration.billingCycleAnchor,
           prorationBehavior: proration.prorationBehavior,
           paymentBehavior: 'error_if_incomplete',
           couponId,
-          metadata: { accountId: account.accountId, planId: plan.id, billingInterval: input.billingInterval },
+          metadata: { accountId: account.accountId, planId: plan.id, billingInterval: input.billingInterval, ...(terms?.metadata ?? {}) },
           creditGrant: 'full',
         })
       } catch (error) {
@@ -233,7 +234,7 @@ export function createSubscriptions(host: ModuleHost) {
         billingCycleAnchor: 'now',
         prorationBehavior: 'none',
         paymentBehavior: 'error_if_incomplete',
-        metadata: { accountId: account.accountId, planId: account.planId ?? '', billingInterval: account.billingInterval ?? 'month', payvora_resume: 'pending' },
+        metadata: { accountId: account.accountId, planId: account.planId ?? '', billingInterval: account.billingInterval ?? 'month', payvora_resume: 'pending', ...(await host.catalogs.metadataFor(account)) },
         creditGrant: 'full',
       })
       if (updated.requiresAction) return { kind: 'requires_action' as const, ...updated.requiresAction }
@@ -249,7 +250,7 @@ export function createSubscriptions(host: ModuleHost) {
         billingCycleAnchor: 'now',
         prorationBehavior: 'none',
         paymentBehavior: 'error_if_incomplete',
-        metadata: { accountId: account.accountId, planId: account.planId, billingInterval: account.billingInterval ?? 'month', payvora_early_renewal: '1' },
+        metadata: { accountId: account.accountId, planId: account.planId, billingInterval: account.billingInterval ?? 'month', payvora_early_renewal: '1', ...(await host.catalogs.metadataFor(account)) },
         creditGrant: 'full',
       })
       if (updated.requiresAction) return { kind: 'requires_action' as const, ...updated.requiresAction }
@@ -292,12 +293,14 @@ export function createSubscriptions(host: ModuleHost) {
         const subscription = await host.requireStripe().retrieveSubscription(account.stripeSubscriptionId)
         const currency = await resolveCurrency(store, plan.currency, undefined, subscription)
         const price = (await store.listPrices(plan.id)).find((item) => item.interval === interval && item.currency === currency && item.stripePriceId)
-        if (price?.stripePriceId) {
+        const terms = await host.catalogs.termsFor(account, plan.id, interval, currency)
+        const stripePriceId = terms?.stripePriceId ?? price?.stripePriceId
+        if (stripePriceId) {
           await host.requireStripe().updateSubscription({
             subscriptionId: account.stripeSubscriptionId,
-            priceId: price.stripePriceId,
+            priceId: stripePriceId,
             prorationBehavior: 'none',
-            metadata: { accountId: account.accountId, planId: plan.id, billingInterval: interval },
+            metadata: { accountId: account.accountId, planId: plan.id, billingInterval: interval, ...(terms?.metadata ?? {}) },
             creditGrant: 'none',
           })
         }

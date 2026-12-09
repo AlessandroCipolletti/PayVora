@@ -123,6 +123,7 @@
     "/v1/trials/switch-plan": { "post": { "summary": "Change the trial target plan", "operationId": "post_v1_trials_switch_plan", "tags": ["owner"], "responses": { "200": { "description": "Change the trial target plan" } } } },
     "/v1/trials/convert": { "post": { "summary": "Convert a trial now", "operationId": "post_v1_trials_convert", "tags": ["owner"], "responses": { "200": { "description": "Convert a trial now" } } } },
     "/v1/trials/cancel": { "post": { "summary": "Cancel a trial", "operationId": "post_v1_trials_cancel", "tags": ["owner"], "responses": { "200": { "description": "Cancel a trial" } } } },
+    "/v1/catalog/resolve": { "get": { "summary": "Resolve the catalog for an account", "operationId": "get_v1_catalog_resolve", "tags": ["public"], "responses": { "200": { "description": "Resolve the catalog for an account" } } } },
     "/v1/checkout/subscription": {
       "post": {
         "summary": "Start subscription Checkout",
@@ -910,6 +911,10 @@
         }
       }
     },
+    "/v1/admin/catalogs": { "post": { "summary": "Create a draft catalog", "operationId": "post_v1_admin_catalogs", "tags": ["admin"], "responses": { "201": { "description": "Create a draft catalog" } } } },
+    "/v1/admin/catalogs/{catalogId}/entries": { "post": { "summary": "Add or replace a draft catalog entry", "operationId": "post_v1_admin_catalogs_catalogId_entries", "tags": ["admin"], "responses": { "200": { "description": "Add or replace a draft catalog entry" } } } },
+    "/v1/admin/catalogs/{catalogId}/publish": { "post": { "summary": "Publish a draft catalog", "operationId": "post_v1_admin_catalogs_catalogId_publish", "tags": ["admin"], "responses": { "200": { "description": "Publish a draft catalog" } } } },
+    "/v1/admin/catalogs/{catalogId}": { "delete": { "summary": "Delete a draft catalog", "operationId": "delete_v1_admin_catalogs_catalogId", "tags": ["admin"], "responses": { "200": { "description": "Delete a draft catalog" } } } },
     "/v1/admin/catalog/sync": {
       "post": {
         "summary": "Sync the catalog to Stripe",

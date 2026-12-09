@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Versioned catalogs
+
+Schema 14 adds opt-in immutable catalog versions. A draft can be edited without calling Stripe. Publishing hashes the commercial terms, reuses matching Stripe prices and coupons, and archives the previous default catalog. Existing subscribers stay on the catalog entry they bought. Resolution checks a cohort catalog, then an active promotional overlay, then the subscriber's bound catalog, then the published default. `catalog.upsertPlan`, `listPublicPlans`, and `syncAll` keep working when no versioned catalog is used.
+
 ### Free trials
 
 Schema 13 adds opt-in native Stripe trials and card-required SetupIntent trials. A native trial keeps the account trialing so credits can still be spent. A card-required trial saves a card, grants a capped trial credit lot, reminds the account, and converts off session with retries and an optional cheaper plan. The host can refuse a card before the trial starts. Repeated setup failures cancel the SetupIntent.
