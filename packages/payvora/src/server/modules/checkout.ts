@@ -1,0 +1,83 @@
+import { PayvoraError } from '../../errors.js'
+import { createId } from '../../ids.js'
+import type { ModuleHost } from './host.js'
+
+export function createCheckout(host: ModuleHost) {
+  return {
+    createSubscription: async (input: { accountId: string; planId: string; billingInterval: 'month' | 'year'; successUrl: string; cancelUrl: string; userId?: string; promotionCode?: string; idempotencyKey?: string; currency?: string }) => {
+      const store = await host.use()
+      if (!host.channelEnabled('checkout')) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'checkout' })
+      const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
+      if (!plan || !plan.isActive) throw new PayvoraError('PLAN_NOT_FOUND')
+      const price = await host.requireSyncedPlanPrice(plan, input.billingInterval, input.currency)
+      const discount = input.promotionCode ? await host.discounts.validate({ code: input.promotionCode, context: 'subscription', planId: plan.id, userId: input.userId }) : null
+      const account = await store.ensureAccount(input.accountId, input.userId)
+      if (account.stripeSubscriptionId && account.status === 'active') {
+        throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', {}, 'This account already has an active subscription')
+      }
+      const customerId = await host.ensureCustomer(account)
+      const stripe = host.requireStripe()
+      const openSessions = await stripe.listOpenCheckoutSessions(customerId)
+      for (const open of openSessions) {
+        if (open.mode !== 'subscription') continue
+        try {
+          await stripe.expireCheckoutSession(open.id)
+        } catch {
+          // A completed session is no longer open.
+        }
+      }
+      const idempotencyKey = input.idempotencyKey ?? createId('idem')
+      const metadata = { kind: 'subscription', accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval, userId: input.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '' }
+      const session = await stripe.createCheckoutSession({
+        mode: 'subscription',
+        customerId,
+        priceId: price.stripePriceId,
+        successUrl: input.successUrl,
+        cancelUrl: input.cancelUrl,
+        metadata,
+        subscriptionMetadata: { accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval },
+        promotionCodeId: discount?.stripePromotionCodeId ?? undefined,
+        idempotencyKey,
+      })
+      return { id: session.id, url: session.url }
+    },
+    createCreditPackage: async (input: { accountId: string; packageId: string; successUrl: string; cancelUrl: string; promotionCode?: string; idempotencyKey?: string; currency?: string }) => {
+      const store = await host.use()
+      const account = await host.requirePackEligible(input.accountId)
+      const pack = (await store.getPackage(input.packageId)) ?? (await store.getPackageBySlug(input.packageId))
+      if (!pack?.isActive) throw new PayvoraError('PACKAGE_NOT_FOUND')
+      const price = await host.requireSyncedPackagePrice(pack, input.currency)
+      const discount = input.promotionCode ? await host.discounts.validate({ code: input.promotionCode, context: 'credit_package', userId: account.userId ?? undefined }) : null
+      const customerId = await host.ensureCustomer(account)
+      const session = await host.requireStripe().createCheckoutSession({
+        mode: 'payment',
+        customerId,
+        priceId: price.stripePriceId,
+        successUrl: input.successUrl,
+        cancelUrl: input.cancelUrl,
+        metadata: { kind: 'credit_package', accountId: account.accountId, packageId: pack.id, userId: account.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '' },
+        promotionCodeId: discount?.stripePromotionCodeId ?? undefined,
+        idempotencyKey: input.idempotencyKey ?? createId('idem'),
+      })
+      return { id: session.id, url: session.url }
+    },
+    createOneTime: async (input: { accountId: string; priceId: string; successUrl: string; cancelUrl: string; idempotencyKey?: string; currency?: string }) => {
+      const store = await host.use()
+      const offer = (await store.getOneTime(input.priceId)) ?? (await store.getOneTimeBySlug(input.priceId))
+      if (!offer?.isActive) throw new PayvoraError('PRICE_NOT_FOUND')
+      const priced = await host.requireSyncedOneTimePrice(offer, input.currency)
+      const account = await store.ensureAccount(input.accountId)
+      const customerId = await host.ensureCustomer(account)
+      const session = await host.requireStripe().createCheckoutSession({
+        mode: 'payment',
+        customerId,
+        priceId: priced.stripePriceId,
+        successUrl: input.successUrl,
+        cancelUrl: input.cancelUrl,
+        metadata: { kind: 'one_time', accountId: account.accountId, oneTimePriceId: offer.id },
+        idempotencyKey: input.idempotencyKey ?? createId('idem'),
+      })
+      return { id: session.id, url: session.url }
+    },
+  }
+}

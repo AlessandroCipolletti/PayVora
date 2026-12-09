@@ -76,6 +76,9 @@ export interface AccountRow {
   pendingDowngradeInterval: string | null
   stripeScheduleId: string | null
   userId: string | null
+  email: string | null
+  name: string | null
+  metadata: Record<string, string> | null
 }
 
 export interface ListQuery {
@@ -251,6 +254,24 @@ function mapAccount(row: any): AccountRow {
     pendingDowngradeInterval: row.pending_downgrade_interval,
     stripeScheduleId: row.stripe_schedule_id ?? null,
     userId: row.user_id,
+    email: row.email ?? null,
+    name: row.name ?? null,
+    metadata: parseMetadata(row.metadata_json),
+  }
+}
+
+function parseMetadata(value: unknown): Record<string, string> | null {
+  if (!value || typeof value !== 'string') return null
+  try {
+    const parsed = JSON.parse(value) as Record<string, unknown>
+    if (!parsed || typeof parsed !== 'object') return null
+    const metadata: Record<string, string> = {}
+    for (const [key, item] of Object.entries(parsed)) {
+      if (typeof item === 'string') metadata[key] = item
+    }
+    return metadata
+  } catch {
+    return null
   }
 }
 
@@ -348,6 +369,16 @@ export class PayvoraStore {
       await this.addColumn('payvora_quotes', 'quote_kind', 'TEXT')
       await this.addColumn('payvora_challenges', 'purchase_id', 'TEXT')
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [5, this.iso()])
+      version = 5
+    }
+    if (version < 6) {
+      await this.addColumn('payvora_webhook_inbox', 'status', "VARCHAR(32) NOT NULL DEFAULT 'received'")
+      await this.addColumn('payvora_webhook_inbox', 'error_message', 'TEXT')
+      await this.addColumn('payvora_accounts', 'email', 'TEXT')
+      await this.addColumn('payvora_accounts', 'name', 'TEXT')
+      await this.addColumn('payvora_accounts', 'metadata_json', 'TEXT')
+      await this.db.run(`UPDATE payvora_webhook_inbox SET status = CASE WHEN handled_at IS NULL THEN 'received' ELSE 'handled' END WHERE status IS NULL OR status = ''`)
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [6, this.iso()])
     }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
@@ -596,6 +627,9 @@ export class PayvoraStore {
       pendingDowngradeInterval: 'pending_downgrade_interval',
       stripeScheduleId: 'stripe_schedule_id',
       userId: 'user_id',
+      email: 'email',
+      name: 'name',
+      metadata: 'metadata_json',
     }
     const sets: string[] = []
     const values: unknown[] = []
@@ -603,6 +637,7 @@ export class PayvoraStore {
       if (key in patch) {
         let value = (patch as any)[key]
         if (typeof value === 'boolean') value = value ? 1 : 0
+        if (key === 'metadata') value = value == null ? null : JSON.stringify(value)
         sets.push(`${column}=?`)
         values.push(value)
       }
@@ -619,13 +654,13 @@ export class PayvoraStore {
     const q = likeTerm(query.q)
     const rows = await this.db.all<any>(
       `SELECT * FROM payvora_accounts
-       WHERE (? IS NULL OR account_id LIKE ? OR COALESCE(user_id, '') LIKE ?)
+       WHERE (? IS NULL OR account_id LIKE ? OR COALESCE(user_id, '') LIKE ? OR COALESCE(email, '') LIKE ? OR COALESCE(name, '') LIKE ?)
          AND (? IS NULL OR created_at < ? OR (created_at = ? AND account_id < ?))
        ORDER BY created_at DESC, account_id DESC
        LIMIT ?`,
-      [q, q, q, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+      [q, q, q, q, q, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
     )
-    return page(rows, limit, mapAccount, (row) => row.accountId)
+    return page(rows, limit, mapAccount, (row) => row.account_id)
   }
 
   async listAccountsDueDowngrade(nowIsoValue: string): Promise<AccountRow[]> {
@@ -759,14 +794,23 @@ export class PayvoraStore {
   }
 
   async beginWebhook(eventId: string, eventType: string, payload: unknown): Promise<boolean> {
-    const existing = await this.db.get('SELECT event_id FROM payvora_webhook_inbox WHERE event_id=?', [eventId])
-    if (existing) return false
-    await this.db.run('INSERT INTO payvora_webhook_inbox (event_id, event_type, payload_json, received_at) VALUES (?, ?, ?, ?)', [eventId, eventType, JSON.stringify(payload), this.iso()])
+    const existing = await this.db.get<{ status?: string | null; handled_at?: string | null }>('SELECT status, handled_at FROM payvora_webhook_inbox WHERE event_id=?', [eventId])
+    if (existing) {
+      const status = existing.status || (existing.handled_at ? 'handled' : 'received')
+      if (status === 'handled') return false
+      await this.db.run('UPDATE payvora_webhook_inbox SET status=?, error_message=NULL, event_type=?, payload_json=? WHERE event_id=?', ['received', eventType, JSON.stringify(payload), eventId])
+      return true
+    }
+    await this.db.run('INSERT INTO payvora_webhook_inbox (event_id, event_type, payload_json, received_at, status) VALUES (?, ?, ?, ?, ?)', [eventId, eventType, JSON.stringify(payload), this.iso(), 'received'])
     return true
   }
 
   async finishWebhook(eventId: string): Promise<void> {
-    await this.db.run('UPDATE payvora_webhook_inbox SET handled_at=? WHERE event_id=?', [this.iso(), eventId])
+    await this.db.run('UPDATE payvora_webhook_inbox SET handled_at=?, status=? WHERE event_id=?', [this.iso(), 'handled', eventId])
+  }
+
+  async failWebhook(eventId: string, message: string): Promise<void> {
+    await this.db.run('UPDATE payvora_webhook_inbox SET status=?, error_message=? WHERE event_id=?', ['failed', message.slice(0, 500), eventId])
   }
 
   async upsertDiscount(input: any): Promise<any> {

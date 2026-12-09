@@ -1,0 +1,41 @@
+import { PayvoraError } from '../../errors.js'
+import type { StripeEvent } from '../../stripe/types.js'
+import { parseStripeEvent, verifyStripeSignature } from '../../stripe/webhook.js'
+import type { ModuleHost } from './host.js'
+
+export function createWebhooks(host: ModuleHost) {
+  return {
+    handleRaw: async (rawBody: string, signature: string) => {
+      if (host.config.webhookVerifier) {
+        await host.config.webhookVerifier({ rawBody, signature, secret: host.config.stripe.webhookSecret, nowMs: host.config.now().getTime() })
+      } else {
+        if (!host.config.stripe.webhookSecret) throw new PayvoraError('WEBHOOK_SECRET_MISSING')
+        verifyStripeSignature(host.config.stripe.webhookSecret, rawBody, signature, 300, host.config.now().getTime())
+      }
+      return host.webhooks.handleEvent(parseStripeEvent(rawBody))
+    },
+    handleEvent: async (event: StripeEvent) => {
+      const store = await host.use()
+      const fresh = await store.beginWebhook(event.id, event.type, event)
+      if (!fresh) return { duplicate: true }
+      try {
+        await store.audit({ accountId: event.data.object?.metadata?.accountId ?? null, action: 'webhook_received', payload: { eventId: event.id, type: event.type } })
+        if (event.type === 'checkout.session.completed') await host.onCheckoutCompleted(event.data.object)
+        if (event.type === 'invoice.paid') await host.onInvoicePaid(event.data.object)
+        if (event.type === 'invoice.payment_failed') {
+          await store.audit({ accountId: event.data.object?.metadata?.accountId ?? null, action: 'invoice_payment_failed', payload: { invoiceId: event.data.object?.id ?? null } })
+        }
+        if (event.type === 'customer.subscription.updated') await host.onSubscriptionUpdated(event.data.object)
+        if (event.type === 'customer.subscription.deleted') await host.onSubscriptionDeleted(event.data.object, event.id)
+        if (event.type.startsWith('payment_intent.')) await host.onPaymentIntent(event)
+        if (event.type.startsWith('charge.dispute.')) await host.onDispute(event)
+        await store.finishWebhook(event.id)
+        return { duplicate: false }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Webhook handler failed'
+        await store.failWebhook(event.id, message)
+        throw error
+      }
+    },
+  }
+}

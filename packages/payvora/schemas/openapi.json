@@ -89,6 +89,34 @@
         }
       }
     },
+    "/v1/accounts/{accountId}/customer": {
+      "patch": {
+        "summary": "Update the Stripe customer profile",
+        "operationId": "patch_v1_accounts_accountId_customer",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Update the Stripe customer profile"
+          }
+        }
+      }
+    },
+    "/v1/accounts/{accountId}/transfer-ownership": {
+      "post": {
+        "summary": "Transfer account ownership",
+        "operationId": "post_v1_accounts_accountId_transfer_ownership",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Transfer account ownership"
+          }
+        }
+      }
+    },
     "/v1/checkout/subscription": {
       "post": {
         "summary": "Start subscription Checkout",

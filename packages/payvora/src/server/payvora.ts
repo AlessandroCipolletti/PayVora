@@ -1,12 +1,27 @@
-import { configFromEnv, redactConfig, resolveConfig, type PayvoraConfigInput, type ResolvedConfig, type PaymentChannel } from '../config.js'
+import type { ModuleHost } from './modules/host.js'
+import { discountMinor, disputeBlocksRefund, ledgerResult, positive } from './modules/helpers.js'
+import { createAccounts, createPortal } from './modules/accounts.js'
+import { createAdmin } from './modules/admin.js'
+import { createCatalog } from './modules/catalog.js'
+import { createCheckout } from './modules/checkout.js'
+import { createCredits } from './modules/credits.js'
+import { createDiscounts } from './modules/discounts.js'
+import { createDiscovery } from './modules/discovery.js'
+import { createFulfillment, createOrders, createQuotes } from './modules/orders.js'
+import { createPurchases } from './modules/purchases.js'
+import { runDoctor, runReconcile } from './modules/reconcile.js'
+import { createSubscriptions } from './modules/subscriptions.js'
+import { createWebhooks } from './modules/webhooks.js'
+import { configFromEnv, redactConfig, resolveConfig, type LockAdapter, type PayvoraConfigInput, type ResolvedConfig, type PaymentChannel } from '../config.js'
 import { isPayvoraError, PayvoraError } from '../errors.js'
-import { canonicalJson, createId, createSecret, nowIso, sha256, safeEqual } from '../ids.js'
+import { canonicalJson, createId, sha256, safeEqual } from '../ids.js'
 import { openDriver } from '../storage/driver.js'
-import { PayvoraStore, type AccountRow, type LedgerRow, type PlanRow } from '../storage/store.js'
+import { PayvoraStore, type AccountRow } from '../storage/store.js'
 import { FakeStripe } from '../stripe/fake.js'
 import { RealStripe } from '../stripe/real.js'
 import type { StripeEvent, StripePort } from '../stripe/types.js'
-import { parseStripeEvent, verifyStripeSignature } from '../stripe/webhook.js'
+import { createMemoryLock } from './modules/locks.js'
+import { paidPeriodEndUnix, subscriptionPeriodEndUnix } from './modules/period.js'
 
 export interface ServiceDefinition {
   id: string
@@ -19,47 +34,54 @@ export interface ServiceDefinition {
 
 export interface PayvoraDeps {
   stripe?: StripePort
+  lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 5
+export const REQUIRED_SCHEMA_VERSION = 6
 
-const locks = new Map<string, Promise<unknown>>()
-
-async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const previous = locks.get(key) ?? Promise.resolve()
-  let release: () => void = () => undefined
-  const gate = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const tail = previous.then(() => gate)
-  locks.set(key, tail)
-  await previous
-  try {
-    return await fn()
-  } finally {
-    release()
-  }
-}
-
-function positive(amount: number, code: 'INVALID_AMOUNT' = 'INVALID_AMOUNT'): void {
-  if (!Number.isSafeInteger(amount) || amount <= 0) throw new PayvoraError(code, { amount })
-}
-
-function nonNegative(amount: number): void {
-  if (!Number.isSafeInteger(amount) || amount < 0) throw new PayvoraError('INVALID_AMOUNT', { amount })
-}
 
 export class Payvora {
   readonly config: ResolvedConfig
   readonly stripe: StripePort | null
+  private readonly lock: LockAdapter
   private storeInstance: PayvoraStore | null = null
   private readonly handlers = new Map<string, ServiceDefinition>()
   private readonly ready: Promise<void>
 
   constructor(input: PayvoraConfigInput, deps: PayvoraDeps = {}) {
     this.config = resolveConfig(input)
+    this.lock = deps.lock ?? this.config.lock ?? createMemoryLock()
     this.stripe = deps.stripe ?? this.createStripe()
     this.ready = this.open()
+    this.retainModuleHost()
+  }
+
+  private retainModuleHost(): void {
+    void this.deactivateCatalog
+    void this.createCatalogQuote
+    void this.payPurchase
+    void this.refundOrder
+    void this.refundPurchase
+    void this.syncCustomer
+    void this.onCheckoutCompleted
+    void this.onInvoicePaid
+    void this.onSubscriptionUpdated
+    void this.onSubscriptionDeleted
+    void this.prepareOrderCheckout
+    void this.settleMachineCharge
+    void this.paidMpp
+    void this.resolveMppChallenge
+    void this.authorizedOrder
+    void this.onPaymentIntent
+    void this.onDispute
+    void this.recoverAttempts
+    void this.recoverPurchases
+    void this.expireStripeSessions
+    void this.buildOpenApi
+  }
+
+  private withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    return this.lock.withLock(key, 30_000, fn)
   }
 
   get store(): PayvoraStore {
@@ -74,7 +96,7 @@ export class Payvora {
   private createStripe(): StripePort | null {
     if (this.config.stripe.mode === 'fake') return new FakeStripe()
     if (!this.config.stripe.secretKey) return null
-    return new RealStripe({ secretKey: this.config.stripe.secretKey, fetchImpl: this.config.stripe.fetchImpl })
+    return new RealStripe({ secretKey: this.config.stripe.secretKey, fetchImpl: this.config.stripe.fetchImpl, requestMetadataTag: this.config.stripe.requestMetadataTag })
   }
 
   private async open(): Promise<void> {
@@ -115,325 +137,11 @@ export class Payvora {
     return this.config.stripe.channels.includes(channel)
   }
 
-  catalog = {
-    upsertPlan: async (input: {
-      slug: string
-      name: string
-      creditsPerPeriod: number
-      fullMonthlyListAmountCents: number
-      discountedMonthlyAmountCents: number
-      annualDisplayMonthlyAmountCents: number
-      currency?: string
-      displayOrder?: number
-      isActive?: boolean
-      topUpPackCredits?: number
-      topUpPackAmountCents?: number | null
-    }): Promise<PlanRow> => {
-      const store = await this.use()
-      nonNegative(input.creditsPerPeriod)
-      nonNegative(input.fullMonthlyListAmountCents)
-      nonNegative(input.discountedMonthlyAmountCents)
-      nonNegative(input.annualDisplayMonthlyAmountCents)
-      if (!input.slug || !input.name) throw new PayvoraError('INVALID_INPUT', { field: 'slug' })
-      return store.upsertPlan({
-        slug: input.slug,
-        name: input.name,
-        creditsPerPeriod: input.creditsPerPeriod,
-        fullMonthlyListAmountCents: input.fullMonthlyListAmountCents,
-        discountedMonthlyAmountCents: input.discountedMonthlyAmountCents,
-        annualDisplayMonthlyAmountCents: input.annualDisplayMonthlyAmountCents,
-        currency: (input.currency ?? this.config.currency).toLowerCase(),
-        displayOrder: input.displayOrder ?? 0,
-        isActive: input.isActive ?? true,
-        topUpPackCredits: input.topUpPackCredits ?? 1000,
-        topUpPackAmountCents: input.topUpPackAmountCents ?? null,
-      })
-    },
-    listPlans: async () => (await this.use()).listPlans(),
-    getPlan: async (idOrSlug: string) => {
-      const store = await this.use()
-      return (await store.getPlan(idOrSlug)) ?? (await store.getPlanBySlug(idOrSlug))
-    },
-    listPublicPlans: async () => {
-      const store = await this.use()
-      const plans = await store.listPlans()
-      const visible = []
-      for (const plan of plans) {
-        if (!plan.isActive) continue
-        const prices = await store.listPrices(plan.id)
-        const synced = prices.filter((price) => price.stripePriceId)
-        const month = synced.find((price) => price.interval === 'month' && price.currency === plan.currency) ?? synced.find((price) => price.interval === 'month')
-        const year = synced.find((price) => price.interval === 'year' && price.currency === plan.currency) ?? synced.find((price) => price.interval === 'year')
-        if (!month || !year) continue
-        visible.push({
-          ...publicPlan(plan),
-          currencies: [...new Set(synced.map((price) => price.currency))],
-          prices: synced.map((price) => ({ currency: price.currency, interval: price.interval, promotionalAmountCents: price.promotionalAmountCents, listAmountCents: price.listAmountCents })),
-        })
-      }
-      return visible
-    },
-    syncPlan: async (planId: string) => {
-      const store = await this.use()
-      const stripe = this.requireStripe()
-      const plan = await store.getPlan(planId)
-      if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
-      const product = await stripe.ensureProduct({ name: plan.name, existingId: plan.stripeProductId, metadata: { plan_id: plan.id, slug: plan.slug } })
-      await store.markPlanStripe(plan.id, { stripeProductId: product.id })
-      const prices = await store.listPrices(plan.id)
-      for (const price of prices) {
-        if (price.stripePriceId && price.syncedAmountCents === price.promotionalAmountCents) continue
-        if (price.stripePriceId) await stripe.deactivatePrice(price.stripePriceId)
-        const interval = price.interval === 'year' ? 'year' : 'month'
-        const created = await stripe.ensureRecurringPrice({
-          productId: product.id,
-          unitAmount: price.promotionalAmountCents,
-          currency: price.currency,
-          interval,
-          lookupKey: `${plan.id}:${price.currency}:${interval}:${price.promotionalAmountCents}`,
-        })
-        await store.markPriceSynced(price.id, created.id, price.promotionalAmountCents)
-      }
-      const topUps = await store.listPlanTopUps(plan.id)
-      for (const topUp of topUps) {
-        if (!topUp.active) continue
-        if (topUp.stripePriceId && topUp.syncedAmountCents === topUp.amountCents) {
-          if (topUp.currency === plan.currency) await store.markPlanStripe(plan.id, { stripeTopUpPriceId: topUp.stripePriceId, topUpSyncedAmountCents: topUp.amountCents })
-          continue
-        }
-        if (topUp.stripePriceId) await stripe.deactivatePrice(topUp.stripePriceId)
-        const created = await stripe.ensureOneTimePrice({
-          productId: product.id,
-          unitAmount: topUp.amountCents,
-          currency: topUp.currency,
-          lookupKey: `${plan.id}:topup:${topUp.currency}:${topUp.amountCents}`,
-          nickname: `${topUp.creditsGranted.toLocaleString('en-US')} credits top-up pack`,
-        })
-        await store.markPlanTopUpSynced(topUp.id, created.id, topUp.amountCents)
-        if (topUp.currency === plan.currency) await store.markPlanStripe(plan.id, { stripeTopUpPriceId: created.id, topUpSyncedAmountCents: topUp.amountCents })
-      }
-      await store.audit({ accountId: null, action: 'plan_synced', payload: { planId: plan.id } })
-      return store.getPlan(plan.id)
-    },
-    upsertCreditPackage: async (input: { slug: string; name: string; creditsAmount: number; amountCents: number; currency?: string; displayOrder?: number; isActive?: boolean }) => {
-      const store = await this.use()
-      positive(input.creditsAmount)
-      positive(input.amountCents)
-      return store.upsertPackage({
-        slug: input.slug,
-        name: input.name,
-        creditsAmount: input.creditsAmount,
-        amountCents: input.amountCents,
-        currency: (input.currency ?? this.config.currency).toLowerCase(),
-        displayOrder: input.displayOrder ?? 0,
-        isActive: input.isActive ?? true,
-      })
-    },
-    listCreditPackages: async (publicOnly = false) => {
-      const store = await this.use()
-      const packages = await store.listPackages(publicOnly)
-      const visible = publicOnly ? packages.filter((item) => item.stripePriceId) : packages
-      const listed = []
-      for (const item of visible) {
-        const prices = await store.listPackagePrices(item.id)
-        listed.push({
-          ...item,
-          prices: prices.filter((price) => price.active && (!publicOnly || price.stripePriceId)).map((price) => ({ currency: price.currency, amountCents: price.amountCents, stripePriceId: publicOnly ? undefined : price.stripePriceId })),
-        })
-      }
-      return listed
-    },
-    syncCreditPackage: async (packageId: string) => {
-      const store = await this.use()
-      const stripe = this.requireStripe()
-      const pack = await store.getPackage(packageId)
-      if (!pack) throw new PayvoraError('PACKAGE_NOT_FOUND')
-      const product = await stripe.ensureProduct({ name: pack.name, existingId: pack.stripeProductId })
-      if (pack.stripeProductId !== product.id && pack.stripePriceId) await store.markPackageStripe(pack.id, product.id, pack.stripePriceId, pack.syncedAmountCents ?? pack.amountCents)
-      for (const price of await store.listPackagePrices(pack.id)) {
-        if (!price.active) continue
-        if (price.stripePriceId && price.syncedAmountCents === price.amountCents) {
-          if (price.currency === pack.currency) await store.markPackageStripe(pack.id, product.id, price.stripePriceId, price.amountCents)
-          continue
-        }
-        if (price.stripePriceId) await stripe.deactivatePrice(price.stripePriceId)
-        const created = await stripe.ensureOneTimePrice({ productId: product.id, unitAmount: price.amountCents, currency: price.currency, lookupKey: `pack:${pack.id}:${price.currency}:${price.amountCents}` })
-        await store.markPackagePriceSynced(price.id, created.id, price.amountCents)
-        if (price.currency === pack.currency) await store.markPackageStripe(pack.id, product.id, created.id, price.amountCents)
-      }
-      return store.getPackage(pack.id)
-    },
-    upsertOneTimePrice: async (input: { slug: string; name: string; amountCents: number; currency?: string; creditsGranted?: number; isActive?: boolean }) => {
-      const store = await this.use()
-      positive(input.amountCents)
-      nonNegative(input.creditsGranted ?? 0)
-      return store.upsertOneTime({
-        slug: input.slug,
-        name: input.name,
-        amountCents: input.amountCents,
-        currency: (input.currency ?? this.config.currency).toLowerCase(),
-        creditsGranted: input.creditsGranted ?? 0,
-        isActive: input.isActive ?? true,
-      })
-    },
-    listOneTimePrices: async (publicOnly = false) => {
-      const store = await this.use()
-      const offers = await store.listOneTime(publicOnly)
-      const listed = []
-      for (const offer of offers) {
-        const prices = await store.listOneTimeAmounts(offer.id)
-        listed.push({
-          ...offer,
-          prices: prices.filter((price) => price.active && (!publicOnly || price.stripePriceId)).map((price) => ({ currency: price.currency, amountCents: price.amountCents, creditsGranted: price.creditsGranted })),
-        })
-      }
-      return listed
-    },
-    syncOneTimePrice: async (priceId: string) => {
-      const store = await this.use()
-      const stripe = this.requireStripe()
-      const offer = (await store.getOneTime(priceId)) ?? (await store.getOneTimeBySlug(priceId))
-      if (!offer) throw new PayvoraError('PRICE_NOT_FOUND')
-      const product = await stripe.ensureProduct({ name: offer.name, existingId: offer.stripeProductId })
-      for (const price of await store.listOneTimeAmounts(offer.id)) {
-        if (!price.active) continue
-        if (price.stripePriceId && price.syncedAmountCents === price.amountCents) {
-          if (price.currency === offer.currency) await store.markOneTimeStripe(offer.id, product.id, price.stripePriceId, price.amountCents)
-          continue
-        }
-        if (price.stripePriceId) await stripe.deactivatePrice(price.stripePriceId)
-        const created = await stripe.ensureOneTimePrice({ productId: product.id, unitAmount: price.amountCents, currency: price.currency, lookupKey: `once:${offer.id}:${price.currency}:${price.amountCents}` })
-        await store.markOneTimeAmountSynced(price.id, created.id, price.amountCents)
-        if (price.currency === offer.currency) await store.markOneTimeStripe(offer.id, product.id, created.id, price.amountCents)
-      }
-      return store.getOneTime(offer.id)
-    },
-    upsertPlanPrice: async (input: { planId: string; currency: string; interval: 'month' | 'year'; promotionalAmountCents: number; listAmountCents: number }) => {
-      const store = await this.use()
-      const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
-      if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
-      nonNegative(input.promotionalAmountCents)
-      nonNegative(input.listAmountCents)
-      await store.upsertPriceRow(plan.id, input.currency.toLowerCase(), input.interval, input.promotionalAmountCents, input.listAmountCents)
-      return (await store.listPrices(plan.id)).find((price) => price.currency === input.currency.toLowerCase() && price.interval === input.interval)
-    },
-    listPlanPrices: async (planId: string) => {
-      const store = await this.use()
-      const plan = (await store.getPlan(planId)) ?? (await store.getPlanBySlug(planId))
-      if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
-      return store.listPrices(plan.id)
-    },
-    upsertPlanTopUp: async (input: { planId: string; currency: string; amountCents: number; credits?: number }) => {
-      const store = await this.use()
-      const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
-      if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
-      positive(input.amountCents)
-      return store.upsertPlanTopUp(plan.id, input.currency.toLowerCase(), input.amountCents, input.credits ?? plan.topUpPackCredits)
-    },
-    upsertCreditPackagePrice: async (input: { packageId: string; currency: string; amountCents: number }) => {
-      const store = await this.use()
-      const pack = (await store.getPackage(input.packageId)) ?? (await store.getPackageBySlug(input.packageId))
-      if (!pack) throw new PayvoraError('PACKAGE_NOT_FOUND')
-      positive(input.amountCents)
-      const row = await store.upsertPackagePrice(pack.id, input.currency.toLowerCase(), input.amountCents)
-      if (row.currency === pack.currency) {
-        await store.upsertPackage({ ...pack, amountCents: input.amountCents, currency: pack.currency })
-      }
-      return row
-    },
-    listCreditPackagePrices: async (packageId: string) => {
-      const store = await this.use()
-      const pack = (await store.getPackage(packageId)) ?? (await store.getPackageBySlug(packageId))
-      if (!pack) throw new PayvoraError('PACKAGE_NOT_FOUND')
-      return store.listPackagePrices(pack.id)
-    },
-    upsertOneTimeCurrency: async (input: { offerId: string; currency: string; amountCents: number; creditsGranted?: number }) => {
-      const store = await this.use()
-      const offer = (await store.getOneTime(input.offerId)) ?? (await store.getOneTimeBySlug(input.offerId))
-      if (!offer) throw new PayvoraError('PRICE_NOT_FOUND')
-      positive(input.amountCents)
-      nonNegative(input.creditsGranted ?? offer.creditsGranted)
-      return store.upsertOneTimeAmount(offer.id, input.currency.toLowerCase(), input.amountCents, input.creditsGranted ?? offer.creditsGranted)
-    },
-    syncAll: async () => {
-      const store = await this.use()
-      const plans = []
-      for (const plan of await store.listPlans()) {
-        if (plan.isActive) plans.push((await this.catalog.syncPlan(plan.id))?.id)
-      }
-      const packages = []
-      for (const pack of await store.listPackages()) {
-        if (pack.isActive) packages.push((await this.catalog.syncCreditPackage(pack.id))?.id)
-      }
-      const oneTime = []
-      for (const offer of await store.listOneTime(false)) {
-        if (offer.isActive) oneTime.push((await this.catalog.syncOneTimePrice(offer.id))?.id)
-      }
-      return { plans, packages, oneTime }
-    },
-    deactivatePlan: async (planId: string) => this.deactivateCatalog('plan', planId),
-    deactivateCreditPackage: async (packageId: string) => this.deactivateCatalog('package', packageId),
-    deactivateOneTime: async (offerId: string) => this.deactivateCatalog('one_time', offerId),
-  }
+  catalog = createCatalog(this as unknown as ModuleHost)
 
-  accounts = {
-    ensure: async (accountId: string, userId?: string) => (await this.use()).ensureAccount(accountId, userId),
-    get: async (accountId: string) => this.billingView(accountId),
-    updateSettings: async (input: { accountId: string; autoPurchaseExtraCredits: boolean }) => {
-      const store = await this.use()
-      const account = await store.getAccount(input.accountId)
-      if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
-      if (input.autoPurchaseExtraCredits && account.cancelAtPeriodEnd) throw new PayvoraError('AUTO_TOP_UP_NOT_ALLOWED')
-      await store.updateAccount(account.accountId, { autoPurchaseExtraCredits: input.autoPurchaseExtraCredits })
-      return store.getAccount(account.accountId)
-    },
-  }
+  accounts = createAccounts(this as unknown as ModuleHost)
 
-  credits = {
-    grant: async (input: { accountId: string; amount: number; reason: string; idempotencyKey: string; kind?: string; metadata?: Record<string, unknown> }) => this.mutateCredits({ ...input, direction: 'credit', kind: input.kind ?? 'grant' }),
-    tryDebit: async (input: { accountId: string; amount: number; reason: string; idempotencyKey: string }) => this.mutateCredits({ ...input, direction: 'debit', kind: 'debit' }),
-    refund: async (input: { accountId: string; amount: number; reason: string; idempotencyKey: string }) => this.mutateCredits({ ...input, direction: 'credit', kind: 'refund' }),
-    tryDebitWithAutoTopUp: async (input: { accountId: string; amount: number; reason: string; idempotencyKey: string }) => {
-      const store = await this.use()
-      return withLock(`credits:${input.accountId}`, async () => {
-        const existing = await store.getLedger(input.idempotencyKey)
-        if (existing) return ledgerResult(existing, true)
-        const account = await store.getAccount(input.accountId)
-        if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
-        if (account.creditsBalance >= input.amount) return this.mutateCredits({ ...input, direction: 'debit', kind: 'debit' })
-        if (!account.autoPurchaseExtraCredits) throw new PayvoraError('INSUFFICIENT_CREDITS_RECOVERABLE', { reasonCode: 'TOP_UP_DISABLED' })
-        if (account.cancelAtPeriodEnd) throw new PayvoraError('INSUFFICIENT_CREDITS_RECOVERABLE', { reasonCode: 'AUTO_TOP_UP_NOT_ALLOWED' })
-        if (!account.planId) throw new PayvoraError('INSUFFICIENT_CREDITS_RECOVERABLE', { reasonCode: 'TOP_UP_NOT_CONFIGURED' })
-        const plan = await store.getPlan(account.planId)
-        if (!plan?.stripeTopUpPriceId || !plan.topUpPackAmountCents || !account.stripeCustomerId) {
-          throw new PayvoraError('INSUFFICIENT_CREDITS_RECOVERABLE', { reasonCode: 'TOP_UP_NOT_CONFIGURED' })
-        }
-        const shortfall = input.amount - account.creditsBalance
-        const packs = Math.ceil(shortfall / plan.topUpPackCredits)
-        const stripe = this.requireStripe()
-        const paid = await stripe.payOffSession({
-          customerId: account.stripeCustomerId,
-          priceId: plan.stripeTopUpPriceId,
-          quantity: packs,
-          metadata: { accountId: account.accountId, kind: 'auto_top_up' },
-          idempotencyKey: `topup:${input.idempotencyKey}`,
-        })
-        if (paid.status !== 'paid') throw new PayvoraError('INSUFFICIENT_CREDITS_RECOVERABLE', { reasonCode: 'TOP_UP_FAILED' })
-        await this.mutateCredits({
-          accountId: account.accountId,
-          amount: packs * plan.topUpPackCredits,
-          reason: 'auto_top_up',
-          idempotencyKey: `topup-grant:${input.idempotencyKey}`,
-          direction: 'credit',
-          kind: 'topup',
-          metadata: { invoiceId: paid.invoiceId, packs },
-        })
-        await store.insertPayment({ accountId: account.accountId, type: 'auto_top_up', amountCents: paid.amountCents, currency: plan.currency, providerObjectId: paid.invoiceId, planId: plan.id, channel: 'auto_top_up', metadata: { packs } })
-        await store.audit({ accountId: account.accountId, action: 'auto_top_up_granted', payload: { packs, invoiceId: paid.invoiceId } })
-        return this.mutateCredits({ ...input, direction: 'debit', kind: 'debit' })
-      })
-    },
-  }
+  credits = createCredits(this as unknown as ModuleHost)
 
   private async mutateCredits(input: { accountId: string; amount: number; reason: string; idempotencyKey: string; direction: 'credit' | 'debit'; kind: string; metadata?: Record<string, unknown> }): Promise<{ balanceAfter: number; amount: number; idempotencyKey: string; replayed: boolean; kind: string }> {
     const store = await this.use()
@@ -453,71 +161,7 @@ export class Payvora {
     })
   }
 
-  checkout = {
-    createSubscription: async (input: { accountId: string; planId: string; billingInterval: 'month' | 'year'; successUrl: string; cancelUrl: string; userId?: string; promotionCode?: string; idempotencyKey?: string; currency?: string }) => {
-      const store = await this.use()
-      if (!this.channelEnabled('checkout')) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'checkout' })
-      const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
-      if (!plan || !plan.isActive) throw new PayvoraError('PLAN_NOT_FOUND')
-      const price = await this.requireSyncedPlanPrice(plan, input.billingInterval, input.currency)
-      const discount = input.promotionCode ? await this.discounts.validate({ code: input.promotionCode, context: 'subscription', planId: plan.id, userId: input.userId }) : null
-      const account = await store.ensureAccount(input.accountId, input.userId)
-      const customerId = await this.ensureCustomer(account)
-      const stripe = this.requireStripe()
-      const idempotencyKey = input.idempotencyKey ?? createId('idem')
-      const metadata = { kind: 'subscription', accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval, userId: input.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '' }
-      const session = await stripe.createCheckoutSession({
-        mode: 'subscription',
-        customerId,
-        priceId: price.stripePriceId,
-        successUrl: input.successUrl,
-        cancelUrl: input.cancelUrl,
-        metadata,
-        subscriptionMetadata: { accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval },
-        promotionCodeId: discount?.stripePromotionCodeId ?? undefined,
-        idempotencyKey,
-      })
-      return { id: session.id, url: session.url }
-    },
-    createCreditPackage: async (input: { accountId: string; packageId: string; successUrl: string; cancelUrl: string; promotionCode?: string; idempotencyKey?: string; currency?: string }) => {
-      const store = await this.use()
-      const account = await this.requirePackEligible(input.accountId)
-      const pack = (await store.getPackage(input.packageId)) ?? (await store.getPackageBySlug(input.packageId))
-      if (!pack?.isActive) throw new PayvoraError('PACKAGE_NOT_FOUND')
-      const price = await this.requireSyncedPackagePrice(pack, input.currency)
-      const discount = input.promotionCode ? await this.discounts.validate({ code: input.promotionCode, context: 'credit_package', userId: account.userId ?? undefined }) : null
-      const customerId = await this.ensureCustomer(account)
-      const session = await this.requireStripe().createCheckoutSession({
-        mode: 'payment',
-        customerId,
-        priceId: price.stripePriceId,
-        successUrl: input.successUrl,
-        cancelUrl: input.cancelUrl,
-        metadata: { kind: 'credit_package', accountId: account.accountId, packageId: pack.id, userId: account.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '' },
-        promotionCodeId: discount?.stripePromotionCodeId ?? undefined,
-        idempotencyKey: input.idempotencyKey ?? createId('idem'),
-      })
-      return { id: session.id, url: session.url }
-    },
-    createOneTime: async (input: { accountId: string; priceId: string; successUrl: string; cancelUrl: string; idempotencyKey?: string; currency?: string }) => {
-      const store = await this.use()
-      const offer = (await store.getOneTime(input.priceId)) ?? (await store.getOneTimeBySlug(input.priceId))
-      if (!offer?.isActive) throw new PayvoraError('PRICE_NOT_FOUND')
-      const priced = await this.requireSyncedOneTimePrice(offer, input.currency)
-      const account = await store.ensureAccount(input.accountId)
-      const customerId = await this.ensureCustomer(account)
-      const session = await this.requireStripe().createCheckoutSession({
-        mode: 'payment',
-        customerId,
-        priceId: priced.stripePriceId,
-        successUrl: input.successUrl,
-        cancelUrl: input.cancelUrl,
-        metadata: { kind: 'one_time', accountId: account.accountId, oneTimePriceId: offer.id },
-        idempotencyKey: input.idempotencyKey ?? createId('idem'),
-      })
-      return { id: session.id, url: session.url }
-    },
-  }
+  checkout = createCheckout(this as unknown as ModuleHost)
 
   private async requireSyncedPlanPrice(plan: { id: string; currency: string }, interval: string, currency?: string) {
     const wanted = (currency ?? plan.currency).toLowerCase()
@@ -615,7 +259,7 @@ export class Payvora {
     if (input.kind !== 'credit_package' && input.kind !== 'subscription') throw new PayvoraError('PURCHASE_KIND_INVALID')
     if (!this.channelEnabled(input.channel)) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: input.channel })
     const accountId = input.accountId
-    return withLock(`purchase:${accountId}`, async () => {
+    return this.withLock(`purchase:${accountId}`, async () => {
       const store = await this.use()
       const existing = await store.findPurchaseByIdempotency(accountId, input.idempotencyKey)
       const open = await store.findOpenPurchase(accountId)
@@ -757,7 +401,8 @@ export class Payvora {
     if (purchase.kind === 'subscription') {
       const account = await (await this.use()).ensureAccount(input.accountId!, input.userId)
       const customerId = await this.ensureCustomer(account)
-      const subscription = await this.requireStripe().createSubscriptionFromCharge({ customerId, priceId: priced.stripePriceId, metadata: { accountId: account.accountId, planId: purchase.targetId, billingInterval: session.metadata.billingInterval } })
+      const trialEnd = paidPeriodEndUnix(session.metadata.billingInterval, this.config.now().getTime())
+      const subscription = await this.requireStripe().createSubscriptionFromCharge({ customerId, priceId: priced.stripePriceId, metadata: { accountId: account.accountId, planId: purchase.targetId, billingInterval: session.metadata.billingInterval }, trialEnd })
       session.customer = customerId
       session.subscription = subscription.id
       await this.activateSubscription(session)
@@ -860,35 +505,32 @@ export class Payvora {
 
   private async ensureCustomer(account: AccountRow): Promise<string> {
     if (account.stripeCustomerId) return account.stripeCustomerId
-    const customer = await this.requireStripe().createCustomer({ accountId: account.accountId })
+    const customer = await this.requireStripe().createCustomer({ accountId: account.accountId, email: account.email ?? undefined, name: account.name ?? undefined })
     await (await this.use()).updateAccount(account.accountId, { stripeCustomerId: customer.id })
     return customer.id
   }
 
-  webhooks = {
-    handleRaw: async (rawBody: string, signature: string) => {
-      if (!this.config.stripe.webhookSecret) throw new PayvoraError('WEBHOOK_SECRET_MISSING')
-      verifyStripeSignature(this.config.stripe.webhookSecret, rawBody, signature, 300, this.config.now().getTime())
-      return this.webhooks.handleEvent(parseStripeEvent(rawBody))
-    },
-    handleEvent: async (event: StripeEvent) => {
-      const store = await this.use()
-      const fresh = await store.beginWebhook(event.id, event.type, event)
-      if (!fresh) return { duplicate: true }
-      await store.audit({ accountId: event.data.object?.metadata?.accountId ?? null, action: 'webhook_received', payload: { eventId: event.id, type: event.type } })
-      if (event.type === 'checkout.session.completed') await this.onCheckoutCompleted(event.data.object)
-      if (event.type === 'invoice.paid') await this.onInvoicePaid(event.data.object)
-      if (event.type === 'invoice.payment_failed') {
-        await store.audit({ accountId: event.data.object?.metadata?.accountId ?? null, action: 'invoice_payment_failed', payload: { invoiceId: event.data.object?.id ?? null } })
+  private async syncCustomer(input: { accountId: string; email?: string; name?: string; metadata?: Record<string, string> }, transfer: boolean) {
+    const store = await this.use()
+    const account = await store.getAccount(input.accountId)
+    if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
+    if (account.stripeCustomerId && (input.email !== undefined || input.name !== undefined)) {
+      const stripe = this.requireStripe()
+      if (transfer) {
+        const active = await stripe.listActiveSubscriptions(account.stripeCustomerId)
+        if (active.length > 1) throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', {}, 'Customer has more than one active Stripe subscription')
       }
-      if (event.type === 'customer.subscription.updated') await this.onSubscriptionUpdated(event.data.object)
-      if (event.type === 'customer.subscription.deleted') await this.onSubscriptionDeleted(event.data.object, event.id)
-      if (event.type.startsWith('payment_intent.')) await this.onPaymentIntent(event)
-      if (event.type.startsWith('charge.dispute.')) await this.onDispute(event)
-      await store.finishWebhook(event.id)
-      return { duplicate: false }
-    },
+      await stripe.updateCustomer({ customerId: account.stripeCustomerId, email: input.email, name: input.name })
+    }
+    const patch: Partial<AccountRow> = {}
+    if (input.email !== undefined) patch.email = input.email
+    if (input.name !== undefined) patch.name = input.name
+    if (input.metadata !== undefined) patch.metadata = input.metadata
+    if (Object.keys(patch).length) await store.updateAccount(account.accountId, patch)
+    return this.billingView(account.accountId)
   }
+
+  webhooks = createWebhooks(this as unknown as ModuleHost)
 
   private async onCheckoutCompleted(session: Record<string, any>): Promise<void> {
     const kind = session.metadata?.kind
@@ -908,7 +550,8 @@ export class Payvora {
     let periodEnd: string | null = null
     if (session.subscription) {
       const subscription = await this.requireStripe().retrieveSubscription(session.subscription)
-      periodEnd = new Date(subscription.current_period_end * 1000).toISOString()
+      const period = subscriptionPeriodEndUnix(subscription)
+      periodEnd = period ? new Date(period * 1000).toISOString() : null
     }
     await store.ensureAccount(accountId, session.metadata.userId || undefined)
     await store.updateAccount(accountId, {
@@ -995,11 +638,12 @@ export class Payvora {
     if (!accountId || !plan) return
     const interval = subscription.metadata.billingInterval === 'year' ? 'year' : 'month'
     const credits = interval === 'year' ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
+    const period = subscriptionPeriodEndUnix(subscription)
     await (await this.use()).updateAccount(accountId, {
       planId: plan.id,
       billingInterval: interval,
       status: subscription.status === 'active' ? 'active' : subscription.status,
-      currentPeriodEnd: new Date(subscription.current_period_end * 1000).toISOString(),
+      currentPeriodEnd: period ? new Date(period * 1000).toISOString() : null,
       stripeSubscriptionId: subscription.id,
     })
     if (credits > 0) {
@@ -1016,10 +660,11 @@ export class Payvora {
     const account = await store.getAccount(accountId)
     if (!account) return
     const cancel = Boolean(subscription.cancel_at_period_end)
+    const period = subscriptionPeriodEndUnix(subscription)
     const patch: Partial<AccountRow> = {
       cancelAtPeriodEnd: cancel,
       status: subscription.status ?? account.status,
-      currentPeriodEnd: subscription.current_period_end ? new Date(subscription.current_period_end * 1000).toISOString() : account.currentPeriodEnd,
+      currentPeriodEnd: period ? new Date(period * 1000).toISOString() : account.currentPeriodEnd,
     }
     if (cancel) patch.autoPurchaseExtraCredits = false
     if (!cancel && account.cancelAtPeriodEnd) patch.autoPurchaseExtraCredits = true
@@ -1039,188 +684,13 @@ export class Payvora {
     await store.audit({ accountId, action: 'subscription_ended_credits_zeroed', payload: { subscriptionId: subscription.id } })
   }
 
-  discounts = {
-    upsert: async (input: { code: string; kind: 'percent' | 'fixed_amount'; usageMode?: 'single_global' | 'once_per_user'; percentOff?: number; amountOffCents?: number; currency?: string; expiresAt?: string | null; maxRedemptions?: number | null; appliesToSubscription?: boolean; appliesToCreditPackage?: boolean; restrictedPlanId?: string | null; isActive?: boolean }) => {
-      const store = await this.use()
-      if (input.kind === 'percent' && (!input.percentOff || input.percentOff < 1 || input.percentOff > 100)) throw new PayvoraError('INVALID_INPUT', { field: 'percentOff' })
-      if (input.kind === 'fixed_amount' && (!input.amountOffCents || !input.currency)) throw new PayvoraError('INVALID_INPUT', { field: 'amountOffCents' })
-      return store.upsertDiscount({ ...input, code: input.code.trim(), usageMode: input.usageMode ?? 'once_per_user' })
-    },
-    list: async () => (await this.use()).listDiscounts(),
-    sync: async (discountId: string) => {
-      const store = await this.use()
-      const stripe = this.requireStripe()
-      const discount = await store.getDiscount(discountId)
-      if (!discount) throw new PayvoraError('DISCOUNT_NOT_FOUND')
-      if (!discount.stripeCouponId) {
-        const coupon = await stripe.createCoupon({ percentOff: discount.percentOff ?? undefined, amountOffCents: discount.amountOffCents ?? undefined, currency: discount.currency ?? undefined, duration: 'once' })
-        const promo = await stripe.createPromotionCode({ couponId: coupon.id, code: discount.code })
-        await store.markDiscountStripe(discount.id, coupon.id, promo.id)
-      }
-      return store.getDiscount(discount.id)
-    },
-    deactivate: async (discountId: string) => {
-      const store = await this.use()
-      const discount = await store.getDiscount(discountId)
-      if (!discount) throw new PayvoraError('DISCOUNT_NOT_FOUND')
-      if (discount.stripePromotionCodeId && this.stripe) await this.stripe.deactivatePromotionCode(discount.stripePromotionCodeId)
-      await store.deactivateDiscount(discount.id)
-      return store.getDiscount(discount.id)
-    },
-    validate: async (input: { code: string; context: 'subscription' | 'credit_package'; planId?: string; userId?: string }) => {
-      const store = await this.use()
-      const discount = await store.getDiscountByCode(input.code.trim())
-      if (!discount) throw new PayvoraError('DISCOUNT_NOT_FOUND')
-      if (!discount.isActive) throw new PayvoraError('DISCOUNT_INACTIVE')
-      if (discount.expiresAt && Date.parse(discount.expiresAt) < this.config.now().getTime()) throw new PayvoraError('DISCOUNT_EXPIRED')
-      if (input.context === 'subscription' && !discount.appliesToSubscription) throw new PayvoraError('DISCOUNT_CODE_NOT_APPLICABLE')
-      if (input.context === 'credit_package' && !discount.appliesToCreditPackage) throw new PayvoraError('DISCOUNT_CODE_NOT_APPLICABLE')
-      if (input.context === 'subscription' && discount.restrictedPlanId && discount.restrictedPlanId !== input.planId) throw new PayvoraError('DISCOUNT_CODE_NOT_APPLICABLE')
-      if (discount.usageMode === 'single_global' && (await store.redemptionCount(discount.id)) > 0) throw new PayvoraError('DISCOUNT_ALREADY_USED')
-      if (discount.usageMode === 'once_per_user') {
-        if (!input.userId) throw new PayvoraError('INVALID_INPUT', { field: 'userId' }, 'once_per_user discounts require userId')
-        if ((await store.redemptionCount(discount.id, input.userId)) > 0) throw new PayvoraError('DISCOUNT_ALREADY_USED')
-      }
-      if (discount.maxRedemptions != null && (await store.redemptionCount(discount.id)) >= discount.maxRedemptions) throw new PayvoraError('DISCOUNT_ALREADY_USED')
-      return discount
-    },
-    listRedemptions: async (discountId: string, query?: { q?: string; cursor?: string; limit?: number }) => (await this.use()).listRedemptions(discountId, query),
-  }
+  discounts = createDiscounts(this as unknown as ModuleHost)
 
-  portal = {
-    createSession: async (input: { accountId: string; returnUrl: string }) => {
-      const account = await (await this.use()).getAccount(input.accountId)
-      if (!account?.stripeCustomerId) throw new PayvoraError('ACCOUNT_NOT_FOUND', {}, 'Stripe customer is missing')
-      return this.requireStripe().createPortalSession({ customerId: account.stripeCustomerId, returnUrl: input.returnUrl })
-    },
-  }
+  portal = createPortal(this as unknown as ModuleHost)
 
-  subscriptions = {
-    change: async (input: { accountId: string; planId: string; billingInterval: 'month' | 'year'; intent: 'upgrade' | 'downgrade'; successUrl?: string; cancelUrl?: string; userId?: string }) => {
-      const store = await this.use()
-      const account = await store.getAccount(input.accountId)
-      const plan = await store.getPlan(input.planId)
-      if (!plan || !plan.isActive) throw new PayvoraError('PLAN_NOT_FOUND')
-      if (!account?.stripeSubscriptionId) {
-        if (!input.successUrl || !input.cancelUrl) throw new PayvoraError('INVALID_INPUT', { field: 'successUrl' })
-        const session = await this.checkout.createSubscription({
-          accountId: input.accountId,
-          planId: plan.id,
-          billingInterval: input.billingInterval,
-          successUrl: input.successUrl,
-          cancelUrl: input.cancelUrl,
-          userId: input.userId,
-        })
-        return { kind: 'checkout' as const, url: session.url, id: session.id }
-      }
-      const current = account.planId ? await store.getPlan(account.planId) : null
-      if (current) {
-        const higher = plan.displayOrder > current.displayOrder
-        const lower = plan.displayOrder < current.displayOrder
-        if (input.intent === 'upgrade' && !higher) throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', { displayOrder: plan.displayOrder, current: current.displayOrder })
-        if (input.intent === 'downgrade' && !lower) throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', { displayOrder: plan.displayOrder, current: current.displayOrder })
-      }
-      const stripe = this.requireStripe()
-      if (input.intent === 'downgrade') {
-        const currentPrices = current ? await store.listPrices(current.id) : []
-        const currentPrice = currentPrices.find((item) => item.interval === (account.billingInterval ?? input.billingInterval) && item.currency === current?.currency && item.stripePriceId)
-        const nextPrice = (await store.listPrices(plan.id)).find((item) => item.interval === input.billingInterval && item.currency === plan.currency && item.stripePriceId)
-        if (!currentPrice?.stripePriceId || !nextPrice?.stripePriceId) throw new PayvoraError('PRICE_NOT_FOUND')
-        const subscription = await stripe.retrieveSubscription(account.stripeSubscriptionId)
-        if (account.stripeScheduleId) await stripe.releaseSubscriptionSchedule(account.stripeScheduleId)
-        const schedule = await stripe.createSubscriptionSchedule({
-          subscriptionId: account.stripeSubscriptionId,
-          currentPriceId: currentPrice.stripePriceId,
-          nextPriceId: nextPrice.stripePriceId,
-          currentPeriodEnd: subscription.current_period_end,
-        })
-        await store.updateAccount(account.accountId, { pendingDowngradePlanId: plan.id, pendingDowngradeInterval: input.billingInterval, stripeScheduleId: schedule.id })
-        await store.audit({ accountId: account.accountId, action: 'downgrade_scheduled', payload: { planId: plan.id, planName: plan.name, interval: input.billingInterval, scheduleId: schedule.id } })
-        return { kind: 'scheduled' as const, account: await this.billingView(account.accountId) }
-      }
-      if (account.stripeScheduleId) {
-        await stripe.releaseSubscriptionSchedule(account.stripeScheduleId)
-        await store.updateAccount(account.accountId, { pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
-      }
-      const price = (await store.listPrices(plan.id)).find((item) => item.interval === input.billingInterval && item.currency === plan.currency && item.stripePriceId)
-      if (!price?.stripePriceId) throw new PayvoraError('PRICE_NOT_FOUND')
-      const updated = await stripe.updateSubscription({
-        subscriptionId: account.stripeSubscriptionId,
-        priceId: price.stripePriceId,
-        billingCycleAnchor: 'now',
-        prorationBehavior: 'none',
-        metadata: { accountId: account.accountId, planId: plan.id, billingInterval: input.billingInterval },
-        creditGrant: 'full',
-      })
-      if (updated.invoiceEvent) await this.webhooks.handleEvent(updated.invoiceEvent)
-      return { kind: 'applied' as const, account: await this.billingView(account.accountId) }
-    },
-    cancelScheduledDowngrade: async (accountId: string) => {
-      const store = await this.use()
-      const account = await store.getAccount(accountId)
-      if (!account?.pendingDowngradePlanId && !account?.stripeScheduleId) throw new PayvoraError('NO_SCHEDULED_DOWNGRADE')
-      if (account.stripeScheduleId) await this.requireStripe().releaseSubscriptionSchedule(account.stripeScheduleId)
-      await store.updateAccount(accountId, { pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
-      await store.audit({ accountId, action: 'downgrade_canceled', payload: {} })
-      return this.billingView(accountId)
-    },
-    applyDueDowngrades: async () => {
-      const store = await this.use()
-      const due = await store.listAccountsDueDowngrade(nowIso(this.config.now()))
-      const applied: string[] = []
-      for (const account of due) {
-        if (!account.pendingDowngradePlanId || !account.stripeSubscriptionId) continue
-        const plan = await store.getPlan(account.pendingDowngradePlanId)
-        if (!plan) continue
-        const interval = account.pendingDowngradeInterval === 'year' ? 'year' : 'month'
-        const price = (await store.listPrices(plan.id)).find((item) => item.interval === interval && item.currency === plan.currency && item.stripePriceId)
-        if (price?.stripePriceId) {
-          await this.requireStripe().updateSubscription({
-            subscriptionId: account.stripeSubscriptionId,
-            priceId: price.stripePriceId,
-            prorationBehavior: 'none',
-            metadata: { accountId: account.accountId, planId: plan.id, billingInterval: interval },
-            creditGrant: 'none',
-          })
-        }
-        if (account.stripeScheduleId) {
-          try {
-            await this.requireStripe().releaseSubscriptionSchedule(account.stripeScheduleId)
-          } catch {
-            // Schedule may already have released at period end.
-          }
-        }
-        await store.updateAccount(account.accountId, { planId: plan.id, billingInterval: interval, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
-        await store.audit({ accountId: account.accountId, action: 'downgrade_applied', payload: { planId: plan.id } })
-        applied.push(account.accountId)
-      }
-      return { applied }
-    },
-  }
+  subscriptions = createSubscriptions(this as unknown as ModuleHost)
 
-  admin = {
-    listAccounts: async (query?: { q?: string; cursor?: string; limit?: number }) => (await this.use()).listAccounts(query),
-    listPayments: async (accountIdOrQuery?: string | { accountId?: string; q?: string; cursor?: string; limit?: number; planId?: string; packageId?: string; oneTimePriceId?: string; type?: string; from?: string; to?: string }) => {
-      const query = typeof accountIdOrQuery === 'string' ? { accountId: accountIdOrQuery } : accountIdOrQuery
-      return (await this.use()).listPayments(query)
-    },
-    listAudit: async (accountIdOrQuery?: string | { accountId?: string; q?: string; cursor?: string; limit?: number }) => {
-      const query = typeof accountIdOrQuery === 'string' ? { accountId: accountIdOrQuery } : accountIdOrQuery
-      return (await this.use()).listAudit(query)
-    },
-    refund: async (input: { orderId?: string; purchaseId?: string; amountMinor?: number; reason?: string }) => {
-      if (input.orderId) return this.refundOrder({ orderId: input.orderId, amountMinor: input.amountMinor, reason: input.reason, actor: 'admin' })
-      if (input.purchaseId) return this.refundPurchase({ purchaseId: input.purchaseId, amountMinor: input.amountMinor, reason: input.reason })
-      throw new PayvoraError('INVALID_INPUT', { field: 'orderId' })
-    },
-    grantCredits: async (input: { accountId: string; amount: number; reason: string; idempotencyKey: string }) => {
-      const result = await this.credits.grant({ ...input, kind: 'admin_grant' })
-      if (!result.replayed) {
-        await (await this.use()).audit({ accountId: input.accountId, actorType: 'admin', action: 'admin_credit_grant', payload: { amount: input.amount, reason: input.reason, idempotencyKey: input.idempotencyKey } })
-      }
-      return result
-    },
-  }
+  admin = createAdmin(this as unknown as ModuleHost)
 
   async registerService(definition: ServiceDefinition): Promise<void> {
     this.handlers.set(definition.id, definition)
@@ -1244,204 +714,33 @@ export class Payvora {
     get: async (id: string) => (await this.use()).getService(id),
   }
 
-  quotes = {
-    create: async (input: { serviceId?: string; oneTimePriceId?: string; input?: Record<string, unknown>; maxTotalMinor?: number; currency?: string; accountId?: string }) => {
-      const hasService = Boolean(input.serviceId)
-      const hasOffer = Boolean(input.oneTimePriceId)
-      if (hasService === hasOffer) throw new PayvoraError('INVALID_INPUT', { field: 'serviceId' }, 'Provide serviceId or oneTimePriceId')
-      if (hasOffer) return this.createCatalogQuote(input)
-      const store = await this.use()
-      const service = await store.getService(input.serviceId!)
-      const handler = this.handlers.get(input.serviceId!)
-      if (!service || !handler) throw new PayvoraError('SERVICE_NOT_FOUND')
-      validateInput(service.inputSchema, input.input ?? {})
-      let subtotal = 0
-      let tax = 0
-      let currency = this.config.currency
-      if (handler.pricing.type === 'fixed') {
-        subtotal = handler.pricing.amountMinor
-        currency = handler.pricing.currency
-      } else {
-        let quoted: { amountMinor: number; taxMinor?: number }
-        try {
-          quoted = await handler.pricing.quote(input.input ?? {})
-        } catch (error) {
-          if (isPayvoraError(error)) throw error
-          throw new PayvoraError('INVALID_INPUT', {}, error instanceof Error ? error.message : 'Quote failed')
-        }
-        subtotal = quoted.amountMinor
-        tax = quoted.taxMinor ?? 0
-        currency = handler.pricing.currency
-      }
-      positive(subtotal)
-      nonNegative(tax)
-      const total = subtotal + tax
-      if (input.maxTotalMinor !== undefined && total > input.maxTotalMinor) throw new PayvoraError('BUDGET_EXCEEDED', { total, maxTotalMinor: input.maxTotalMinor })
-      const id = createId('qt')
-      const expiresAt = new Date(this.config.now().getTime() + this.config.quoteTtlSeconds * 1000).toISOString()
-      await store.insertQuote({ id, serviceId: service.id, serviceVersion: service.version, input: input.input ?? {}, inputDigest: sha256(canonicalJson(input.input ?? {})), subtotal, tax, total, currency, expiresAt, quoteKind: 'service' })
-      return { id, serviceId: service.id, serviceVersion: service.version, amountSubtotalMinor: subtotal, taxMinor: tax, amountTotalMinor: total, currency, expiresAt, paymentChannels: this.config.stripe.channels }
-    },
-  }
+  quotes = createQuotes(this as unknown as ModuleHost)
 
-  orders = {
-    create: async (input: { quoteId: string; idempotencyKey: string }) => {
-      const store = await this.use()
-      const digest = sha256(canonicalJson({ quoteId: input.quoteId }))
-      const existing = await store.getIdempotency('order', input.idempotencyKey)
-      if (existing) {
-        if (existing.digest !== digest) throw new PayvoraError('IDEMPOTENCY_CONFLICT')
-        return existing.response
-      }
-      const quote = await store.getQuote(input.quoteId)
-      if (!quote) throw new PayvoraError('QUOTE_NOT_FOUND')
-      if (quote.consumedByOrderId) throw new PayvoraError('QUOTE_CONSUMED')
-      if (Date.parse(quote.expiresAt) <= this.config.now().getTime()) throw new PayvoraError('QUOTE_EXPIRED')
-      const id = createId('ord')
-      const accessToken = createSecret('oat')
-      const response = { orderId: id, paymentStatus: 'unpaid' as const, fulfillmentStatus: 'not_started' as const, totalMinor: quote.total, currency: quote.currency, accessTokenReturned: false }
-      await store.transaction(async () => {
-        const current = await store.getQuote(input.quoteId)
-        if (!current) throw new PayvoraError('QUOTE_NOT_FOUND')
-        if (current.consumedByOrderId) throw new PayvoraError('QUOTE_CONSUMED')
-        if (Date.parse(current.expiresAt) <= this.config.now().getTime()) throw new PayvoraError('QUOTE_EXPIRED')
-        response.totalMinor = current.total
-        response.currency = current.currency
-        const consumed = await store.consumeQuote(current.id, id)
-        if (!consumed) throw new PayvoraError('QUOTE_CONSUMED')
-        await store.insertOrder({ id, quoteId: current.id, accessTokenHash: sha256(accessToken), idempotencyKey: input.idempotencyKey, total: current.total, currency: current.currency })
-        await store.insertPurchase({ kind: current.oneTimePriceId ? 'one_time_catalog' : 'guest_order', orderId: id, accountId: current.accountId, targetId: current.oneTimePriceId ?? current.serviceId, amountMinor: current.total, currency: current.currency, state: 'attempting', idempotencyKey: input.idempotencyKey })
-        await store.putIdempotency('order', input.idempotencyKey, digest, 201, response)
-      })
-      return { ...response, accessToken, accessTokenReturned: true }
-    },
-    get: async (input: { orderId: string; accessToken: string }) => this.authorizedOrder(input.orderId, input.accessToken),
-    payCheckout: async (input: { orderId: string; accessToken: string; successUrl: string; cancelUrl: string; idempotencyKey: string }) => {
-      if (!this.channelEnabled('checkout')) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'checkout' })
-      const order = await this.authorizedOrder(input.orderId, input.accessToken)
-      if (order.paymentStatus === 'canceled') throw new PayvoraError('ORDER_NOT_CANCELABLE')
-      if (order.paymentStatus === 'paid') return { alreadyPaid: true, orderId: order.id }
-      const attempt = await this.reserveAttempt(order, 'checkout', input.idempotencyKey)
-      if (attempt.checkoutSessionId) return { sessionId: attempt.checkoutSessionId, url: attempt.checkoutUrl, orderId: order.id }
-      const customer = await this.requireStripe().createCustomer({ accountId: `order:${order.id}` })
-      const oneTime = await this.ensureOrderPrice(order)
-      const session = await this.requireStripe().createCheckoutSession({
-        mode: 'payment',
-        customerId: customer.id,
-        priceId: oneTime,
-        successUrl: input.successUrl,
-        cancelUrl: input.cancelUrl,
-        metadata: { kind: 'order', orderId: order.id, attemptId: attempt.id },
-        idempotencyKey: input.idempotencyKey,
-      })
-      await (await this.use()).updateAttempt(attempt.id, { checkoutSessionId: session.id, checkoutUrl: session.url })
-      return { sessionId: session.id, url: session.url, orderId: order.id }
-    },
-    paySpt: async (input: { orderId: string; accessToken: string; sharedPaymentToken: string; idempotencyKey: string }) => {
-      if (!this.channelEnabled('spt')) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'spt' })
-      if (!input.sharedPaymentToken) throw new PayvoraError('INVALID_INPUT', { field: 'sharedPaymentToken' })
-      const order = await this.authorizedOrder(input.orderId, input.accessToken)
-      if (order.paymentStatus === 'canceled') throw new PayvoraError('ORDER_NOT_CANCELABLE')
-      if (order.paymentStatus === 'paid') return this.publicOrder(order)
-      return withLock(`order:${order.id}`, async () => {
-        const current = await this.authorizedOrder(input.orderId, input.accessToken)
-        if (current.paymentStatus === 'paid') return this.publicOrder(current)
-        const attempt = await this.reserveAttempt(current, 'spt', input.idempotencyKey)
-        const intent = await this.confirmMachineCharge(attempt, {
-          token: input.sharedPaymentToken,
-          amount: current.totalMinor,
-          currency: current.currency,
-          idempotencyKey: attempt.paymentIntentId ? attempt.idempotencyKey : input.idempotencyKey,
-          metadata: { orderId: current.id },
-        })
-        await this.settleMachineCharge(current.id, attempt, intent, 'spt')
-        return this.publicOrder(await this.authorizedOrder(current.id, input.accessToken))
-      })
-    },
-    payMpp: async (input: { orderId: string; accessToken: string; paymentCredential?: string; challengeId?: string }) => {
-      if (!this.channelEnabled('mpp')) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'mpp' })
-      const profileId = this.config.stripe.businessProfileId
-      if (!profileId) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'mpp', reason: 'profile' })
-      const order = await this.authorizedOrder(input.orderId, input.accessToken)
-      if (order.paymentStatus === 'canceled') throw new PayvoraError('ORDER_NOT_CANCELABLE')
-      if (order.paymentStatus === 'paid') return this.paidMpp(order, input.challengeId)
-      return withLock(`order:${order.id}`, async () => {
-        const current = await this.authorizedOrder(input.orderId, input.accessToken)
-        if (current.paymentStatus === 'paid') return this.paidMpp(current, input.challengeId)
-        const reserved = await this.reserveAttempt(current, 'mpp', `mpp:${current.id}`)
-        const store = await this.use()
-        const challenge = await this.resolveMppChallenge(store, current, input).catch(async (error: unknown) => {
-          if (isPayvoraError(error) && error.code === 'CHALLENGE_NOT_FOUND') await this.releaseUnusedAttempt(current.id, reserved)
-          throw error
-        })
-        if (!input.paymentCredential) {
-          return { status: 402 as const, challengeId: challenge.id, amountMinor: challenge.amount, currency: challenge.currency, expiresAt: challenge.expiresAt, profileId, method: 'stripe' as const, intent: 'charge' as const }
-        }
-        if (challenge.receipt) return { status: 200 as const, order: this.publicOrder(current), receipt: challenge.receipt }
-        const attempt = await this.reserveAttempt(current, 'mpp', `mpp:${current.id}`)
-        const intent = await this.confirmMachineCharge(attempt, {
-          token: input.paymentCredential,
-          amount: challenge.amount,
-          currency: challenge.currency,
-          idempotencyKey: `mpp:${challenge.id}`,
-          metadata: { orderId: current.id, challengeId: challenge.id, profileId },
-        }, current.id)
-        await this.settleMachineCharge(current.id, attempt, intent, 'mpp')
-        const receipt = { challengeId: challenge.id, paymentIntentId: intent.id, amountMinor: intent.amount, currency: intent.currency }
-        await store.updateChallenge(challenge.id, { state: 'paid', receipt })
-        return { status: 200 as const, order: this.publicOrder(await this.authorizedOrder(current.id, input.accessToken)), receipt }
-      })
-    },
-    requestRefund: async (input: { orderId: string; accessToken: string; reason?: string; amountMinor?: number }) => {
-      await this.authorizedOrder(input.orderId, input.accessToken)
-      return this.refundOrder({ orderId: input.orderId, reason: input.reason, amountMinor: input.amountMinor })
-    },
-    cancel: async (input: { orderId: string; accessToken: string }) => {
-      const order = await this.authorizedOrder(input.orderId, input.accessToken)
-      if (['paid', 'partially_refunded', 'refunded', 'canceled'].includes(order.paymentStatus)) throw new PayvoraError('ORDER_NOT_CANCELABLE')
-      const store = await this.use()
-      const attempts = await store.listAttempts(order.id)
-      if (attempts.some((attempt) => attempt.state === 'processing' || attempt.state === 'paid')) throw new PayvoraError('ORDER_NOT_CANCELABLE')
-      for (const attempt of attempts) {
-        if (attempt.state !== 'attempting') continue
-        if (attempt.checkoutSessionId && this.stripe) {
-          try {
-            await this.stripe.expireCheckoutSession(attempt.checkoutSessionId)
-          } catch {
-            // The session may already be expired.
-          }
-        }
-        await store.updateAttempt(attempt.id, { state: 'canceled' })
-      }
-      await store.updateOrder(order.id, { paymentStatus: 'canceled', orderStatus: 'closed' })
-      const purchase = await store.findPurchaseByOrder(order.id)
-      if (purchase && purchase.state !== 'paid') await store.updatePurchase(purchase.id, { state: 'canceled' })
-      return this.publicOrder(await store.getOrder(order.id))
-    },
-    receipt: async (input: { orderId: string; accessToken: string }) => {
-      const order = await this.authorizedOrder(input.orderId, input.accessToken)
-      const attempts = await (await this.use()).listAttempts(order.id)
-      const paid = attempts.find((attempt) => attempt.state === 'paid') ?? attempts.find((attempt) => attempt.paymentIntentId) ?? attempts.at(-1)
-      return {
-        orderId: order.id,
-        amountMinor: order.totalMinor,
-        refundedMinor: order.refundedMinor,
-        currency: order.currency,
-        channel: paid?.channel ?? null,
-        paymentIntentId: paid?.paymentIntentId ?? null,
-        checkoutSessionId: paid?.checkoutSessionId ?? null,
-        paymentStatus: order.paymentStatus,
-        createdAt: order.createdAt,
-        updatedAt: order.updatedAt,
-      }
-    },
-  }
+  orders = createOrders(this as unknown as ModuleHost)
 
-  purchases = {
-    payCreditPackage: async (input: { accountId: string; packageId: string; channel: 'checkout' | 'spt' | 'mpp'; currency?: string; successUrl?: string; cancelUrl?: string; promotionCode?: string; idempotencyKey: string; sharedPaymentToken?: string; paymentCredential?: string; challengeId?: string; userId?: string }) =>
-      this.payPurchase({ ...input, kind: 'credit_package', targetId: input.packageId }),
-    paySubscription: async (input: { accountId: string; planId: string; billingInterval: 'month' | 'year'; channel: 'checkout' | 'spt' | 'mpp'; currency?: string; successUrl?: string; cancelUrl?: string; promotionCode?: string; idempotencyKey: string; sharedPaymentToken?: string; paymentCredential?: string; challengeId?: string; userId?: string }) =>
-      this.payPurchase({ ...input, kind: 'subscription', targetId: input.planId, billingInterval: input.billingInterval }),
+  purchases = createPurchases(this as unknown as ModuleHost)
+
+  private async prepareOrderCheckout(order: { id: string; quoteId: string; totalMinor: number; currency: string }): Promise<{ customerId?: string; priceId: string }> {
+    const store = await this.use()
+    const quote = await store.getQuote(order.quoteId)
+    let priceId: string | null = null
+    if (quote?.oneTimePriceId) {
+      const offer = await store.getOneTime(quote.oneTimePriceId)
+      if (offer?.isActive) {
+        const priced = await this.requireSyncedOneTimePrice(offer, order.currency).catch(() => null)
+        priceId = priced?.stripePriceId ?? null
+      }
+    }
+    let customerId: string | undefined
+    if (quote?.accountId) {
+      const account = await store.ensureAccount(quote.accountId)
+      customerId = await this.ensureCustomer(account)
+    }
+    if (!priceId) {
+      priceId = await this.ensureOrderPrice(order)
+      if (!customerId) customerId = (await this.requireStripe().createCustomer({ accountId: `order:${order.id}` })).id
+    }
+    return { customerId, priceId }
   }
 
   private async ensureOrderPrice(order: { id: string; totalMinor: number; currency: string }): Promise<string> {
@@ -1471,7 +770,7 @@ export class Payvora {
   }
 
   private async finishOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string): Promise<void> {
-    await withLock(`order:${orderId}`, () => this.applyOrderPayment(orderId, paymentIntentId, channel, attemptId))
+    await this.withLock(`order:${orderId}`, () => this.applyOrderPayment(orderId, paymentIntentId, channel, attemptId))
   }
 
   private async applyOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string): Promise<void> {
@@ -1616,35 +915,7 @@ export class Payvora {
     }
   }
 
-  fulfillment = {
-    runOnce: async () => {
-      const store = await this.use()
-      const job = await store.claimJob()
-      if (!job) return { processed: false }
-      const order = await store.getOrder(job.orderId)
-      const quote = order ? await store.getQuote(order.quoteId) : null
-      const handler = quote ? this.handlers.get(quote.serviceId) : undefined
-      if (!order || !quote || !handler) {
-        await store.updateJob(job.id, 'failed', 'HANDLER_NOT_REGISTERED', job.attemptToken)
-        if (order) await store.updateOrder(order.id, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
-        return { processed: true, status: 'failed' }
-      }
-      if (order.paymentStatus !== 'paid') {
-        await store.updateJob(job.id, 'queued', undefined, job.attemptToken)
-        return { processed: false }
-      }
-      try {
-        const result = await handler.fulfillment.handler(quote.input, { orderId: order.id })
-        await store.updateOrder(order.id, { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result })
-        await store.updateJob(job.id, 'succeeded', undefined, job.attemptToken)
-        return { processed: true, status: 'succeeded', orderId: order.id }
-      } catch {
-        await store.updateJob(job.id, 'failed', 'failed', job.attemptToken)
-        await store.updateOrder(order.id, { fulfillmentStatus: 'failed', orderStatus: 'failed' })
-        return { processed: true, status: 'failed', orderId: order.id }
-      }
-    },
-  }
+  fulfillment = createFulfillment(this as unknown as ModuleHost)
 
   private async authorizedOrder(orderId: string, accessToken: string): Promise<any> {
     const order = await (await this.use()).getOrder(orderId)
@@ -1664,98 +935,14 @@ export class Payvora {
     }
   }
 
-  discovery = {
-    paymentCapabilities: () => ({
-      currency: this.config.currency,
-      businessProfileId: this.config.stripe.businessProfileId ?? null,
-      channels: (['checkout', 'spt', 'mpp'] as PaymentChannel[]).map((channel) => ({
-        id: channel,
-        supportedBySdk: true,
-        configured: this.channelEnabled(channel) && (channel !== 'mpp' || Boolean(this.config.stripe.businessProfileId)),
-        verifiedInTest: this.config.verifiedChannels.includes(channel),
-        enabledLive: this.config.liveAuthorized && this.config.stripe.mode === 'live' && this.channelEnabled(channel) && (channel !== 'mpp' || Boolean(this.config.stripe.businessProfileId)),
-      })),
-    }),
-    merchantLlms: async () => {
-      const services = await this.services.list()
-      const plans = await this.catalog.listPublicPlans()
-      const packs = await this.catalog.listCreditPackages(true)
-      const offers = await this.catalog.listOneTimePrices(true)
-      const lines = ['# Merchant payments', '', 'Paid capabilities exposed by this Payvora host.', '', 'The host stores planId, packageId, and oneTimePriceId on its own products. Payvora does not list host products.', '']
-      if (plans.length) {
-        lines.push('## Plans')
-        for (const plan of plans) lines.push(`- ${plan.slug} (${plan.id}): ${plan.name}; currencies ${plan.currencies.join(', ')}`)
-        lines.push('')
-      }
-      if (packs.length) {
-        lines.push('## Credit packages')
-        for (const pack of packs) lines.push(`- ${pack.slug} (${pack.id}): ${pack.name}; ${pack.prices.map((price) => `${price.currency} ${price.amountCents}`).join(', ')}`)
-        lines.push('')
-      }
-      if (offers.length) {
-        lines.push('## One-time prices')
-        for (const offer of offers) lines.push(`- ${offer.slug} (${offer.id}): ${offer.name}; ${offer.prices.map((price) => `${price.currency} ${price.amountCents}`).join(', ')}`)
-        lines.push('')
-      }
-      if (services.length) {
-        lines.push('## Services')
-        for (const service of services) lines.push(`- ${service.id} (${service.version}): ${service.description}`)
-        lines.push('')
-      }
-      lines.push('Use GET /v1/plans, GET /v1/credit-packages, GET /v1/one-time-prices, GET /v1/services, POST /v1/quotes, and POST /v1/orders.')
-      lines.push('Plans and credit packages require an account. One-time catalog prices and services can be bought as a guest. The order access token stays valid for repeat result downloads.')
-      lines.push('Agents do not send a new shared payment token for subscription renewals. Stripe invoices the customer.')
-      return lines.join('\n')
-    },
-    openapi: () => buildOpenApi(),
+  discovery = createDiscovery(this as unknown as ModuleHost)
+
+  async doctor() {
+    return runDoctor(this as unknown as ModuleHost, REQUIRED_SCHEMA_VERSION)
   }
 
-  async doctor(): Promise<{ ok: boolean; checks: Array<{ id: string; ok: boolean; level?: 'pass' | 'warn' | 'fail'; code?: string; detail?: string }>; config: Record<string, unknown> }> {
-    await this.ready
-    const checks: Array<{ id: string; ok: boolean; level?: 'pass' | 'warn' | 'fail'; code?: string; detail?: string }> = []
-    const version = await this.store.schemaVersion()
-    checks.push({
-      id: 'migrations',
-      ok: version >= REQUIRED_SCHEMA_VERSION,
-      level: version >= REQUIRED_SCHEMA_VERSION ? 'pass' : 'fail',
-      code: version >= REQUIRED_SCHEMA_VERSION ? undefined : 'MIGRATION_REQUIRED',
-      detail: `version ${version}/${REQUIRED_SCHEMA_VERSION}`,
-    })
-    checks.push({ id: 'stripe', ok: this.config.stripe.mode === 'fake' || Boolean(this.config.stripe.secretKey), level: this.stripe ? 'pass' : 'fail', code: this.stripe ? undefined : 'STRIPE_NOT_CONFIGURED' })
-    checks.push({ id: 'webhook_secret', ok: this.config.stripe.mode === 'fake' || Boolean(this.config.stripe.webhookSecret), level: this.config.stripe.webhookSecret || this.config.stripe.mode === 'fake' ? 'pass' : 'fail', code: this.config.stripe.webhookSecret ? undefined : 'WEBHOOK_SECRET_MISSING' })
-    checks.push({ id: 'live_gate', ok: this.config.stripe.mode !== 'live' || this.config.liveAuthorized, level: this.config.stripe.mode === 'live' && !this.config.liveAuthorized ? 'fail' : 'pass', code: this.config.stripe.mode === 'live' && !this.config.liveAuthorized ? 'LIVE_MODE_NOT_AUTHORIZED' : undefined })
-    checks.push({ id: 'channels', ok: true, level: 'pass', detail: this.config.stripe.channels.join(',') || 'none' })
-    const mppWithoutProfile = this.config.stripe.channels.includes('mpp') && !this.config.stripe.businessProfileId
-    checks.push({
-      id: 'business_profile',
-      ok: true,
-      level: mppWithoutProfile ? 'warn' : 'pass',
-      code: mppWithoutProfile ? 'BUSINESS_PROFILE_MISSING' : undefined,
-      detail: this.config.stripe.businessProfileId ? 'present' : 'absent',
-    })
-    return { ok: checks.every((check) => check.ok), checks, config: redactConfig(this.config) }
-  }
-
-  async reconcile(input: { dryRun: boolean } = { dryRun: true }): Promise<{ dryRun: boolean; findings: Array<{ code: string; detail: string }>; appliedDowngrades: string[]; expiredAttempts: string[]; recoveredAttempts: string[]; recoveredPurchases: string[] }> {
-    const store = await this.use()
-    const cutoff = new Date(this.config.now().getTime() - 15 * 60 * 1000).toISOString()
-    const stale = await store.countStaleAttempts(cutoff)
-    const outbox = await store.listPendingOutbox()
-    const due = await store.listAccountsDueDowngrade(nowIso(this.config.now()))
-    const recoverable = await store.listAttemptsWithIntent(cutoff)
-    const recovered = await this.recoverAttempts(recoverable, input.dryRun)
-    const purchases = await this.recoverPurchases(await store.listPurchasesWithIntent(cutoff), input.dryRun)
-    const findings = [
-      ...stale.map((row: any) => ({ code: 'STALE_ATTEMPT', detail: `${row.id} ${row.channel} since ${row.updated_at}` })),
-      ...recovered.findings,
-      ...purchases.findings,
-      ...outbox.map((row) => ({ code: 'UNPUBLISHED_OUTBOX', detail: `${row.id} ${row.kind}` })),
-      ...due.map((account) => ({ code: 'DUE_DOWNGRADE', detail: `${account.accountId} -> ${account.pendingDowngradePlanId}` })),
-    ]
-    const expiredAttempts = input.dryRun ? [] : await store.expireStaleAttempts(cutoff)
-    if (!input.dryRun) await this.expireStripeSessions(stale, expiredAttempts)
-    const appliedDowngrades = !input.dryRun && due.length ? (await this.subscriptions.applyDueDowngrades()).applied : []
-    return { dryRun: input.dryRun, findings, appliedDowngrades, expiredAttempts, recoveredAttempts: recovered.recoveredAttempts, recoveredPurchases: purchases.recoveredPurchases }
+  async reconcile(input: { dryRun: boolean } = { dryRun: true }) {
+    return runReconcile(this as unknown as ModuleHost, input)
   }
 
   private async recoverAttempts(rows: Array<{ id: string; orderId: string; channel: string; paymentIntentId: string | null }>, dryRun: boolean): Promise<{ findings: Array<{ code: string; detail: string }>; recoveredAttempts: string[] }> {
@@ -1888,63 +1075,15 @@ export class Payvora {
     return new Payvora(configFromEnv(env), deps)
   }
 
+  private buildOpenApi() {
+    return buildOpenApi()
+  }
+
   redactedConfig(): Record<string, unknown> {
     return redactConfig(this.config)
   }
 }
 
-function discountMinor(subtotal: number, discount: { percentOff?: number | null; amountOffCents?: number | null } | null): number {
-  if (!discount) return 0
-  if (discount.percentOff) return Math.floor((subtotal * discount.percentOff) / 100)
-  if (discount.amountOffCents) return Math.min(subtotal, discount.amountOffCents)
-  return 0
-}
-
-function publicPlan(plan: PlanRow) {
-  return {
-    id: plan.id,
-    slug: plan.slug,
-    name: plan.name,
-    creditsPerPeriod: plan.creditsPerPeriod,
-    currency: plan.currency,
-    displayOrder: plan.displayOrder,
-    monthly: { listAmountCents: plan.fullMonthlyListAmountCents, promotionalAmountCents: plan.discountedMonthlyAmountCents },
-    yearly: { listAmountCents: plan.fullMonthlyListAmountCents, promotionalAmountCents: plan.annualDisplayMonthlyAmountCents, billedAmountCents: plan.annualDisplayMonthlyAmountCents * 12 },
-    topUpPackCredits: plan.topUpPackCredits,
-    topUpPackAmountCents: plan.topUpPackAmountCents,
-  }
-}
-
-function ledgerResult(row: LedgerRow, replayed: boolean) {
-  return { balanceAfter: row.balanceAfter, amount: row.amount, idempotencyKey: row.idempotencyKey, replayed, kind: row.kind }
-}
-
-function validateInput(schema: Record<string, any>, input: Record<string, unknown>): void {
-  if (schema.type === 'object') {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new PayvoraError('INVALID_INPUT')
-    for (const key of schema.required ?? []) {
-      if (!(key in input)) throw new PayvoraError('INVALID_INPUT', { field: key })
-    }
-    if (schema.additionalProperties === false) {
-      for (const key of Object.keys(input)) {
-        if (!schema.properties?.[key]) throw new PayvoraError('INVALID_INPUT', { field: key })
-      }
-    }
-    for (const [key, property] of Object.entries<any>(schema.properties ?? {})) {
-      if (!(key in input) || !property) continue
-      const value = input[key]
-      if (property.type === 'string' && typeof value !== 'string') throw new PayvoraError('INVALID_INPUT', { field: key })
-      if (property.type === 'string' && property.maxLength && String(value).length > property.maxLength) throw new PayvoraError('INVALID_INPUT', { field: key })
-      if (property.type === 'integer' && !Number.isInteger(value)) throw new PayvoraError('INVALID_INPUT', { field: key })
-      if (property.type === 'number' && typeof value !== 'number') throw new PayvoraError('INVALID_INPUT', { field: key })
-    }
-  }
-}
-
-function disputeBlocksRefund(status: string | null | undefined): boolean {
-  if (!status) return false
-  return !['won', 'lost', 'warning_closed', 'charge_refunded'].includes(status)
-}
 
 function buildOpenApi() {
   const paths: Record<string, Record<string, unknown>> = {}
@@ -1969,6 +1108,8 @@ export const HTTP_ROUTES = [
   { method: 'GET', path: '/v1/one-time-prices', auth: 'public', summary: 'Public one-time prices' },
   { method: 'GET', path: '/v1/accounts/{accountId}', auth: 'owner', summary: 'Account billing state' },
   { method: 'PATCH', path: '/v1/accounts/{accountId}/settings', auth: 'owner', summary: 'Update auto top-up' },
+  { method: 'PATCH', path: '/v1/accounts/{accountId}/customer', auth: 'owner', summary: 'Update the Stripe customer profile' },
+  { method: 'POST', path: '/v1/accounts/{accountId}/transfer-ownership', auth: 'owner', summary: 'Transfer account ownership' },
   { method: 'POST', path: '/v1/checkout/subscription', auth: 'owner', summary: 'Start subscription Checkout' },
   { method: 'POST', path: '/v1/checkout/credit-package', auth: 'owner', summary: 'Start credit package Checkout' },
   { method: 'POST', path: '/v1/checkout/one-time', auth: 'owner', summary: 'Start one-time Checkout' },
@@ -2040,3 +1181,4 @@ export function defineService(definition: ServiceDefinition): ServiceDefinition 
 }
 
 export { configFromEnv }
+

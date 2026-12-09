@@ -109,6 +109,16 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
     if (settings.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
     return json(await payvora.accounts.updateSettings({ accountId: settings.accountId, autoPurchaseExtraCredits: Boolean(body.autoPurchaseExtraCredits) }))
   }
+  const customer = match(path, '/v1/accounts/:accountId/customer')
+  if (method === 'PATCH' && customer) {
+    if (customer.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    return json(await payvora.accounts.updateCustomer({ accountId: customer.accountId, email: body.email, name: body.name, metadata: body.metadata }))
+  }
+  const transfer = match(path, '/v1/accounts/:accountId/transfer-ownership')
+  if (method === 'POST' && transfer) {
+    if (transfer.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    return json(await payvora.accounts.transferOwnership({ accountId: transfer.accountId, email: body.email, name: body.name, metadata: body.metadata }))
+  }
   const packPurchase = match(path, '/v1/accounts/:accountId/purchases/credit-package')
   if (method === 'POST' && packPurchase) {
     if (packPurchase.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')

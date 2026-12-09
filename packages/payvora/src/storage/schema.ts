@@ -82,6 +82,9 @@ CREATE TABLE IF NOT EXISTS payvora_accounts (
   pending_downgrade_interval TEXT,
   stripe_schedule_id TEXT,
   user_id TEXT,
+  email TEXT,
+  name TEXT,
+  metadata_json TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -124,7 +127,9 @@ CREATE TABLE IF NOT EXISTS payvora_webhook_inbox (
   event_type TEXT NOT NULL,
   payload_json TEXT NOT NULL,
   received_at TEXT NOT NULL,
-  handled_at TEXT
+  handled_at TEXT,
+  status TEXT NOT NULL DEFAULT 'received',
+  error_message TEXT
 );
 CREATE TABLE IF NOT EXISTS payvora_discount_codes (
   id TEXT PRIMARY KEY,

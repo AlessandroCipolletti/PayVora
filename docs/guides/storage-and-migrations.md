@@ -2,7 +2,7 @@
 
 `PAYVORA_DATABASE_URL` selects the database. `sqlite:` uses a file or `sqlite::memory:`. `postgres:` and `postgresql:` need the optional `pg` package. `mysql:` and `mariadb:` need the optional `mysql2` package.
 
-`payvora migrate` creates and updates `payvora_*` tables. The current required version is 5. `payvora migrate status` compares the applied version with that requirement. `payvora migrate plan` prints whether apply is needed. Importing the package does not migrate. `autoMigrate` defaults to false.
+`payvora migrate` creates and updates `payvora_*` tables. The current required version is 6. `payvora migrate status` compares the applied version with that requirement. `payvora migrate plan` prints whether apply is needed. Importing the package does not migrate. `autoMigrate` defaults to false.
 
 Host tables stay outside the `payvora_` prefix. Store `planId`, `packageId`, and `oneTimePriceId` on the host's own rows. Payvora does not list host products.
 

@@ -1,0 +1,267 @@
+import { PayvoraError } from '../../errors.js'
+import type { PlanRow } from '../../storage/store.js'
+import { nonNegative, positive, publicPlan } from './helpers.js'
+import type { ModuleHost } from './host.js'
+
+export function createCatalog(host: ModuleHost) {
+  return {
+    upsertPlan: async (input: {
+      slug: string
+      name: string
+      creditsPerPeriod: number
+      fullMonthlyListAmountCents: number
+      discountedMonthlyAmountCents: number
+      annualDisplayMonthlyAmountCents: number
+      currency?: string
+      displayOrder?: number
+      isActive?: boolean
+      topUpPackCredits?: number
+      topUpPackAmountCents?: number | null
+    }): Promise<PlanRow> => {
+      const store = await host.use()
+      nonNegative(input.creditsPerPeriod)
+      nonNegative(input.fullMonthlyListAmountCents)
+      nonNegative(input.discountedMonthlyAmountCents)
+      nonNegative(input.annualDisplayMonthlyAmountCents)
+      if (!input.slug || !input.name) throw new PayvoraError('INVALID_INPUT', { field: 'slug' })
+      return store.upsertPlan({
+        slug: input.slug,
+        name: input.name,
+        creditsPerPeriod: input.creditsPerPeriod,
+        fullMonthlyListAmountCents: input.fullMonthlyListAmountCents,
+        discountedMonthlyAmountCents: input.discountedMonthlyAmountCents,
+        annualDisplayMonthlyAmountCents: input.annualDisplayMonthlyAmountCents,
+        currency: (input.currency ?? host.config.currency).toLowerCase(),
+        displayOrder: input.displayOrder ?? 0,
+        isActive: input.isActive ?? true,
+        topUpPackCredits: input.topUpPackCredits ?? 1000,
+        topUpPackAmountCents: input.topUpPackAmountCents ?? null,
+      })
+    },
+    listPlans: async () => (await host.use()).listPlans(),
+    getPlan: async (idOrSlug: string) => {
+      const store = await host.use()
+      return (await store.getPlan(idOrSlug)) ?? (await store.getPlanBySlug(idOrSlug))
+    },
+    listPublicPlans: async () => {
+      const store = await host.use()
+      const plans = await store.listPlans()
+      const visible = []
+      for (const plan of plans) {
+        if (!plan.isActive) continue
+        const prices = await store.listPrices(plan.id)
+        const synced = prices.filter((price) => price.stripePriceId)
+        const month = synced.find((price) => price.interval === 'month' && price.currency === plan.currency) ?? synced.find((price) => price.interval === 'month')
+        const year = synced.find((price) => price.interval === 'year' && price.currency === plan.currency) ?? synced.find((price) => price.interval === 'year')
+        if (!month || !year) continue
+        visible.push({
+          ...publicPlan(plan),
+          currencies: [...new Set(synced.map((price) => price.currency))],
+          prices: synced.map((price) => ({ currency: price.currency, interval: price.interval, promotionalAmountCents: price.promotionalAmountCents, listAmountCents: price.listAmountCents })),
+        })
+      }
+      return visible
+    },
+    syncPlan: async (planId: string) => {
+      const store = await host.use()
+      const stripe = host.requireStripe()
+      const plan = await store.getPlan(planId)
+      if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
+      const product = await stripe.ensureProduct({ name: plan.name, existingId: plan.stripeProductId, metadata: { plan_id: plan.id, slug: plan.slug } })
+      await store.markPlanStripe(plan.id, { stripeProductId: product.id })
+      const prices = await store.listPrices(plan.id)
+      for (const price of prices) {
+        if (price.stripePriceId && price.syncedAmountCents === price.promotionalAmountCents) continue
+        if (price.stripePriceId) await stripe.deactivatePrice(price.stripePriceId)
+        const interval = price.interval === 'year' ? 'year' : 'month'
+        const created = await stripe.ensureRecurringPrice({
+          productId: product.id,
+          unitAmount: price.promotionalAmountCents,
+          currency: price.currency,
+          interval,
+          lookupKey: `${plan.id}:${price.currency}:${interval}:${price.promotionalAmountCents}`,
+        })
+        await store.markPriceSynced(price.id, created.id, price.promotionalAmountCents)
+      }
+      const topUps = await store.listPlanTopUps(plan.id)
+      for (const topUp of topUps) {
+        if (!topUp.active) continue
+        if (topUp.stripePriceId && topUp.syncedAmountCents === topUp.amountCents) {
+          if (topUp.currency === plan.currency) await store.markPlanStripe(plan.id, { stripeTopUpPriceId: topUp.stripePriceId, topUpSyncedAmountCents: topUp.amountCents })
+          continue
+        }
+        if (topUp.stripePriceId) await stripe.deactivatePrice(topUp.stripePriceId)
+        const created = await stripe.ensureOneTimePrice({
+          productId: product.id,
+          unitAmount: topUp.amountCents,
+          currency: topUp.currency,
+          lookupKey: `${plan.id}:topup:${topUp.currency}:${topUp.amountCents}`,
+          nickname: `${topUp.creditsGranted.toLocaleString('en-US')} credits top-up pack`,
+        })
+        await store.markPlanTopUpSynced(topUp.id, created.id, topUp.amountCents)
+        if (topUp.currency === plan.currency) await store.markPlanStripe(plan.id, { stripeTopUpPriceId: created.id, topUpSyncedAmountCents: topUp.amountCents })
+      }
+      await store.audit({ accountId: null, action: 'plan_synced', payload: { planId: plan.id } })
+      return store.getPlan(plan.id)
+    },
+    upsertCreditPackage: async (input: { slug: string; name: string; creditsAmount: number; amountCents: number; currency?: string; displayOrder?: number; isActive?: boolean }) => {
+      const store = await host.use()
+      positive(input.creditsAmount)
+      positive(input.amountCents)
+      return store.upsertPackage({
+        slug: input.slug,
+        name: input.name,
+        creditsAmount: input.creditsAmount,
+        amountCents: input.amountCents,
+        currency: (input.currency ?? host.config.currency).toLowerCase(),
+        displayOrder: input.displayOrder ?? 0,
+        isActive: input.isActive ?? true,
+      })
+    },
+    listCreditPackages: async (publicOnly = false) => {
+      const store = await host.use()
+      const packages = await store.listPackages(publicOnly)
+      const visible = publicOnly ? packages.filter((item) => item.stripePriceId) : packages
+      const listed = []
+      for (const item of visible) {
+        const prices = await store.listPackagePrices(item.id)
+        listed.push({
+          ...item,
+          prices: prices.filter((price) => price.active && (!publicOnly || price.stripePriceId)).map((price) => ({ currency: price.currency, amountCents: price.amountCents, stripePriceId: publicOnly ? undefined : price.stripePriceId })),
+        })
+      }
+      return listed
+    },
+    syncCreditPackage: async (packageId: string) => {
+      const store = await host.use()
+      const stripe = host.requireStripe()
+      const pack = await store.getPackage(packageId)
+      if (!pack) throw new PayvoraError('PACKAGE_NOT_FOUND')
+      const product = await stripe.ensureProduct({ name: pack.name, existingId: pack.stripeProductId })
+      if (pack.stripeProductId !== product.id && pack.stripePriceId) await store.markPackageStripe(pack.id, product.id, pack.stripePriceId, pack.syncedAmountCents ?? pack.amountCents)
+      for (const price of await store.listPackagePrices(pack.id)) {
+        if (!price.active) continue
+        if (price.stripePriceId && price.syncedAmountCents === price.amountCents) {
+          if (price.currency === pack.currency) await store.markPackageStripe(pack.id, product.id, price.stripePriceId, price.amountCents)
+          continue
+        }
+        if (price.stripePriceId) await stripe.deactivatePrice(price.stripePriceId)
+        const created = await stripe.ensureOneTimePrice({ productId: product.id, unitAmount: price.amountCents, currency: price.currency, lookupKey: `pack:${pack.id}:${price.currency}:${price.amountCents}` })
+        await store.markPackagePriceSynced(price.id, created.id, price.amountCents)
+        if (price.currency === pack.currency) await store.markPackageStripe(pack.id, product.id, created.id, price.amountCents)
+      }
+      return store.getPackage(pack.id)
+    },
+    upsertOneTimePrice: async (input: { slug: string; name: string; amountCents: number; currency?: string; creditsGranted?: number; isActive?: boolean }) => {
+      const store = await host.use()
+      positive(input.amountCents)
+      nonNegative(input.creditsGranted ?? 0)
+      return store.upsertOneTime({
+        slug: input.slug,
+        name: input.name,
+        amountCents: input.amountCents,
+        currency: (input.currency ?? host.config.currency).toLowerCase(),
+        creditsGranted: input.creditsGranted ?? 0,
+        isActive: input.isActive ?? true,
+      })
+    },
+    listOneTimePrices: async (publicOnly = false) => {
+      const store = await host.use()
+      const offers = await store.listOneTime(publicOnly)
+      const listed = []
+      for (const offer of offers) {
+        const prices = await store.listOneTimeAmounts(offer.id)
+        listed.push({
+          ...offer,
+          prices: prices.filter((price) => price.active && (!publicOnly || price.stripePriceId)).map((price) => ({ currency: price.currency, amountCents: price.amountCents, creditsGranted: price.creditsGranted })),
+        })
+      }
+      return listed
+    },
+    syncOneTimePrice: async (priceId: string) => {
+      const store = await host.use()
+      const stripe = host.requireStripe()
+      const offer = (await store.getOneTime(priceId)) ?? (await store.getOneTimeBySlug(priceId))
+      if (!offer) throw new PayvoraError('PRICE_NOT_FOUND')
+      const product = await stripe.ensureProduct({ name: offer.name, existingId: offer.stripeProductId })
+      for (const price of await store.listOneTimeAmounts(offer.id)) {
+        if (!price.active) continue
+        if (price.stripePriceId && price.syncedAmountCents === price.amountCents) {
+          if (price.currency === offer.currency) await store.markOneTimeStripe(offer.id, product.id, price.stripePriceId, price.amountCents)
+          continue
+        }
+        if (price.stripePriceId) await stripe.deactivatePrice(price.stripePriceId)
+        const created = await stripe.ensureOneTimePrice({ productId: product.id, unitAmount: price.amountCents, currency: price.currency, lookupKey: `once:${offer.id}:${price.currency}:${price.amountCents}` })
+        await store.markOneTimeAmountSynced(price.id, created.id, price.amountCents)
+        if (price.currency === offer.currency) await store.markOneTimeStripe(offer.id, product.id, created.id, price.amountCents)
+      }
+      return store.getOneTime(offer.id)
+    },
+    upsertPlanPrice: async (input: { planId: string; currency: string; interval: 'month' | 'year'; promotionalAmountCents: number; listAmountCents: number }) => {
+      const store = await host.use()
+      const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
+      if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
+      nonNegative(input.promotionalAmountCents)
+      nonNegative(input.listAmountCents)
+      await store.upsertPriceRow(plan.id, input.currency.toLowerCase(), input.interval, input.promotionalAmountCents, input.listAmountCents)
+      return (await store.listPrices(plan.id)).find((price) => price.currency === input.currency.toLowerCase() && price.interval === input.interval)
+    },
+    listPlanPrices: async (planId: string) => {
+      const store = await host.use()
+      const plan = (await store.getPlan(planId)) ?? (await store.getPlanBySlug(planId))
+      if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
+      return store.listPrices(plan.id)
+    },
+    upsertPlanTopUp: async (input: { planId: string; currency: string; amountCents: number; credits?: number }) => {
+      const store = await host.use()
+      const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
+      if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
+      positive(input.amountCents)
+      return store.upsertPlanTopUp(plan.id, input.currency.toLowerCase(), input.amountCents, input.credits ?? plan.topUpPackCredits)
+    },
+    upsertCreditPackagePrice: async (input: { packageId: string; currency: string; amountCents: number }) => {
+      const store = await host.use()
+      const pack = (await store.getPackage(input.packageId)) ?? (await store.getPackageBySlug(input.packageId))
+      if (!pack) throw new PayvoraError('PACKAGE_NOT_FOUND')
+      positive(input.amountCents)
+      const row = await store.upsertPackagePrice(pack.id, input.currency.toLowerCase(), input.amountCents)
+      if (row.currency === pack.currency) {
+        await store.upsertPackage({ ...pack, amountCents: input.amountCents, currency: pack.currency })
+      }
+      return row
+    },
+    listCreditPackagePrices: async (packageId: string) => {
+      const store = await host.use()
+      const pack = (await store.getPackage(packageId)) ?? (await store.getPackageBySlug(packageId))
+      if (!pack) throw new PayvoraError('PACKAGE_NOT_FOUND')
+      return store.listPackagePrices(pack.id)
+    },
+    upsertOneTimeCurrency: async (input: { offerId: string; currency: string; amountCents: number; creditsGranted?: number }) => {
+      const store = await host.use()
+      const offer = (await store.getOneTime(input.offerId)) ?? (await store.getOneTimeBySlug(input.offerId))
+      if (!offer) throw new PayvoraError('PRICE_NOT_FOUND')
+      positive(input.amountCents)
+      nonNegative(input.creditsGranted ?? offer.creditsGranted)
+      return store.upsertOneTimeAmount(offer.id, input.currency.toLowerCase(), input.amountCents, input.creditsGranted ?? offer.creditsGranted)
+    },
+    syncAll: async () => {
+      const store = await host.use()
+      const plans = []
+      for (const plan of await store.listPlans()) {
+        if (plan.isActive) plans.push((await host.catalog.syncPlan(plan.id))?.id)
+      }
+      const packages = []
+      for (const pack of await store.listPackages()) {
+        if (pack.isActive) packages.push((await host.catalog.syncCreditPackage(pack.id))?.id)
+      }
+      const oneTime = []
+      for (const offer of await store.listOneTime(false)) {
+        if (offer.isActive) oneTime.push((await host.catalog.syncOneTimePrice(offer.id))?.id)
+      }
+      return { plans, packages, oneTime }
+    },
+    deactivatePlan: async (planId: string) => host.deactivateCatalog('plan', planId),
+    deactivateCreditPackage: async (packageId: string) => host.deactivateCatalog('package', packageId),
+    deactivateOneTime: async (offerId: string) => host.deactivateCatalog('one_time', offerId),
+  }
+}

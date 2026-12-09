@@ -1,4 +1,6 @@
 import { PayvoraError } from '../errors.js'
+import type { RequestMetadataTag } from '../config.js'
+import { subscriptionPeriodEndUnix } from '../server/modules/period.js'
 import type { CreatedPrice, PaymentIntentResult, SptRecord, StripeEvent, StripePort, StripeSubscription } from './types.js'
 
 /**
@@ -6,19 +8,27 @@ import type { CreatedPrice, PaymentIntentResult, SptRecord, StripeEvent, StripeP
  * Revalidate that field against the current Stripe API before a live release.
  */
 export class RealStripe implements StripePort {
-  private readonly options: { secretKey: string; fetchImpl?: typeof fetch }
+  private readonly options: { secretKey: string; fetchImpl?: typeof fetch; requestMetadataTag?: RequestMetadataTag }
 
-  constructor(options: { secretKey: string; fetchImpl?: typeof fetch }) {
+  constructor(options: { secretKey: string; fetchImpl?: typeof fetch; requestMetadataTag?: RequestMetadataTag }) {
     this.options = options
   }
 
+  private tag(body?: Record<string, unknown>): Record<string, unknown> | undefined {
+    if (!body?.metadata || typeof body.metadata !== 'object' || Array.isArray(body.metadata) || !this.options.requestMetadataTag) return body
+    const extra = typeof this.options.requestMetadataTag === 'function' ? this.options.requestMetadataTag() : this.options.requestMetadataTag
+    if (!extra || !Object.keys(extra).length) return body
+    return { ...body, metadata: { ...(body.metadata as Record<string, string>), ...extra } }
+  }
+
   private async request(method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<any> {
+    const tagged = method === 'GET' ? body : this.tag(body)
     const headers: Record<string, string> = { Authorization: `Bearer ${this.options.secretKey}` }
     let payload: string | undefined
-    if (body) {
+    if (tagged) {
       headers['Content-Type'] = 'application/x-www-form-urlencoded'
       const params = new URLSearchParams()
-      appendForm(params, '', body)
+      appendForm(params, '', tagged)
       payload = params.toString().replace(/^&/, '')
     }
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
@@ -39,23 +49,43 @@ export class RealStripe implements StripePort {
     return { id: product.id }
   }
 
+  private async reusablePrice(lookupKey: string, productId: string, unitAmount: number, currency: string, interval?: 'month' | 'year'): Promise<CreatedPrice | null> {
+    const query = new URLSearchParams({ active: 'true', limit: '1' })
+    query.append('lookup_keys[]', lookupKey)
+    const listed = await this.request('GET', `/prices?${query.toString()}`)
+    const price = listed.data?.[0]
+    if (!price) return null
+    const product = typeof price.product === 'string' ? price.product : price.product?.id
+    const intervalMatches = interval ? price.recurring?.interval === interval : !price.recurring
+    if (product === productId && Number(price.unit_amount) === unitAmount && String(price.currency).toLowerCase() === currency.toLowerCase() && intervalMatches) {
+      return { id: price.id, unitAmount }
+    }
+    return null
+  }
+
   async ensureRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'month' | 'year'; lookupKey: string }): Promise<CreatedPrice> {
+    const existing = await this.reusablePrice(input.lookupKey, input.productId, input.unitAmount, input.currency, input.interval)
+    if (existing) return existing
     const price = await this.request('POST', '/prices', {
       product: input.productId,
       unit_amount: input.unitAmount,
       currency: input.currency,
       lookup_key: input.lookupKey,
+      transfer_lookup_key: true,
       recurring: { interval: input.interval },
     })
     return { id: price.id, unitAmount: input.unitAmount }
   }
 
   async ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string }): Promise<CreatedPrice> {
+    const existing = await this.reusablePrice(input.lookupKey, input.productId, input.unitAmount, input.currency)
+    if (existing) return existing
     const price = await this.request('POST', '/prices', {
       product: input.productId,
       unit_amount: input.unitAmount,
       currency: input.currency,
       lookup_key: input.lookupKey,
+      transfer_lookup_key: true,
       nickname: input.nickname,
     })
     return { id: price.id, unitAmount: input.unitAmount }
@@ -65,14 +95,31 @@ export class RealStripe implements StripePort {
     await this.request('POST', `/prices/${priceId}`, { active: false })
   }
 
-  async createCustomer(input: { accountId: string; email?: string }): Promise<{ id: string }> {
-    const customer = await this.request('POST', '/customers', { email: input.email, metadata: { account_id: input.accountId } })
+  async createCustomer(input: { accountId: string; email?: string; name?: string }): Promise<{ id: string }> {
+    const customer = await this.request('POST', '/customers', { email: input.email, name: input.name, metadata: { account_id: input.accountId } })
     return { id: customer.id }
+  }
+
+  async updateCustomer(input: { customerId: string; email?: string; name?: string }): Promise<{ id: string }> {
+    const customer = await this.request('POST', `/customers/${input.customerId}`, { email: input.email, name: input.name })
+    return { id: customer.id }
+  }
+
+  async listOpenCheckoutSessions(customerId: string): Promise<Array<{ id: string; mode: string; status: string }>> {
+    const query = new URLSearchParams({ customer: customerId, status: 'open', limit: '100' })
+    const listed = await this.request('GET', `/checkout/sessions?${query.toString()}`)
+    return (listed.data ?? []).map((session: { id: string; mode?: string; status?: string }) => ({ id: session.id, mode: session.mode ?? '', status: session.status ?? 'open' }))
+  }
+
+  async listActiveSubscriptions(customerId: string): Promise<Array<{ id: string }>> {
+    const query = new URLSearchParams({ customer: customerId, status: 'active', limit: '100' })
+    const listed = await this.request('GET', `/subscriptions?${query.toString()}`)
+    return (listed.data ?? []).map((subscription: { id: string }) => ({ id: subscription.id }))
   }
 
   async createCheckoutSession(input: {
     mode: 'subscription' | 'payment'
-    customerId: string
+    customerId?: string
     priceId: string
     quantity?: number
     successUrl: string
@@ -92,7 +139,9 @@ export class RealStripe implements StripePort {
       line_items: [{ price: input.priceId, quantity: input.quantity ?? 1 }],
       billing_address_collection: 'required',
       tax_id_collection: { enabled: true, required: 'never' },
-      customer_update: { name: 'auto', address: 'auto' },
+    }
+    if (input.customerId) {
+      body.customer_update = { name: 'auto', address: 'auto' }
     }
     if (input.mode === 'subscription') {
       body.payment_method_collection = 'always'
@@ -113,7 +162,7 @@ export class RealStripe implements StripePort {
   }
 
   async retrieveSubscription(subscriptionId: string): Promise<StripeSubscription> {
-    return this.request('GET', `/subscriptions/${subscriptionId}`)
+    return mapSubscription(await this.request('GET', `/subscriptions/${subscriptionId}`), '')
   }
 
   async updateSubscription(input: {
@@ -137,24 +186,59 @@ export class RealStripe implements StripePort {
       const itemId = (current as unknown as { items: { data: Array<{ id?: string }> } }).items.data[0]?.id
       body.items = [{ id: itemId, price: input.priceId }]
     }
-    const subscription = await this.request('POST', `/subscriptions/${input.subscriptionId}`, body)
-    const invoice = subscription.latest_invoice
+    const subscription = await this.request('POST', `/subscriptions/${input.subscriptionId}`, { ...body, expand: ['latest_invoice'] })
+    let invoice = subscription.latest_invoice
+    if (typeof invoice === 'string') invoice = await this.request('GET', `/invoices/${invoice}`)
     const invoiceEvent = invoice && input.priceId
       ? {
           id: `evt_local_${invoice.id ?? invoice}`,
           type: 'invoice.paid',
-          data: { object: typeof invoice === 'string' ? { id: invoice, billing_reason: 'subscription_update', subscription: subscription.id, metadata: { payvora_credit_grant: input.creditGrant ?? 'none' } } : { ...invoice, metadata: { ...(invoice.metadata ?? {}), payvora_credit_grant: input.creditGrant ?? 'none' } } },
+          data: { object: { ...invoice, metadata: { ...(invoice.metadata ?? {}), payvora_credit_grant: input.creditGrant ?? 'none' } } },
         }
       : undefined
-    return { subscription, invoiceEvent }
+    return { subscription: mapSubscription(subscription, ''), invoiceEvent }
   }
 
   async payOffSession(input: { customerId: string; priceId: string; quantity: number; metadata: Record<string, string>; idempotencyKey: string }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }> {
-    await this.request('POST', '/invoiceitems', { customer: input.customerId, price: input.priceId, quantity: input.quantity, metadata: input.metadata }, `${input.idempotencyKey}:item`)
-    const invoice = await this.request('POST', '/invoices', { customer: input.customerId, collection_method: 'charge_automatically', auto_advance: true, metadata: input.metadata }, `${input.idempotencyKey}:invoice`)
-    const paid = await this.request('POST', `/invoices/${invoice.id}/pay`, {}, `${input.idempotencyKey}:pay`)
-    const status = paid.status === 'paid' ? 'paid' : 'failed'
-    return { status, invoiceId: paid.id, amountCents: paid.amount_paid ?? 0 }
+    let invoiceItemId: string | null = null
+    let invoiceId: string | null = null
+    try {
+      const item = await this.request('POST', '/invoiceitems', { customer: input.customerId, price: input.priceId, quantity: input.quantity, metadata: input.metadata }, `${input.idempotencyKey}:item`)
+      invoiceItemId = item.id ?? null
+      const invoice = await this.request('POST', '/invoices', { customer: input.customerId, collection_method: 'charge_automatically', auto_advance: true, metadata: input.metadata }, `${input.idempotencyKey}:invoice`)
+      invoiceId = invoice.id
+      const paid = await this.request('POST', `/invoices/${invoice.id}/pay`, {}, `${input.idempotencyKey}:pay`)
+      if (paid.status !== 'paid') {
+        await this.cleanupOffSession(invoiceId, invoiceItemId)
+        return { status: 'failed', invoiceId: paid.id, amountCents: paid.amount_paid ?? 0 }
+      }
+      return { status: 'paid', invoiceId: paid.id, amountCents: paid.amount_paid ?? 0 }
+    } catch (error) {
+      await this.cleanupOffSession(invoiceId, invoiceItemId)
+      if (invoiceId) return { status: 'failed', invoiceId, amountCents: 0 }
+      throw error
+    }
+  }
+
+  private async cleanupOffSession(invoiceId: string | null, invoiceItemId: string | null): Promise<void> {
+    if (invoiceId) {
+      try {
+        await this.request('POST', `/invoices/${invoiceId}/void`, {})
+      } catch {
+        try {
+          await this.request('DELETE', `/invoices/${invoiceId}`)
+        } catch {
+          // The invoice may already be void or paid.
+        }
+      }
+      return
+    }
+    if (!invoiceItemId) return
+    try {
+      await this.request('DELETE', `/invoiceitems/${invoiceItemId}`)
+    } catch {
+      // The invoice item may already be attached or deleted.
+    }
   }
 
   async createCoupon(input: { percentOff?: number; amountOffCents?: number; currency?: string; duration: 'once' }): Promise<{ id: string }> {
@@ -231,26 +315,33 @@ export class RealStripe implements StripePort {
     return { id: intent.id, status: mapIntentStatus(intent.status), amount: intent.amount, currency: intent.currency }
   }
 
-  async createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string> }): Promise<StripeSubscription> {
-    const subscription = await this.request('POST', '/subscriptions', {
+  async createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string>; trialEnd?: number }): Promise<StripeSubscription> {
+    const body: Record<string, unknown> = {
       customer: input.customerId,
       items: [{ price: input.priceId }],
       metadata: input.metadata,
-    })
-    return {
-      id: subscription.id,
-      customer: typeof subscription.customer === 'string' ? subscription.customer : input.customerId,
-      status: subscription.status ?? 'active',
-      cancel_at_period_end: Boolean(subscription.cancel_at_period_end),
-      current_period_end: Number(subscription.current_period_end ?? 0),
-      metadata: subscription.metadata ?? input.metadata,
-      items: subscription.items ?? { data: [] },
+      proration_behavior: 'none',
     }
+    if (input.trialEnd) body.trial_end = input.trialEnd
+    const subscription = await this.request('POST', '/subscriptions', body)
+    return mapSubscription(subscription, input.customerId)
   }
 
   async refundPayment(input: { paymentIntentId: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }> {
     const refund = await this.request('POST', '/refunds', { payment_intent: input.paymentIntentId, amount: input.amount, reason: input.reason }, input.idempotencyKey)
     return { id: refund.id, status: refund.status, amount: refund.amount }
+  }
+}
+
+function mapSubscription(subscription: Record<string, any>, fallbackCustomer: string): StripeSubscription {
+  return {
+    id: subscription.id,
+    customer: typeof subscription.customer === 'string' ? subscription.customer : fallbackCustomer,
+    status: subscription.status ?? 'active',
+    cancel_at_period_end: Boolean(subscription.cancel_at_period_end),
+    current_period_end: subscriptionPeriodEndUnix(subscription),
+    metadata: subscription.metadata ?? {},
+    items: subscription.items ?? { data: [] },
   }
 }
 

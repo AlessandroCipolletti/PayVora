@@ -4,6 +4,13 @@ export type PaymentChannel = 'checkout' | 'spt' | 'mpp'
 export type StripeMode = 'fake' | 'test' | 'live'
 export type BillingInterval = 'month' | 'year'
 
+export interface LockAdapter {
+  withLock<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T>
+}
+
+export type WebhookVerifier = (input: { rawBody: string; signature: string; secret?: string; nowMs: number }) => void | Promise<void>
+export type RequestMetadataTag = Record<string, string> | (() => Record<string, string> | undefined)
+
 export interface PayvoraConfigInput {
   storage: { databaseUrl: string }
   currency?: string
@@ -12,6 +19,8 @@ export interface PayvoraConfigInput {
   liveAuthorized?: boolean
   verifiedChannels?: PaymentChannel[]
   now?: () => Date
+  lock?: LockAdapter
+  webhookVerifier?: WebhookVerifier
   stripe?: {
     secretKey?: string
     webhookSecret?: string
@@ -19,6 +28,7 @@ export interface PayvoraConfigInput {
     mode?: StripeMode
     channels?: PaymentChannel[]
     fetchImpl?: typeof fetch
+    requestMetadataTag?: RequestMetadataTag
   }
 }
 
@@ -30,6 +40,8 @@ export interface ResolvedConfig {
   liveAuthorized: boolean
   verifiedChannels: PaymentChannel[]
   now: () => Date
+  lock?: LockAdapter
+  webhookVerifier?: WebhookVerifier
   stripe: {
     secretKey?: string
     webhookSecret?: string
@@ -37,6 +49,7 @@ export interface ResolvedConfig {
     mode: StripeMode
     channels: PaymentChannel[]
     fetchImpl: typeof fetch
+    requestMetadataTag?: RequestMetadataTag
   }
 }
 
@@ -67,6 +80,8 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
     liveAuthorized: input.liveAuthorized ?? false,
     verifiedChannels: input.verifiedChannels ?? [],
     now: input.now ?? (() => new Date()),
+    lock: input.lock,
+    webhookVerifier: input.webhookVerifier,
     stripe: {
       secretKey: input.stripe?.secretKey,
       webhookSecret: input.stripe?.webhookSecret,
@@ -74,6 +89,7 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
       mode,
       channels: asChannels(input.stripe?.channels, mode === 'fake' ? ['checkout'] : input.stripe?.secretKey ? ['checkout'] : []),
       fetchImpl: input.stripe?.fetchImpl ?? fetch,
+      requestMetadataTag: input.stripe?.requestMetadataTag,
     },
   }
 }
@@ -141,6 +157,7 @@ export function redactConfig(config: ResolvedConfig): Record<string, unknown> {
       channels: config.stripe.channels,
       hasSecretKey: Boolean(config.stripe.secretKey),
       hasWebhookSecret: Boolean(config.stripe.webhookSecret),
+      hasRequestMetadataTag: Boolean(config.stripe.requestMetadataTag),
       businessProfileId: config.stripe.businessProfileId ?? null,
     },
   }

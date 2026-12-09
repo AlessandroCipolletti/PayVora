@@ -14,7 +14,7 @@ interface FakeSession {
   id: string
   mode: 'subscription' | 'payment'
   url: string
-  customerId: string
+  customerId?: string
   priceId: string
   quantity: number
   metadata: Record<string, string>
@@ -43,7 +43,7 @@ interface FakePrice {
 export class FakeStripe implements StripePort {
   readonly products = new Map<string, { id: string; name: string }>()
   readonly prices = new Map<string, FakePrice>()
-  readonly customers = new Map<string, { id: string; accountId: string }>()
+  readonly customers = new Map<string, { id: string; accountId: string; email?: string; name?: string }>()
   readonly sessions = new Map<string, FakeSession>()
   readonly subscriptions = new Map<string, StripeSubscription>()
   readonly promotionCodes = new Map<string, { id: string; code: string; couponId: string; percentOff?: number; amountOffCents?: number; active: boolean }>()
@@ -53,6 +53,8 @@ export class FakeStripe implements StripePort {
   readonly refunds: Array<{ id: string; paymentIntentId: string; amount: number }> = []
   readonly schedules = new Map<string, { id: string; subscriptionId: string; currentPriceId: string; nextPriceId: string; currentPeriodEnd: number; status: 'active' | 'released' }>()
   offSessionResult: 'paid' | 'failed' = 'paid'
+  readonly voidedInvoiceIds: string[] = []
+  readonly chargeTrialEnds: number[] = []
   private renewalCount = 0
   private readonly pendingOnceKeys = new Set<string>()
   private readonly failOnceKeys = new Set<string>()
@@ -86,7 +88,12 @@ export class FakeStripe implements StripePort {
 
   private ensurePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; interval?: 'month' | 'year'; nickname?: string }): CreatedPrice {
     for (const price of this.prices.values()) {
-      if (price.lookupKey === input.lookupKey && price.active) return { id: price.id, unitAmount: price.unitAmount }
+      if (price.lookupKey !== input.lookupKey || !price.active) continue
+      if (price.unitAmount === input.unitAmount && price.currency === input.currency && price.productId === input.productId) {
+        return { id: price.id, unitAmount: price.unitAmount }
+      }
+      price.active = false
+      price.lookupKey = `${price.lookupKey}:moved:${price.id}`
     }
     const id = createId('price')
     this.prices.set(id, { id, productId: input.productId, unitAmount: input.unitAmount, currency: input.currency, interval: input.interval, active: true, lookupKey: input.lookupKey, nickname: input.nickname })
@@ -98,15 +105,35 @@ export class FakeStripe implements StripePort {
     if (price) price.active = false
   }
 
-  async createCustomer(input: { accountId: string }): Promise<{ id: string }> {
+  async createCustomer(input: { accountId: string; email?: string; name?: string }): Promise<{ id: string }> {
     const id = createId('cus')
-    this.customers.set(id, { id, accountId: input.accountId })
+    this.customers.set(id, { id, accountId: input.accountId, email: input.email, name: input.name })
     return { id }
+  }
+
+  async updateCustomer(input: { customerId: string; email?: string; name?: string }): Promise<{ id: string }> {
+    const customer = this.customers.get(input.customerId)
+    if (!customer) throw new PayvoraError('ACCOUNT_NOT_FOUND', { customerId: input.customerId })
+    if (input.email !== undefined) customer.email = input.email
+    if (input.name !== undefined) customer.name = input.name
+    return { id: customer.id }
+  }
+
+  async listOpenCheckoutSessions(customerId: string): Promise<Array<{ id: string; mode: string; status: string }>> {
+    return [...this.sessions.values()]
+      .filter((session) => session.customerId === customerId && session.status === 'open')
+      .map((session) => ({ id: session.id, mode: session.mode, status: session.status }))
+  }
+
+  async listActiveSubscriptions(customerId: string): Promise<Array<{ id: string }>> {
+    return [...this.subscriptions.values()]
+      .filter((subscription) => subscription.customer === customerId && subscription.status === 'active')
+      .map((subscription) => ({ id: subscription.id }))
   }
 
   async createCheckoutSession(input: {
     mode: 'subscription' | 'payment'
-    customerId: string
+    customerId?: string
     priceId: string
     quantity?: number
     successUrl: string
@@ -217,7 +244,12 @@ export class FakeStripe implements StripePort {
   async payOffSession(input: { customerId: string; priceId: string; quantity: number; idempotencyKey: string }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }> {
     const price = this.prices.get(input.priceId)
     if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
-    return { status: this.offSessionResult, invoiceId: `in_${input.idempotencyKey}`, amountCents: price.unitAmount * input.quantity }
+    const invoiceId = `in_${input.idempotencyKey}`
+    if (this.offSessionResult !== 'paid') {
+      this.voidedInvoiceIds.push(invoiceId)
+      return { status: 'failed', invoiceId, amountCents: 0 }
+    }
+    return { status: 'paid', invoiceId, amountCents: price.unitAmount * input.quantity }
   }
 
   async createCoupon(input: { percentOff?: number; amountOffCents?: number }): Promise<{ id: string }> {
@@ -299,18 +331,19 @@ export class FakeStripe implements StripePort {
     return intent
   }
 
-  async createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string> }): Promise<StripeSubscription> {
+  async createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string>; trialEnd?: number }): Promise<StripeSubscription> {
     const price = this.prices.get(input.priceId)
     if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
+    if (input.trialEnd) this.chargeTrialEnds.push(input.trialEnd)
     const id = createId('sub')
     const subscription: StripeSubscription = {
       id,
       customer: input.customerId,
       status: 'active',
       cancel_at_period_end: false,
-      current_period_end: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+      current_period_end: input.trialEnd ?? Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
       metadata: input.metadata,
-      items: { data: [{ price: { id: price.id, unit_amount: price.unitAmount, recurring: { interval: price.interval ?? 'month' } } }] },
+      items: { data: [{ price: { id: price.id, unit_amount: price.unitAmount, recurring: { interval: price.interval ?? 'month' } }, current_period_end: input.trialEnd }] },
     }
     this.subscriptions.set(id, subscription)
     return structuredClone(subscription)
@@ -335,7 +368,7 @@ export class FakeStripe implements StripePort {
       session.subscriptionId = subscriptionId
       this.subscriptions.set(subscriptionId, {
         id: subscriptionId,
-        customer: session.customerId,
+        customer: session.customerId ?? '',
         status: 'active',
         cancel_at_period_end: false,
         current_period_end: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,

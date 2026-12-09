@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Production hardening
+
+Schema 6 adds account email, name, and metadata, plus webhook inbox status. Postgres and MySQL transactions stay on the connection that opened them. Webhook signatures accept every `v1` value so a secret can rotate, and a failed delivery stays retryable. Hosts can replace the in-memory lock. RealStripe reuses an unchanged price, transfers `lookup_key` when the amount changes, expands the upgrade invoice, voids a failed auto top-up invoice, and sets `trial_end` on a subscription created from an already-paid charge. `current_period_end` is read from the subscription item when Stripe omits it at the top level. An account with an active subscription cannot open a second subscription Checkout. Guest catalog orders reuse the synced price.
+
 ### Docs
 
 Public docs now run from env and seed through mount, then the human, guest, and account paths: quickstart, concepts, compatibility, the decision tree, and the reference set. The skill states guest versus account rules, the indefinite access token, multi-currency prices, Nest and Next mounts, and stop conditions. The npm package ships `capabilities.json`, `payvora.integration.json`, and `schemas/`. `liveStripeNetwork` stays unsupported.

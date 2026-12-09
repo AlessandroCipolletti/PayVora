@@ -11,7 +11,7 @@ export interface StripeSubscription {
   cancel_at_period_end: boolean
   current_period_end: number
   metadata: Record<string, string>
-  items: { data: Array<{ price: { id: string; unit_amount: number; recurring?: { interval: string } } }> }
+  items: { data: Array<{ price: { id: string; unit_amount: number; recurring?: { interval: string } }; current_period_end?: number }> }
 }
 
 export interface CheckoutSessionResult {
@@ -52,10 +52,13 @@ export interface StripePort {
   }): Promise<CreatedPrice>
   ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string }): Promise<CreatedPrice>
   deactivatePrice(priceId: string): Promise<void>
-  createCustomer(input: { accountId: string; email?: string }): Promise<{ id: string }>
+  createCustomer(input: { accountId: string; email?: string; name?: string }): Promise<{ id: string }>
+  updateCustomer(input: { customerId: string; email?: string; name?: string }): Promise<{ id: string }>
+  listOpenCheckoutSessions(customerId: string): Promise<Array<{ id: string; mode: string; status: string }>>
+  listActiveSubscriptions(customerId: string): Promise<Array<{ id: string }>>
   createCheckoutSession(input: {
     mode: 'subscription' | 'payment'
-    customerId: string
+    customerId?: string
     priceId: string
     quantity?: number
     successUrl: string
@@ -87,5 +90,5 @@ export interface StripePort {
   retrievePaymentIntent(paymentIntentId: string): Promise<PaymentIntentResult>
   confirmSptPayment(input: { token: string; amount: number; currency: string; idempotencyKey: string; metadata: Record<string, string> }): Promise<PaymentIntentResult>
   refundPayment(input: { paymentIntentId: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }>
-  createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string> }): Promise<StripeSubscription>
+  createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string>; trialEnd?: number }): Promise<StripeSubscription>
 }

@@ -1,0 +1,27 @@
+import type { PayvoraStore } from '../../storage/store.js'
+import type { StripePort } from '../../stripe/types.js'
+
+export interface ModuleHost {
+  config: {
+    currency: string
+    now(): Date
+    quoteTtlSeconds: number
+    liveAuthorized: boolean
+    verifiedChannels: string[]
+    webhookVerifier?: (input: { rawBody: string; signature: string; secret?: string; nowMs: number }) => void | Promise<void>
+    stripe: { secretKey?: string; webhookSecret?: string; businessProfileId?: string; mode: string; channels: string[] }
+  }
+  stripe: StripePort | null
+  catalog: { syncPlan(id: string): Promise<{ id?: string } | null | undefined>; syncCreditPackage(id: string): Promise<{ id?: string } | null | undefined>; syncOneTimePrice(id: string): Promise<{ id?: string } | null | undefined>; listPublicPlans(): Promise<any[]>; listCreditPackages(publicOnly?: boolean): Promise<any[]>; listOneTimePrices(publicOnly?: boolean): Promise<any[]> }
+  services: { list(): Promise<any[]> }
+  credits: { grant(input: any): Promise<any> }
+  checkout: { createSubscription(input: any): Promise<any>; createCreditPackage(input: any): Promise<any>; createOneTime(input: any): Promise<any> }
+  discounts: { validate(input: any): Promise<any> }
+  webhooks: { handleEvent(event: any): Promise<any> }
+  use(): Promise<PayvoraStore>
+  requireStripe(): StripePort
+  channelEnabled(channel: string): boolean
+  withLock<T>(key: string, fn: () => Promise<T>): Promise<T>
+  buildOpenApi(): unknown
+  [extra: string]: any
+}

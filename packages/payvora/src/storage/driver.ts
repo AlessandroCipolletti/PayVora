@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { PayvoraError } from '../errors.js'
 
 export interface SqlDriver {
@@ -132,22 +133,46 @@ class SqliteDriver implements SqlDriver {
 
 export function toPg(sql: string): string {
   let index = 0
-  return sql.replace(/\?/g, () => `$${++index}`)
+  let quote = false
+  let output = ''
+  for (let cursor = 0; cursor < sql.length; cursor += 1) {
+    const char = sql[cursor]
+    if (char === "'") {
+      if (quote && sql[cursor + 1] === "'") {
+        output += "''"
+        cursor += 1
+        continue
+      }
+      quote = !quote
+      output += char
+      continue
+    }
+    if (char === '?' && !quote) {
+      index += 1
+      output += `$${index}`
+      continue
+    }
+    output += char
+  }
+  return output
 }
 
-class PostgresDriver implements SqlDriver {
-  dialect = 'postgres' as const
-  private depth = 0
-  private current: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>; release?: () => void } | null = null
-  private readonly pool: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>; connect: () => Promise<any>; end: () => Promise<void> }
+type PgClient = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>; release?: () => void }
 
-  constructor(pool: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>; connect: () => Promise<any>; end: () => Promise<void> }) {
+const postgresTransaction = new AsyncLocalStorage<PgClient>()
+
+export class PostgresDriver implements SqlDriver {
+  dialect = 'postgres' as const
+  private readonly pool: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>; connect: () => Promise<PgClient>; end: () => Promise<void> }
+
+  constructor(pool: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>; connect: () => Promise<PgClient>; end: () => Promise<void> }) {
     this.pool = pool
   }
 
   private async query(sql: string, params: unknown[] = []): Promise<{ rows: any[]; rowCount: number | null }> {
     const text = toPg(sql)
-    if (this.current) return this.current.query(text, clean(params))
+    const client = postgresTransaction.getStore()
+    if (client) return client.query(text, clean(params))
     return this.pool.query(text, clean(params))
   }
 
@@ -171,30 +196,22 @@ class PostgresDriver implements SqlDriver {
   }
 
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.depth > 0) {
-      this.depth += 1
-      try {
-        return await fn()
-      } finally {
-        this.depth -= 1
-      }
-    }
+    const existing = postgresTransaction.getStore()
+    if (existing) return fn()
     const client = await this.pool.connect()
-    this.current = client
-    this.depth = 1
-    try {
-      await client.query('BEGIN')
-      const result = await fn()
-      await client.query('COMMIT')
-      return result
-    } catch (error) {
-      await client.query('ROLLBACK')
-      throw error
-    } finally {
-      this.current = null
-      this.depth = 0
-      client.release()
-    }
+    return postgresTransaction.run(client, async () => {
+      try {
+        await client.query('BEGIN')
+        const result = await fn()
+        await client.query('COMMIT')
+        return result
+      } catch (error) {
+        await client.query('ROLLBACK')
+        throw error
+      } finally {
+        client.release?.()
+      }
+    })
   }
 
   async close(): Promise<void> {
@@ -202,87 +219,80 @@ class PostgresDriver implements SqlDriver {
   }
 }
 
-class MysqlDriver implements SqlDriver {
+type MysqlQueryable = {
+  query: (sql: string, params?: unknown[]) => Promise<[any, any]>
+  release?: () => void
+}
+
+const mysqlTransaction = new AsyncLocalStorage<MysqlQueryable>()
+
+export class MysqlDriver implements SqlDriver {
   dialect = 'mysql' as const
-  private chain: Promise<unknown> = Promise.resolve()
-  private inTx = false
-  private readonly connection: {
-    query: (sql: string, params?: unknown[]) => Promise<[any, any]>
-    end: () => Promise<void>
+  private readonly pool: MysqlQueryable & { getConnection: () => Promise<MysqlQueryable>; end: () => Promise<void> }
+
+  constructor(pool: MysqlQueryable & { getConnection: () => Promise<MysqlQueryable>; end: () => Promise<void> }) {
+    this.pool = pool
   }
 
-  constructor(connection: { query: (sql: string, params?: unknown[]) => Promise<[any, any]>; end: () => Promise<void> }) {
-    this.connection = connection
-  }
-
-  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.inTx) return fn()
-    const run = this.chain.then(fn, fn)
-    this.chain = run.then(
-      () => undefined,
-      () => undefined,
-    )
-    return run
+  private active(): MysqlQueryable {
+    return mysqlTransaction.getStore() ?? this.pool
   }
 
   private async queryRows(sql: string, params: unknown[] = []): Promise<any[]> {
-    const [rows] = await this.connection.query(sql, clean(params))
+    const [rows] = await this.active().query(sql, clean(params))
     if (!Array.isArray(rows)) return []
     return rows.map((row) => normalizeRow(row as Record<string, unknown>))
   }
 
   async exec(sql: string): Promise<void> {
-    await this.enqueue(async () => {
-      for (const statement of splitStatements(sql)) {
-        try {
-          await this.connection.query(statement)
-        } catch (error) {
-          if (!isIgnorableDdlError(error)) throw error
-        }
+    for (const statement of splitStatements(sql)) {
+      try {
+        await this.active().query(statement)
+      } catch (error) {
+        if (!isIgnorableDdlError(error)) throw error
       }
-    })
+    }
   }
 
   async get<T>(sql: string, params: unknown[] = []): Promise<T | undefined> {
-    const rows = await this.enqueue(() => this.queryRows(sql, params))
+    const rows = await this.queryRows(sql, params)
     return rows[0] as T | undefined
   }
 
   async all<T>(sql: string, params: unknown[] = []): Promise<T[]> {
-    return (await this.enqueue(() => this.queryRows(sql, params))) as T[]
+    return (await this.queryRows(sql, params)) as T[]
   }
 
   async run(sql: string, params: unknown[] = []): Promise<{ changes: number }> {
-    return this.enqueue(async () => {
-      const [result] = await this.connection.query(sql, clean(params))
-      const changes = result && typeof result === 'object' && 'affectedRows' in result ? Number((result as { affectedRows: number }).affectedRows ?? 0) : 0
-      return { changes }
-    })
+    const [result] = await this.active().query(sql, clean(params))
+    const changes = result && typeof result === 'object' && 'affectedRows' in result ? Number((result as { affectedRows: number }).affectedRows ?? 0) : 0
+    return { changes }
   }
 
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    return this.enqueue(async () => {
-      this.inTx = true
+    if (mysqlTransaction.getStore()) return fn()
+    const connection = await this.pool.getConnection()
+    return mysqlTransaction.run(connection, async () => {
       try {
-        await this.connection.query('BEGIN')
+        await connection.query('BEGIN')
         const result = await fn()
-        await this.connection.query('COMMIT')
+        await connection.query('COMMIT')
         return result
       } catch (error) {
         try {
-          await this.connection.query('ROLLBACK')
+          await connection.query('ROLLBACK')
         } catch {
           // Prefer the original error.
         }
         throw error
       } finally {
-        this.inTx = false
+        connection.release?.()
       }
     })
   }
 
   async close(): Promise<void> {
-    await this.connection.end()
+    await this.pool.end()
   }
 }
 
@@ -306,8 +316,8 @@ export async function openDriver(databaseUrl: string): Promise<SqlDriver> {
   }
   if (isMysqlUrl(databaseUrl)) {
     const mysql = await loadOptional('mysql2/promise')
-    const connection = await mysql.createConnection(mysqlConnectionUrl(databaseUrl))
-    return new MysqlDriver(connection)
+    const pool = mysql.createPool(mysqlConnectionUrl(databaseUrl))
+    return new MysqlDriver(pool)
   }
   throw new PayvoraError('UNSUPPORTED_DATABASE', { databaseUrl: 'redacted' })
 }

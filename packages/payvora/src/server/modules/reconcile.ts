@@ -1,0 +1,51 @@
+import { redactConfig, type ResolvedConfig } from '../../config.js'
+import { nowIso } from '../../ids.js'
+import type { ModuleHost } from './host.js'
+
+export async function runDoctor(host: ModuleHost, requiredVersion: number) {
+  await host.ready
+  const checks: Array<{ id: string; ok: boolean; level?: 'pass' | 'warn' | 'fail'; code?: string; detail?: string }> = []
+  const version = await host.store.schemaVersion()
+  checks.push({
+    id: 'migrations',
+    ok: version >= requiredVersion,
+    level: version >= requiredVersion ? 'pass' : 'fail',
+    code: version >= requiredVersion ? undefined : 'MIGRATION_REQUIRED',
+    detail: `version ${version}/${requiredVersion}`,
+  })
+  checks.push({ id: 'stripe', ok: host.config.stripe.mode === 'fake' || Boolean(host.config.stripe.secretKey), level: host.stripe ? 'pass' : 'fail', code: host.stripe ? undefined : 'STRIPE_NOT_CONFIGURED' })
+  checks.push({ id: 'webhook_secret', ok: host.config.stripe.mode === 'fake' || Boolean(host.config.stripe.webhookSecret), level: host.config.stripe.webhookSecret || host.config.stripe.mode === 'fake' ? 'pass' : 'fail', code: host.config.stripe.webhookSecret ? undefined : 'WEBHOOK_SECRET_MISSING' })
+  checks.push({ id: 'live_gate', ok: host.config.stripe.mode !== 'live' || host.config.liveAuthorized, level: host.config.stripe.mode === 'live' && !host.config.liveAuthorized ? 'fail' : 'pass', code: host.config.stripe.mode === 'live' && !host.config.liveAuthorized ? 'LIVE_MODE_NOT_AUTHORIZED' : undefined })
+  checks.push({ id: 'channels', ok: true, level: 'pass', detail: host.config.stripe.channels.join(',') || 'none' })
+  const mppWithoutProfile = host.config.stripe.channels.includes('mpp') && !host.config.stripe.businessProfileId
+  checks.push({
+    id: 'business_profile',
+    ok: true,
+    level: mppWithoutProfile ? 'warn' : 'pass',
+    code: mppWithoutProfile ? 'BUSINESS_PROFILE_MISSING' : undefined,
+    detail: host.config.stripe.businessProfileId ? 'present' : 'absent',
+  })
+  return { ok: checks.every((check) => check.ok), checks, config: redactConfig(host.config as unknown as ResolvedConfig) }
+}
+
+export async function runReconcile(host: ModuleHost, input: { dryRun: boolean } = { dryRun: true }) {
+  const store = await host.use()
+  const cutoff = new Date(host.config.now().getTime() - 15 * 60 * 1000).toISOString()
+  const stale = await store.countStaleAttempts(cutoff)
+  const outbox = await store.listPendingOutbox()
+  const due = await store.listAccountsDueDowngrade(nowIso(host.config.now()))
+  const recoverable = await store.listAttemptsWithIntent(cutoff)
+  const recovered = await host.recoverAttempts(recoverable, input.dryRun)
+  const purchases = await host.recoverPurchases(await store.listPurchasesWithIntent(cutoff), input.dryRun)
+  const findings = [
+    ...stale.map((row: { id: string; channel?: string; updated_at?: string }) => ({ code: 'STALE_ATTEMPT', detail: `${row.id} ${row.channel} since ${row.updated_at}` })),
+    ...recovered.findings,
+    ...purchases.findings,
+    ...outbox.map((row: { id: string; kind: string }) => ({ code: 'UNPUBLISHED_OUTBOX', detail: `${row.id} ${row.kind}` })),
+    ...due.map((account) => ({ code: 'DUE_DOWNGRADE', detail: `${account.accountId} -> ${account.pendingDowngradePlanId}` })),
+  ]
+  const expiredAttempts = input.dryRun ? [] : await store.expireStaleAttempts(cutoff)
+  if (!input.dryRun) await host.expireStripeSessions(stale, expiredAttempts)
+  const appliedDowngrades = !input.dryRun && due.length ? (await host.subscriptions.applyDueDowngrades()).applied : []
+  return { dryRun: input.dryRun, findings, appliedDowngrades, expiredAttempts, recoveredAttempts: recovered.recoveredAttempts, recoveredPurchases: purchases.recoveredPurchases }
+}
