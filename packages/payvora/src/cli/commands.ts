@@ -380,6 +380,7 @@ export async function workerCommand(env: NodeJS.ProcessEnv = process.env, option
     if (options.once) {
       const fulfillment = await payvora.fulfillment.runOnce()
       await payvora.outbox.processBatch()
+      await payvora.vouchers.expireDue()
       await payvora.credits.expireDueLots()
       await payvora.accounts.expireDueManualPlans()
       await payvora.trials.processDue()
@@ -392,6 +393,7 @@ export async function workerCommand(env: NodeJS.ProcessEnv = process.env, option
     while (running) {
       const result = await payvora.fulfillment.runOnce()
       const outbox = await payvora.outbox.processBatch()
+      await payvora.vouchers.expireDue()
       await payvora.credits.expireDueLots()
       await payvora.accounts.expireDueManualPlans()
       await payvora.trials.processDue()

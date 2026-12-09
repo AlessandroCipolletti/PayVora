@@ -3,6 +3,7 @@ import { discountMinor, disputeBlocksRefund, positive } from './modules/helpers.
 import { createAccounts, createPortal } from './modules/accounts.js'
 import { createAdmin } from './modules/admin.js'
 import { createTrials } from './modules/trials.js'
+import { createVouchers } from './modules/vouchers.js'
 import { createCatalog } from './modules/catalog.js'
 import { createCatalogs } from './modules/catalogs.js'
 import { createCheckout, overageLine } from './modules/checkout.js'
@@ -43,7 +44,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 14
+export const REQUIRED_SCHEMA_VERSION = 15
 
 const CONTRACT_ACCOUNT_RESET: Partial<AccountRow> = {
   cancelAtPeriodEnd: false,
@@ -1035,7 +1036,12 @@ export class Payvora {
 
   subscriptions = createSubscriptions(this as unknown as ModuleHost)
 
-  admin = createAdmin(this as unknown as ModuleHost)
+  vouchers = createVouchers(this as unknown as ModuleHost)
+
+  admin = {
+    ...createAdmin(this as unknown as ModuleHost),
+    vouchers: this.vouchers.admin,
+  }
 
   async registerService(definition: ServiceDefinition): Promise<void> {
     this.handlers.set(definition.id, definition)
@@ -1485,6 +1491,14 @@ export const HTTP_ROUTES = [
   { method: 'POST', path: '/v1/admin/catalogs/{catalogId}/entries', auth: 'admin', summary: 'Add or replace a draft catalog entry' },
   { method: 'POST', path: '/v1/admin/catalogs/{catalogId}/publish', auth: 'admin', summary: 'Publish a draft catalog' },
   { method: 'DELETE', path: '/v1/admin/catalogs/{catalogId}', auth: 'admin', summary: 'Delete a draft catalog' },
+  { method: 'POST', path: '/v1/accounts/{accountId}/vouchers/redeem', auth: 'owner', summary: 'Redeem a credit voucher' },
+  { method: 'POST', path: '/v1/admin/vouchers/batches', auth: 'admin', summary: 'Create a voucher batch' },
+  { method: 'POST', path: '/v1/admin/vouchers/batches/{batchId}/disable', auth: 'admin', summary: 'Disable a voucher batch' },
+  { method: 'POST', path: '/v1/admin/vouchers/batches/{batchId}/extend-expiry', auth: 'admin', summary: 'Extend voucher batch expiry' },
+  { method: 'POST', path: '/v1/admin/vouchers/batches/{batchId}/top-up', auth: 'admin', summary: 'Top up a voucher batch' },
+  { method: 'POST', path: '/v1/admin/vouchers/batches/{batchId}/revoke', auth: 'admin', summary: 'Revoke a voucher batch' },
+  { method: 'POST', path: '/v1/admin/vouchers/codes/{codeId}/disable', auth: 'admin', summary: 'Disable a voucher code' },
+  { method: 'POST', path: '/v1/admin/vouchers/codes/{codeId}/revoke', auth: 'admin', summary: 'Revoke a voucher code' },
   { method: 'POST', path: '/v1/admin/discounts', auth: 'admin', summary: 'Create or update a discount code' },
   { method: 'POST', path: '/v1/admin/discounts/{discountId}/sync', auth: 'admin', summary: 'Sync a discount code to Stripe' },
   { method: 'POST', path: '/v1/admin/discounts/{discountId}/deactivate', auth: 'admin', summary: 'Deactivate a discount code' },

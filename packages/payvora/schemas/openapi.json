@@ -915,6 +915,14 @@
     "/v1/admin/catalogs/{catalogId}/entries": { "post": { "summary": "Add or replace a draft catalog entry", "operationId": "post_v1_admin_catalogs_catalogId_entries", "tags": ["admin"], "responses": { "200": { "description": "Add or replace a draft catalog entry" } } } },
     "/v1/admin/catalogs/{catalogId}/publish": { "post": { "summary": "Publish a draft catalog", "operationId": "post_v1_admin_catalogs_catalogId_publish", "tags": ["admin"], "responses": { "200": { "description": "Publish a draft catalog" } } } },
     "/v1/admin/catalogs/{catalogId}": { "delete": { "summary": "Delete a draft catalog", "operationId": "delete_v1_admin_catalogs_catalogId", "tags": ["admin"], "responses": { "200": { "description": "Delete a draft catalog" } } } },
+    "/v1/accounts/{accountId}/vouchers/redeem": { "post": { "summary": "Redeem a credit voucher", "operationId": "post_v1_accounts_accountId_vouchers_redeem", "tags": ["accounts"], "responses": { "201": { "description": "Redeem a credit voucher" } } } },
+    "/v1/admin/vouchers/batches": { "post": { "summary": "Create a voucher batch", "operationId": "post_v1_admin_vouchers_batches", "tags": ["admin"], "responses": { "201": { "description": "Create a voucher batch" } } } },
+    "/v1/admin/vouchers/batches/{batchId}/disable": { "post": { "summary": "Disable a voucher batch", "operationId": "post_v1_admin_vouchers_batches_batchId_disable", "tags": ["admin"], "responses": { "200": { "description": "Disable a voucher batch" } } } },
+    "/v1/admin/vouchers/batches/{batchId}/extend-expiry": { "post": { "summary": "Extend voucher batch expiry", "operationId": "post_v1_admin_vouchers_batches_batchId_extend_expiry", "tags": ["admin"], "responses": { "200": { "description": "Extend voucher batch expiry" } } } },
+    "/v1/admin/vouchers/batches/{batchId}/top-up": { "post": { "summary": "Top up a voucher batch", "operationId": "post_v1_admin_vouchers_batches_batchId_top_up", "tags": ["admin"], "responses": { "200": { "description": "Top up a voucher batch" } } } },
+    "/v1/admin/vouchers/batches/{batchId}/revoke": { "post": { "summary": "Revoke a voucher batch", "operationId": "post_v1_admin_vouchers_batches_batchId_revoke", "tags": ["admin"], "responses": { "200": { "description": "Revoke a voucher batch" } } } },
+    "/v1/admin/vouchers/codes/{codeId}/disable": { "post": { "summary": "Disable a voucher code", "operationId": "post_v1_admin_vouchers_codes_codeId_disable", "tags": ["admin"], "responses": { "200": { "description": "Disable a voucher code" } } } },
+    "/v1/admin/vouchers/codes/{codeId}/revoke": { "post": { "summary": "Revoke a voucher code", "operationId": "post_v1_admin_vouchers_codes_codeId_revoke", "tags": ["admin"], "responses": { "200": { "description": "Revoke a voucher code" } } } },
     "/v1/admin/catalog/sync": {
       "post": {
         "summary": "Sync the catalog to Stripe",

@@ -504,9 +504,48 @@ CREATE TABLE IF NOT EXISTS payvora_catalog_entries (
   created_at TEXT NOT NULL,
   UNIQUE(catalog_id, plan_id)
 );
+CREATE TABLE IF NOT EXISTS payvora_voucher_batches (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  credits_amount INTEGER NOT NULL,
+  grant_mode TEXT NOT NULL,
+  expires_at TEXT,
+  disabled_at TEXT,
+  revoked_at TEXT,
+  metadata_json TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_vouchers (
+  id TEXT PRIMARY KEY,
+  batch_id TEXT NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  max_redemptions INTEGER NOT NULL,
+  redemption_count INTEGER NOT NULL DEFAULT 0,
+  recipient_hint TEXT,
+  disabled_at TEXT,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_voucher_redemptions (
+  id TEXT PRIMARY KEY,
+  voucher_id TEXT NOT NULL,
+  batch_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  lot_id TEXT,
+  credits_granted INTEGER NOT NULL,
+  ended_at TEXT,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(batch_id, account_id)
+);
 CREATE INDEX IF NOT EXISTS idx_payvora_trials_account ON payvora_trials(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_trial_signals_account ON payvora_trial_signals(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_catalog_entries_catalog ON payvora_catalog_entries(catalog_id);
+CREATE INDEX IF NOT EXISTS idx_payvora_vouchers_batch ON payvora_vouchers(batch_id);
+CREATE INDEX IF NOT EXISTS idx_payvora_voucher_redemptions_batch ON payvora_voucher_redemptions(batch_id);
+CREATE INDEX IF NOT EXISTS idx_payvora_voucher_redemptions_account ON payvora_voucher_redemptions(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_lots_account ON payvora_credit_lots(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_account ON payvora_purchases(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_intent ON payvora_purchases(stripe_payment_intent_id);

@@ -69,6 +69,14 @@ Auth:
 | POST | `/v1/admin/catalogs/{catalogId}/entries` | admin |
 | POST | `/v1/admin/catalogs/{catalogId}/publish` | admin |
 | DELETE | `/v1/admin/catalogs/{catalogId}` | admin |
+| POST | `/v1/accounts/{accountId}/vouchers/redeem` | owner |
+| POST | `/v1/admin/vouchers/batches` | admin |
+| POST | `/v1/admin/vouchers/batches/{batchId}/disable` | admin |
+| POST | `/v1/admin/vouchers/batches/{batchId}/extend-expiry` | admin |
+| POST | `/v1/admin/vouchers/batches/{batchId}/top-up` | admin |
+| POST | `/v1/admin/vouchers/batches/{batchId}/revoke` | admin |
+| POST | `/v1/admin/vouchers/codes/{codeId}/disable` | admin |
+| POST | `/v1/admin/vouchers/codes/{codeId}/revoke` | admin |
 | POST | `/v1/admin/discounts` | admin |
 | POST | `/v1/admin/discounts/{discountId}/sync` | admin |
 | POST | `/v1/admin/discounts/{discountId}/deactivate` | admin |

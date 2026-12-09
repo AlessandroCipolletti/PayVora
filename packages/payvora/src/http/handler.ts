@@ -127,6 +127,13 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
     if (transfer.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
     return json(await payvora.accounts.transferOwnership({ accountId: transfer.accountId, email: body.email, name: body.name, metadata: body.metadata }))
   }
+  const voucherRedeem = match(path, '/v1/accounts/:accountId/vouchers/redeem')
+  if (method === 'POST' && voucherRedeem) {
+    if (voucherRedeem.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
+    const idempotencyKey = request.headers.get('idempotency-key') ?? body.idempotencyKey
+    if (!idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'Idempotency-Key' })
+    return json(await payvora.vouchers.redeem({ accountId: voucherRedeem.accountId, code: body.code, recipientHint: body.recipientHint, idempotencyKey }), 201)
+  }
   const creditBalance = match(path, '/v1/accounts/:accountId/credits/balance')
   if (method === 'GET' && creditBalance) {
     if (creditBalance.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
@@ -221,6 +228,19 @@ async function adminRoute(options: PayvoraHandlerOptions, request: Request, path
   if (method === 'POST' && catalogPublish) return json(await payvora.catalogs.publish(catalogPublish.catalogId))
   const catalogDraft = match(path, '/v1/admin/catalogs/:catalogId')
   if (method === 'DELETE' && catalogDraft) return json(await payvora.catalogs.deleteDraft(catalogDraft.catalogId))
+  if (method === 'POST' && path === '/v1/admin/vouchers/batches') return json(await payvora.admin.vouchers.createBatch(body), 201)
+  const voucherDisable = match(path, '/v1/admin/vouchers/batches/:batchId/disable')
+  if (method === 'POST' && voucherDisable) return json(await payvora.admin.vouchers.disableBatch(voucherDisable.batchId))
+  const voucherExtend = match(path, '/v1/admin/vouchers/batches/:batchId/extend-expiry')
+  if (method === 'POST' && voucherExtend) return json(await payvora.admin.vouchers.extendExpiry(voucherExtend.batchId, body.expiresAt))
+  const voucherTopUp = match(path, '/v1/admin/vouchers/batches/:batchId/top-up')
+  if (method === 'POST' && voucherTopUp) return json(await payvora.admin.vouchers.topUpBatch(voucherTopUp.batchId, body.additionalCredits, { applyRetroactively: body.applyRetroactively }))
+  const voucherRevoke = match(path, '/v1/admin/vouchers/batches/:batchId/revoke')
+  if (method === 'POST' && voucherRevoke) return json(await payvora.admin.vouchers.revokeBatch(voucherRevoke.batchId))
+  const voucherCodeDisable = match(path, '/v1/admin/vouchers/codes/:codeId/disable')
+  if (method === 'POST' && voucherCodeDisable) return json(await payvora.admin.vouchers.disableCode(voucherCodeDisable.codeId))
+  const voucherCodeRevoke = match(path, '/v1/admin/vouchers/codes/:codeId/revoke')
+  if (method === 'POST' && voucherCodeRevoke) return json(await payvora.admin.vouchers.revokeCode(voucherCodeRevoke.codeId))
   if (method === 'POST' && path === '/v1/admin/discounts') return json(await payvora.discounts.upsert(body), 201)
   const sync = match(path, '/v1/admin/discounts/:discountId/sync')
   if (method === 'POST' && sync) return json(await payvora.discounts.sync(sync.discountId))

@@ -132,6 +132,47 @@ export interface CreditLotRow {
   updatedAt: string
 }
 
+export type VoucherKind = 'shared' | 'personal'
+export type VoucherGrantMode = 'credits_only' | 'standalone_access_or_credits'
+
+export interface VoucherBatchRow {
+  id: string
+  name: string
+  kind: VoucherKind
+  creditsAmount: number
+  grantMode: VoucherGrantMode
+  expiresAt: string | null
+  disabledAt: string | null
+  revokedAt: string | null
+  metadata: Record<string, unknown> | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface VoucherRow {
+  id: string
+  batchId: string
+  code: string
+  maxRedemptions: number
+  redemptionCount: number
+  recipientHint: string | null
+  disabledAt: string | null
+  revokedAt: string | null
+  createdAt: string
+}
+
+export interface VoucherRedemptionRow {
+  id: string
+  voucherId: string
+  batchId: string
+  accountId: string
+  lotId: string | null
+  creditsGranted: number
+  endedAt: string | null
+  revokedAt: string | null
+  createdAt: string
+}
+
 export type TrialStatus = 'pending_card' | 'active' | 'converting' | 'converted' | 'failed' | 'canceled'
 
 export interface TrialRow {
@@ -523,6 +564,50 @@ function mapLot(row: any): CreditLotRow {
   }
 }
 
+function mapVoucherBatch(row: any): VoucherBatchRow {
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    creditsAmount: Number(row.credits_amount),
+    grantMode: row.grant_mode,
+    expiresAt: row.expires_at ?? null,
+    disabledAt: row.disabled_at ?? null,
+    revokedAt: row.revoked_at ?? null,
+    metadata: row.metadata_json ? JSON.parse(row.metadata_json) : null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+function mapVoucher(row: any): VoucherRow {
+  return {
+    id: row.id,
+    batchId: row.batch_id,
+    code: row.code,
+    maxRedemptions: Number(row.max_redemptions),
+    redemptionCount: Number(row.redemption_count),
+    recipientHint: row.recipient_hint ?? null,
+    disabledAt: row.disabled_at ?? null,
+    revokedAt: row.revoked_at ?? null,
+    createdAt: row.created_at,
+  }
+}
+
+function mapVoucherRedemption(row: any): VoucherRedemptionRow {
+  return {
+    id: row.id,
+    voucherId: row.voucher_id,
+    batchId: row.batch_id,
+    accountId: row.account_id,
+    lotId: row.lot_id ?? null,
+    creditsGranted: Number(row.credits_granted),
+    endedAt: row.ended_at ?? null,
+    revokedAt: row.revoked_at ?? null,
+    createdAt: row.created_at,
+  }
+}
+
 function mapTrial(row: any): TrialRow {
   return {
     id: row.id,
@@ -827,6 +912,49 @@ export class PayvoraStore {
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [14, this.iso()])
       version = 14
     }
+    if (version < 15) {
+      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_voucher_batches (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        credits_amount INTEGER NOT NULL,
+        grant_mode TEXT NOT NULL,
+        expires_at TEXT,
+        disabled_at TEXT,
+        revoked_at TEXT,
+        metadata_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`)
+      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_vouchers (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL,
+        code TEXT NOT NULL UNIQUE,
+        max_redemptions INTEGER NOT NULL,
+        redemption_count INTEGER NOT NULL DEFAULT 0,
+        recipient_hint TEXT,
+        disabled_at TEXT,
+        revoked_at TEXT,
+        created_at TEXT NOT NULL
+      )`)
+      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_voucher_redemptions (
+        id TEXT PRIMARY KEY,
+        voucher_id TEXT NOT NULL,
+        batch_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        lot_id TEXT,
+        credits_granted INTEGER NOT NULL,
+        ended_at TEXT,
+        revoked_at TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE(batch_id, account_id)
+      )`)
+      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_vouchers_batch ON payvora_vouchers(batch_id)')
+      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_voucher_redemptions_batch ON payvora_voucher_redemptions(batch_id)')
+      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_voucher_redemptions_account ON payvora_voucher_redemptions(account_id)')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [15, this.iso()])
+      version = 15
+    }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
     this.migrated = true
@@ -1006,9 +1134,12 @@ export class PayvoraStore {
     return (await this.listCreditLots(input.accountId)).find((lot) => lot.id === id)!
   }
 
-  async updateCreditLot(id: string, patch: { remainingAmount?: number; frozen?: boolean }): Promise<void> {
-    if (patch.remainingAmount !== undefined) await this.db.run('UPDATE payvora_credit_lots SET remaining_amount=?, updated_at=? WHERE id=?', [patch.remainingAmount, this.iso(), id])
-    if (patch.frozen !== undefined) await this.db.run('UPDATE payvora_credit_lots SET frozen=?, updated_at=? WHERE id=?', [patch.frozen ? 1 : 0, this.iso(), id])
+  async updateCreditLot(id: string, patch: { remainingAmount?: number; frozen?: boolean; expiresAt?: string | null; initialAmount?: number }): Promise<void> {
+    const ts = this.iso()
+    if (patch.remainingAmount !== undefined) await this.db.run('UPDATE payvora_credit_lots SET remaining_amount=?, updated_at=? WHERE id=?', [patch.remainingAmount, ts, id])
+    if (patch.frozen !== undefined) await this.db.run('UPDATE payvora_credit_lots SET frozen=?, updated_at=? WHERE id=?', [patch.frozen ? 1 : 0, ts, id])
+    if (patch.initialAmount !== undefined) await this.db.run('UPDATE payvora_credit_lots SET initial_amount=?, updated_at=? WHERE id=?', [patch.initialAmount, ts, id])
+    if (patch.expiresAt !== undefined) await this.db.run('UPDATE payvora_credit_lots SET expires_at=?, updated_at=? WHERE id=?', [patch.expiresAt, ts, id])
   }
 
   async unfreezeCreditLots(accountId: string): Promise<void> {
@@ -2390,6 +2521,131 @@ export class PayvoraStore {
       const existing = await this.db.get('SELECT id FROM payvora_plan_topup_prices WHERE plan_id=? AND currency=?', [plan.id, plan.currency])
       if (!existing) await this.upsertPlanTopUp(plan.id, plan.currency, Number(plan.top_up_pack_amount_cents), Number(plan.top_up_pack_credits ?? 0))
     }
+  }
+
+  async insertVoucherBatch(input: { name: string; kind: VoucherKind; creditsAmount: number; grantMode: VoucherGrantMode; expiresAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<VoucherBatchRow> {
+    const id = createId('vba')
+    const ts = this.iso()
+    await this.db.run(
+      `INSERT INTO payvora_voucher_batches (id, name, kind, credits_amount, grant_mode, expires_at, metadata_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.name, input.kind, input.creditsAmount, input.grantMode, input.expiresAt ?? null, input.metadata ? JSON.stringify(input.metadata) : null, ts, ts],
+    )
+    return (await this.getVoucherBatch(id))!
+  }
+
+  async getVoucherBatch(id: string): Promise<VoucherBatchRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_voucher_batches WHERE id=?', [id])
+    return row ? mapVoucherBatch(row) : null
+  }
+
+  async updateVoucherBatch(id: string, patch: { creditsAmount?: number; expiresAt?: string | null; disabledAt?: string | null; revokedAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<VoucherBatchRow | null> {
+    const current = await this.getVoucherBatch(id)
+    if (!current) return null
+    const ts = this.iso()
+    await this.db.run(
+      `UPDATE payvora_voucher_batches SET credits_amount=?, expires_at=?, disabled_at=?, revoked_at=?, metadata_json=?, updated_at=? WHERE id=?`,
+      [
+        patch.creditsAmount ?? current.creditsAmount,
+        patch.expiresAt !== undefined ? patch.expiresAt : current.expiresAt,
+        patch.disabledAt !== undefined ? patch.disabledAt : current.disabledAt,
+        patch.revokedAt !== undefined ? patch.revokedAt : current.revokedAt,
+        patch.metadata !== undefined ? (patch.metadata ? JSON.stringify(patch.metadata) : null) : (current.metadata ? JSON.stringify(current.metadata) : null),
+        ts,
+        id,
+      ],
+    )
+    return this.getVoucherBatch(id)
+  }
+
+  async insertVoucher(input: { batchId: string; code: string; maxRedemptions: number; recipientHint?: string | null }): Promise<VoucherRow> {
+    const id = createId('vch')
+    await this.db.run(
+      `INSERT INTO payvora_vouchers (id, batch_id, code, max_redemptions, redemption_count, recipient_hint, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)`,
+      [id, input.batchId, input.code, input.maxRedemptions, input.recipientHint ?? null, this.iso()],
+    )
+    return (await this.getVoucher(id))!
+  }
+
+  async getVoucher(id: string): Promise<VoucherRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_vouchers WHERE id=?', [id])
+    return row ? mapVoucher(row) : null
+  }
+
+  async getVoucherByCode(code: string): Promise<VoucherRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_vouchers WHERE code=?', [code])
+    return row ? mapVoucher(row) : null
+  }
+
+  async listVouchers(batchId: string): Promise<VoucherRow[]> {
+    const rows = await this.db.all<any>('SELECT * FROM payvora_vouchers WHERE batch_id=? ORDER BY created_at, id', [batchId])
+    return rows.map(mapVoucher)
+  }
+
+  async updateVoucher(id: string, patch: { disabledAt?: string | null; revokedAt?: string | null }): Promise<void> {
+    if (patch.disabledAt !== undefined) await this.db.run('UPDATE payvora_vouchers SET disabled_at=? WHERE id=?', [patch.disabledAt, id])
+    if (patch.revokedAt !== undefined) await this.db.run('UPDATE payvora_vouchers SET revoked_at=? WHERE id=?', [patch.revokedAt, id])
+  }
+
+  async claimVoucherSlot(voucherId: string): Promise<boolean> {
+    const result = await this.db.run(
+      `UPDATE payvora_vouchers SET redemption_count = redemption_count + 1 WHERE id=? AND redemption_count < max_redemptions AND disabled_at IS NULL AND revoked_at IS NULL`,
+      [voucherId],
+    )
+    return result.changes === 1
+  }
+
+  async voucherBatchUsage(batchId: string): Promise<{ capacity: number; redeemed: number }> {
+    const row = await this.db.get<{ capacity: number | string | null; redeemed: number | string | null }>(
+      'SELECT COALESCE(SUM(max_redemptions), 0) AS capacity, COALESCE(SUM(redemption_count), 0) AS redeemed FROM payvora_vouchers WHERE batch_id=?',
+      [batchId],
+    )
+    return { capacity: Number(row?.capacity ?? 0), redeemed: Number(row?.redeemed ?? 0) }
+  }
+
+  async insertVoucherRedemption(input: { id: string; voucherId: string; batchId: string; accountId: string; lotId: string; creditsGranted: number }): Promise<VoucherRedemptionRow> {
+    await this.db.run(
+      `INSERT INTO payvora_voucher_redemptions (id, voucher_id, batch_id, account_id, lot_id, credits_granted, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [input.id, input.voucherId, input.batchId, input.accountId, input.lotId, input.creditsGranted, this.iso()],
+    )
+    return (await this.getVoucherRedemption(input.id))!
+  }
+
+  async getVoucherRedemption(id: string): Promise<VoucherRedemptionRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_voucher_redemptions WHERE id=?', [id])
+    return row ? mapVoucherRedemption(row) : null
+  }
+
+  async getVoucherRedemptionForAccount(batchId: string, accountId: string): Promise<VoucherRedemptionRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_voucher_redemptions WHERE batch_id=? AND account_id=?', [batchId, accountId])
+    return row ? mapVoucherRedemption(row) : null
+  }
+
+  async listVoucherRedemptions(batchId: string): Promise<VoucherRedemptionRow[]> {
+    const rows = await this.db.all<any>('SELECT * FROM payvora_voucher_redemptions WHERE batch_id=? ORDER BY created_at, id', [batchId])
+    return rows.map(mapVoucherRedemption)
+  }
+
+  async listVoucherRedemptionsForCode(voucherId: string): Promise<VoucherRedemptionRow[]> {
+    const rows = await this.db.all<any>('SELECT * FROM payvora_voucher_redemptions WHERE voucher_id=? ORDER BY created_at, id', [voucherId])
+    return rows.map(mapVoucherRedemption)
+  }
+
+  async listDueVoucherRedemptions(nowIsoValue: string): Promise<VoucherRedemptionRow[]> {
+    const rows = await this.db.all<any>(
+      `SELECT r.* FROM payvora_voucher_redemptions r
+       JOIN payvora_voucher_batches b ON b.id = r.batch_id
+       WHERE r.ended_at IS NULL AND r.revoked_at IS NULL AND b.revoked_at IS NULL
+         AND b.expires_at IS NOT NULL AND b.expires_at <= ?
+       ORDER BY r.created_at, r.id`,
+      [nowIsoValue],
+    )
+    return rows.map(mapVoucherRedemption)
+  }
+
+  async updateVoucherRedemption(id: string, patch: { endedAt?: string | null; revokedAt?: string | null; creditsGranted?: number }): Promise<void> {
+    if (patch.endedAt !== undefined) await this.db.run('UPDATE payvora_voucher_redemptions SET ended_at=? WHERE id=?', [patch.endedAt, id])
+    if (patch.revokedAt !== undefined) await this.db.run('UPDATE payvora_voucher_redemptions SET revoked_at=? WHERE id=?', [patch.revokedAt, id])
+    if (patch.creditsGranted !== undefined) await this.db.run('UPDATE payvora_voucher_redemptions SET credits_granted=? WHERE id=?', [patch.creditsGranted, id])
   }
 }
 

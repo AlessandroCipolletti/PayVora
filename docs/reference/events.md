@@ -62,8 +62,13 @@ Billing changes write a typed `PayvoraDomainEvent` in the same database transact
 | `dispute.created` | A dispute is opened |
 | `dispute.updated` | A dispute status changes |
 | `dispute.closed` | A dispute is closed |
+| `voucher.created` | An admin creates a voucher batch |
+| `voucher.redeemed` | An account redeems a voucher code |
+| `voucher.expired` | A voucher grant reaches its expiry |
+| `voucher.revoked` | An admin claws back a voucher grant |
+| `voucher.batch_threshold_crossed` | A batch crosses 50%, 80%, or 100% of its redemption capacity |
 
-`voucher.*` is reserved. Current flows do not emit it.
+Each threshold is emitted once for a batch. A redemption that jumps across more than one threshold emits each newly crossed value. Payvora does not send the codes. The host delivers them.
 
 A listener that throws does not undo the billing change. The row stays pending, `attempts` increases, and `next_attempt_at` moves out by exponential backoff, capped at one hour. After `max_attempts` (8) the row becomes `dead_letter`. `outbox.processBatch({ limit, leaseMs })` claims due rows, runs listeners, and publishes or retries them. `outbox.listDeadLetters` and `outbox.replay(id)` retry one dead letter. Admin HTTP exposes `GET /v1/admin/outbox/dead-letters` and `POST /v1/admin/outbox/{id}/replay`.
 

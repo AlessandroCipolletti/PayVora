@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Credit vouchers
+
+Schema 15 adds opt-in credit voucher and access-code batches. A batch is either one shared code with a redemption cap or up to 1,000 single-use personal codes. Redeeming a code grants a time-boxed promo credit lot, including to an account with no subscription. The same account can redeem a batch once. Disabling a batch or code blocks new redemptions and leaves existing grants in place. Extending the expiry updates active lots. A top-up can raise the batch value for future redemptions or add credits to active grants. Revoking claws back only unspent credits. A worker sweep ends grants after the batch expiry. Depletion events fire at 50%, 80%, and 100% of the batch capacity. The host decides the integer credit amount. Payvora does not convert a currency budget into credits and does not send the codes.
+
 ### Versioned catalogs
 
 Schema 14 adds opt-in immutable catalog versions. A draft can be edited without calling Stripe. Publishing hashes the commercial terms, reuses matching Stripe prices and coupons, and archives the previous default catalog. Existing subscribers stay on the catalog entry they bought. Resolution checks a cohort catalog, then an active promotional overlay, then the subscriber's bound catalog, then the published default. `catalog.upsertPlan`, `listPublicPlans`, and `syncAll` keep working when no versioned catalog is used.
