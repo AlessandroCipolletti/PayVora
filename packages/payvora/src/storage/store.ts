@@ -1,13 +1,14 @@
 import { createId, nowIso } from '../ids.js'
 import { pruneBatch } from './sql.js'
 import { runMigrations } from './migrations.js'
+import { insertPayment, getPayment, findPaymentByProvider, listPaymentsForOrder, setPaymentRefunded, setPaymentDispute, listPayments } from './repositories/payments.js'
 import { listCreditLots, insertCreditLot, updateCreditLot, unfreezeCreditLots, refreshCreditBalance, sumDebitsSince, insertCreditMilestone, listDueCreditLots, listLedger, getLedger, insertLedger, addMeteredOverage, insertCreditReservation, getCreditReservation, getCreditReservationByKey, listDueCreditReservations, sumHeldReservations, updateCreditReservation, insertCreditDrip, getCreditDrip, getActiveCreditDrip, listDueCreditDrips, updateCreditDrip, cancelAccountCreditDrips } from './repositories/credits.js'
 import { findAccountByScheduleId, insertUpgradeAttempt, resolveUpgradeAttempts, listUpgradeAttempts, ensureAccount, getAccount, updateAccount, listAccounts, listAccountsDueDowngrade, lockAccount, listExpiredManualPlans, insertCustomContract, updateCustomContract, getCustomContract, findCustomProductId, upsertAccountAddon, getAccountAddon, listAccountAddons, removeAccountAddons } from './repositories/accounts.js'
 import { nextCatalogVersion, insertCatalog, getCatalog, updateCatalog, archiveOtherDefaults, publishedDefault, activeOverlay, insertCatalogEntry, updateCatalogEntry, getCatalogEntry, listCatalogEntries, deleteCatalog } from './repositories/catalogs.js'
 import { upsertPlan, upsertPriceRow, getPlanBySlug, getPlan, listPlans, markPlanStripe, findPlanPriceByStripePriceId, listPrices, markPriceSynced, upsertPackage, getPackage, getPackageBySlug, listPackages, markPackageStripe, upsertOneTime, getOneTime, getOneTimeBySlug, listOneTime, markOneTimeStripe, upsertPackagePrice, listPackagePrices, markPackagePriceSynced, upsertOneTimeAmount, listOneTimeAmounts, markOneTimeAmountSynced, upsertPlanTopUp, listPlanTopUps, markPlanTopUpSynced, markPlanMeter, upsertPlanOveragePrice, listPlanOveragePrices, markPlanOverageSynced, setPlanActive, setPackageActive, setOneTimeActive, upsertAddon, getAddon, getAddonBySlug, findAddonByStripePriceId, listAddons, markAddonStripe } from './repositories/catalog.js'
 import type { SqlDriver } from './driver.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow } from './rows.js'
-import { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm, mapPurchase, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
+import { readAggregate, mapOutboxSummary, page, mapRedemption, mapAudit, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm, mapPurchase, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow }
 export { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAccount, mapCatalog, mapCatalogEntry, parseJson, parseRollover, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, parseMetadata, clampLimit, decodeCursor, encodeCursor, likeTerm, mapAddon, mapAccountAddon, mapCreditDrip, mapPurchase, parsePlanIds, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 // Compatibility surface. Callers keep using these methods; each one delegates to a repository.
@@ -204,92 +205,31 @@ export class PayvoraStore {
   }
 
   async insertPayment(input: { accountId?: string | null; orderId?: string | null; type: string; amountCents: number; currency: string; providerObjectId?: string | null; metadata?: Record<string, unknown>; planId?: string | null; packageId?: string | null; oneTimePriceId?: string | null; channel?: string | null }): Promise<void> {
-    if (input.providerObjectId) {
-      const existing = await this.db.get('SELECT id FROM payvora_payment_logs WHERE provider_object_id=? AND type=?', [input.providerObjectId, input.type])
-      if (existing) return
-    }
-    const createdAt = this.iso()
-    const reported = input.amountCents > 0 ? this.reportAmount?.(input.currency, input.amountCents, createdAt) ?? null : null
-    await this.db.run(
-      `INSERT INTO payvora_payment_logs (id, account_id, order_id, type, amount_cents, currency, provider_object_id, metadata_json, plan_id, package_id, one_time_price_id, channel, refunded_amount_cents, disputed_amount_cents, reporting_currency, reporting_amount_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)`,
-      [createId('pay'), input.accountId ?? null, input.orderId ?? null, input.type, input.amountCents, input.currency, input.providerObjectId ?? null, input.metadata ? JSON.stringify(input.metadata) : null, input.planId ?? null, input.packageId ?? null, input.oneTimePriceId ?? null, input.channel ?? null, reported?.currency ?? null, reported?.amountCents ?? null, createdAt],
-    )
+    return insertPayment(this, input)
   }
 
   async getPayment(id: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_payment_logs WHERE id=?', [id])
-    return row ? mapPayment(row) : null
+    return getPayment(this, id)
   }
 
   async findPaymentByProvider(providerObjectId: string): Promise<any | null> {
-    const row = await this.db.get<any>(`SELECT * FROM payvora_payment_logs WHERE provider_object_id=? AND type <> 'refund' ORDER BY created_at DESC LIMIT 1`, [providerObjectId])
-    return row ? mapPayment(row) : null
+    return findPaymentByProvider(this, providerObjectId)
   }
 
   async listPaymentsForOrder(orderId: string): Promise<any[]> {
-    const rows = await this.db.all<any>(`SELECT * FROM payvora_payment_logs WHERE order_id=? AND type <> 'refund' AND amount_cents > 0 ORDER BY created_at ASC`, [orderId])
-    return rows.map(mapPayment)
+    return listPaymentsForOrder(this, orderId)
   }
 
   async setPaymentRefunded(id: string, refundedAmountCents: number): Promise<void> {
-    const current = await this.getPayment(id)
-    if (!current) return
-    const next = Math.max(0, Math.min(current.amountCents, refundedAmountCents))
-    const reported = this.reportAmount?.(current.currency, next, current.createdAt) ?? null
-    await this.db.run('UPDATE payvora_payment_logs SET refunded_amount_cents=?, reporting_refunded_cents=? WHERE id=?', [next, reported?.amountCents ?? null, id])
+    return setPaymentRefunded(this, id, refundedAmountCents)
   }
 
   async setPaymentDispute(id: string, input: { status: string; disputedAmountCents: number }): Promise<void> {
-    const current = await this.getPayment(id)
-    if (!current) return
-    const reported = this.reportAmount?.(current.currency, input.disputedAmountCents, current.createdAt) ?? null
-    await this.db.run('UPDATE payvora_payment_logs SET dispute_status=?, disputed_amount_cents=?, reporting_disputed_cents=? WHERE id=?', [input.status, input.disputedAmountCents, reported?.amountCents ?? null, id])
+    return setPaymentDispute(this, id, input)
   }
 
   async listPayments(query: ListQuery = {}): Promise<Page<any>> {
-    const limit = clampLimit(query.limit)
-    const cursor = decodeCursor(query.cursor)
-    const q = likeTerm(query.q)
-    const rows = await this.db.all<any>(
-      `SELECT * FROM payvora_payment_logs
-       WHERE (? IS NULL OR account_id = ?)
-         AND (? IS NULL OR plan_id = ?)
-         AND (? IS NULL OR package_id = ?)
-         AND (? IS NULL OR one_time_price_id = ?)
-         AND (? IS NULL OR type = ?)
-         AND (? IS NULL OR created_at >= ?)
-         AND (? IS NULL OR created_at <= ?)
-         AND (? IS NULL OR account_id LIKE ? OR type LIKE ? OR COALESCE(provider_object_id, '') LIKE ?)
-         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
-       ORDER BY created_at DESC, id DESC
-       LIMIT ?`,
-      [
-        query.accountId ?? null,
-        query.accountId ?? null,
-        query.planId ?? null,
-        query.planId ?? null,
-        query.packageId ?? null,
-        query.packageId ?? null,
-        query.oneTimePriceId ?? null,
-        query.oneTimePriceId ?? null,
-        query.type ?? null,
-        query.type ?? null,
-        query.from ?? null,
-        query.from ?? null,
-        query.to ?? null,
-        query.to ?? null,
-        q,
-        q,
-        q,
-        q,
-        cursor?.createdAt ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.id ?? null,
-        limit + 1,
-      ],
-    )
-    return page(rows, limit, mapPayment, (row) => row.id)
+    return listPayments(this, query)
   }
 
   async audit(input: { accountId?: string | null; actorType?: string; action: string; payload?: Record<string, unknown> }): Promise<void> {
