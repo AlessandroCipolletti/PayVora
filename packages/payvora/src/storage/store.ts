@@ -1,10 +1,11 @@
 import { createId, nowIso } from '../ids.js'
 import { pruneBatch, quoteIdent } from './sql.js'
 import { runMigrations } from './migrations.js'
+import { nextCatalogVersion, insertCatalog, getCatalog, updateCatalog, archiveOtherDefaults, publishedDefault, activeOverlay, insertCatalogEntry, updateCatalogEntry, getCatalogEntry, listCatalogEntries, deleteCatalog } from './repositories/catalogs.js'
 import { upsertPlan, upsertPriceRow, getPlanBySlug, getPlan, listPlans, markPlanStripe, findPlanPriceByStripePriceId, listPrices, markPriceSynced, upsertPackage, getPackage, getPackageBySlug, listPackages, markPackageStripe, upsertOneTime, getOneTime, getOneTimeBySlug, listOneTime, markOneTimeStripe, upsertPackagePrice, listPackagePrices, markPackagePriceSynced, upsertOneTimeAmount, listOneTimeAmounts, markOneTimeAmountSynced, upsertPlanTopUp, listPlanTopUps, markPlanTopUpSynced, markPlanMeter, upsertPlanOveragePrice, listPlanOveragePrices, markPlanOverageSynced, setPlanActive, setPackageActive, setOneTimeActive, upsertAddon, getAddon, getAddonBySlug, findAddonByStripePriceId, listAddons, markAddonStripe } from './repositories/catalog.js'
 import type { SqlDriver } from './driver.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow } from './rows.js'
-import { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapAccount, mapCatalog, mapCatalogEntry, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm, mapAccountAddon, mapCreditDrip, mapPurchase, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
+import { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapAccount, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm, mapAccountAddon, mapCreditDrip, mapPurchase, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow }
 export { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAccount, mapCatalog, mapCatalogEntry, parseJson, parseRollover, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, parseMetadata, clampLimit, decodeCursor, encodeCursor, likeTerm, mapAddon, mapAccountAddon, mapCreditDrip, mapPurchase, parsePlanIds, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 // Compatibility surface. Callers keep using these methods; each one delegates to a repository.
@@ -1194,94 +1195,51 @@ export class PayvoraStore {
   }
 
   async nextCatalogVersion(): Promise<number> {
-    const row = await this.db.get<{ version: number | string | null }>('SELECT MAX(version) AS version FROM payvora_catalogs')
-    return Number(row?.version ?? 0) + 1
+    return nextCatalogVersion(this)
   }
 
   async insertCatalog(input: { name: string; parentCatalogId?: string | null; isOverlay?: boolean; overlayStartsAt?: string | null; overlayEndsAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<CatalogRow> {
-    const id = createId('cat')
-    const version = await this.nextCatalogVersion()
-    await this.db.run(
-      `INSERT INTO payvora_catalogs (id, version, name, status, parent_catalog_id, is_overlay, overlay_starts_at, overlay_ends_at, metadata_json, created_at)
-       VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`,
-      [id, version, input.name, input.parentCatalogId ?? null, input.isOverlay ? 1 : 0, input.overlayStartsAt ?? null, input.overlayEndsAt ?? null, input.metadata ? JSON.stringify(input.metadata) : null, this.iso()],
-    )
-    return (await this.getCatalog(id))!
+    return insertCatalog(this, input)
   }
 
   async getCatalog(id: string): Promise<CatalogRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_catalogs WHERE id=?', [id])
-    return row ? mapCatalog(row) : null
+    return getCatalog(this, id)
   }
 
   async updateCatalog(id: string, patch: { status?: CatalogStatus; configHash?: string | null; publishedAt?: string | null }): Promise<void> {
-    const sets: string[] = []
-    const values: unknown[] = []
-    if (patch.status !== undefined) {
-      sets.push('status=?')
-      values.push(patch.status)
-    }
-    if (patch.configHash !== undefined) {
-      sets.push('config_hash=?')
-      values.push(patch.configHash)
-    }
-    if (patch.publishedAt !== undefined) {
-      sets.push('published_at=?')
-      values.push(patch.publishedAt)
-    }
-    if (!sets.length) return
-    values.push(id)
-    await this.db.run(`UPDATE payvora_catalogs SET ${sets.join(', ')} WHERE id=?`, values)
+    return updateCatalog(this, id, patch)
   }
 
   async archiveOtherDefaults(exceptId: string): Promise<void> {
-    await this.db.run(`UPDATE payvora_catalogs SET status='archived' WHERE status='published' AND is_overlay=0 AND id<>?`, [exceptId])
+    return archiveOtherDefaults(this, exceptId)
   }
 
   async publishedDefault(): Promise<CatalogRow | null> {
-    const row = await this.db.get<any>(`SELECT * FROM payvora_catalogs WHERE status='published' AND is_overlay=0 ORDER BY version DESC LIMIT 1`)
-    return row ? mapCatalog(row) : null
+    return publishedDefault(this)
   }
 
   async activeOverlay(nowIsoValue: string): Promise<CatalogRow | null> {
-    const row = await this.db.get<any>(
-      `SELECT * FROM payvora_catalogs WHERE status='published' AND is_overlay=1 AND overlay_starts_at IS NOT NULL AND overlay_ends_at IS NOT NULL AND overlay_starts_at<=? AND overlay_ends_at>=? ORDER BY version DESC LIMIT 1`,
-      [nowIsoValue, nowIsoValue],
-    )
-    return row ? mapCatalog(row) : null
+    return activeOverlay(this, nowIsoValue)
   }
 
   async insertCatalogEntry(input: Omit<CatalogEntryRow, 'id' | 'configHash' | 'createdAt'>): Promise<CatalogEntryRow> {
-    const id = createId('ent')
-    await this.db.run(
-      `INSERT INTO payvora_catalog_entries (
-        id, catalog_id, plan_id, display_order, visibility, credits_per_period, prices_json, overage_json, topup_json, rollover_policy_json, discount_rules_json, trial_config_json, annual_credit_release_mode, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, input.catalogId, input.planId, input.displayOrder, input.visibility, input.creditsPerPeriod, JSON.stringify(input.prices), input.overage ? JSON.stringify(input.overage) : null, input.topup ? JSON.stringify(input.topup) : null, input.rolloverPolicy ? JSON.stringify(input.rolloverPolicy) : null, input.discountRules ? JSON.stringify(input.discountRules) : null, input.trialConfig ? JSON.stringify(input.trialConfig) : null, input.annualCreditReleaseMode, this.iso()],
-    )
-    return (await this.getCatalogEntry(id))!
+    return insertCatalogEntry(this, input)
   }
 
   async updateCatalogEntry(id: string, input: Omit<CatalogEntryRow, 'id' | 'catalogId' | 'createdAt'>): Promise<void> {
-    await this.db.run(
-      `UPDATE payvora_catalog_entries SET plan_id=?, display_order=?, visibility=?, credits_per_period=?, prices_json=?, overage_json=?, topup_json=?, rollover_policy_json=?, discount_rules_json=?, trial_config_json=?, annual_credit_release_mode=?, config_hash=? WHERE id=?`,
-      [input.planId, input.displayOrder, input.visibility, input.creditsPerPeriod, JSON.stringify(input.prices), input.overage ? JSON.stringify(input.overage) : null, input.topup ? JSON.stringify(input.topup) : null, input.rolloverPolicy ? JSON.stringify(input.rolloverPolicy) : null, input.discountRules ? JSON.stringify(input.discountRules) : null, input.trialConfig ? JSON.stringify(input.trialConfig) : null, input.annualCreditReleaseMode, input.configHash, id],
-    )
+    return updateCatalogEntry(this, id, input)
   }
 
   async getCatalogEntry(id: string): Promise<CatalogEntryRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_catalog_entries WHERE id=?', [id])
-    return row ? mapCatalogEntry(row) : null
+    return getCatalogEntry(this, id)
   }
 
   async listCatalogEntries(catalogId: string): Promise<CatalogEntryRow[]> {
-    const rows = await this.db.all<any>('SELECT * FROM payvora_catalog_entries WHERE catalog_id=? ORDER BY display_order ASC, plan_id ASC', [catalogId])
-    return rows.map(mapCatalogEntry)
+    return listCatalogEntries(this, catalogId)
   }
 
   async deleteCatalog(id: string): Promise<void> {
-    await this.db.run('DELETE FROM payvora_catalog_entries WHERE catalog_id=?', [id])
-    await this.db.run('DELETE FROM payvora_catalogs WHERE id=?', [id])
+    return deleteCatalog(this, id)
   }
 
   async upsertPlanOveragePrice(planId: string, currency: string, interval: string, unitAmountMinor: number): Promise<OveragePriceRow> {
