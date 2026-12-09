@@ -1,6 +1,7 @@
 import { createId, nowIso } from '../ids.js'
 import { pruneBatch } from './sql.js'
 import { runMigrations } from './migrations.js'
+import { insertTrial, updateTrial, getTrial, getTrialBySetupIntent, findOpenTrial, listTrialsNeedingReminder, listTrialsDueForCharge, insertTrialSignal, countTrialSignals } from './repositories/trials.js'
 import { insertOutbox, insertDomainEvent, listPendingOutbox, outboxCounts, claimOutbox, claimOutboxById, markOutboxPublished, failOutbox, resetOutbox, listDeadLetters, publishOutbox, insertJob, claimJob, updateJob, outboxStatus } from './repositories/outbox.js'
 import { upsertService, listServices, getService, insertQuote, getQuote, consumeQuote, insertOrder, getOrder, updateOrder, insertAttempt, listAttempts, updateAttempt, insertChallenge, getChallenge, latestChallenge, findOpenChallenge, updateChallenge, countStaleAttempts, findAttemptByPaymentIntent, listAttemptsWithIntent, expireStaleAttempts, insertPurchase, getPurchase, findOpenPurchase, findPurchaseByOrder, findPurchaseByIdempotency, findPurchaseByPaymentIntent, updatePurchase, listPurchasesWithIntent } from './repositories/orders.js'
 import { upsertDiscount, getDiscountByCode, getDiscount, listDiscounts, markDiscountStripe, clearDiscountStripe, deactivateDiscount, redemptionCount, insertRedemption, redemptionBySession, listRedemptions } from './repositories/discounts.js'
@@ -11,7 +12,7 @@ import { nextCatalogVersion, insertCatalog, getCatalog, updateCatalog, archiveOt
 import { upsertPlan, upsertPriceRow, getPlanBySlug, getPlan, listPlans, markPlanStripe, findPlanPriceByStripePriceId, listPrices, markPriceSynced, upsertPackage, getPackage, getPackageBySlug, listPackages, markPackageStripe, upsertOneTime, getOneTime, getOneTimeBySlug, listOneTime, markOneTimeStripe, upsertPackagePrice, listPackagePrices, markPackagePriceSynced, upsertOneTimeAmount, listOneTimeAmounts, markOneTimeAmountSynced, upsertPlanTopUp, listPlanTopUps, markPlanTopUpSynced, markPlanMeter, upsertPlanOveragePrice, listPlanOveragePrices, markPlanOverageSynced, setPlanActive, setPackageActive, setOneTimeActive, upsertAddon, getAddon, getAddonBySlug, findAddonByStripePriceId, listAddons, markAddonStripe } from './repositories/catalog.js'
 import type { SqlDriver } from './driver.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow } from './rows.js'
-import { page, mapAudit, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm } from './mappers.js'
+import { page, mapAudit, mapVoucherBatch, mapVoucher, mapVoucherRedemption, clampLimit, decodeCursor, likeTerm } from './mappers.js'
 export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow }
 export { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAccount, mapCatalog, mapCatalogEntry, parseJson, parseRollover, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, parseMetadata, clampLimit, decodeCursor, encodeCursor, likeTerm, mapAddon, mapAccountAddon, mapCreditDrip, mapPurchase, parsePlanIds, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 // Compatibility surface. Callers keep using these methods; each one delegates to a repository.
@@ -567,97 +568,39 @@ export class PayvoraStore {
   }
 
   async insertTrial(input: { accountId: string; status: string; setupIntentId?: string | null; targetPlanId?: string | null; targetInterval?: string | null; currency?: string | null; trialCredits?: number; stepDownPlanId?: string | null; autoChargeDiscountCode?: string | null }): Promise<TrialRow> {
-    const id = createId('trl')
-    const ts = this.iso()
-    await this.db.run(
-      `INSERT INTO payvora_trials (
-        id, account_id, status, setup_intent_id, target_plan_id, target_interval, currency, trial_credits,
-        step_down_plan_id, auto_charge_discount_code, charge_attempts, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-      [id, input.accountId, input.status, input.setupIntentId ?? null, input.targetPlanId ?? null, input.targetInterval ?? null, input.currency ?? null, input.trialCredits ?? 0, input.stepDownPlanId ?? null, input.autoChargeDiscountCode ?? null, ts, ts],
-    )
-    return (await this.getTrial(id))!
+    return insertTrial(this, input)
   }
 
   async updateTrial(id: string, patch: Partial<TrialRow>): Promise<void> {
-    const columns: Array<[keyof TrialRow, string]> = [
-      ['status', 'status'],
-      ['setupIntentId', 'setup_intent_id'],
-      ['paymentMethodId', 'payment_method_id'],
-      ['cardFingerprint', 'card_fingerprint'],
-      ['cardFunding', 'card_funding'],
-      ['targetPlanId', 'target_plan_id'],
-      ['targetInterval', 'target_interval'],
-      ['currency', 'currency'],
-      ['trialCredits', 'trial_credits'],
-      ['startsAt', 'starts_at'],
-      ['endsAt', 'ends_at'],
-      ['reminderSentAt', 'reminder_sent_at'],
-      ['chargeAttempts', 'charge_attempts'],
-      ['nextChargeAt', 'next_charge_at'],
-      ['lastDeclineCode', 'last_decline_code'],
-      ['stepDownPlanId', 'step_down_plan_id'],
-      ['autoChargeDiscountCode', 'auto_charge_discount_code'],
-      ['cancelReason', 'cancel_reason'],
-    ]
-    const sets: string[] = []
-    const params: unknown[] = []
-    for (const [key, column] of columns) {
-      if (patch[key] !== undefined) {
-        sets.push(`${column}=?`)
-        params.push(patch[key])
-      }
-    }
-    if (!sets.length) return
-    sets.push('updated_at=?')
-    params.push(this.iso(), id)
-    await this.db.run(`UPDATE payvora_trials SET ${sets.join(', ')} WHERE id=?`, params)
+    return updateTrial(this, id, patch)
   }
 
   async getTrial(id: string): Promise<TrialRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_trials WHERE id=?', [id])
-    return row ? mapTrial(row) : null
+    return getTrial(this, id)
   }
 
   async getTrialBySetupIntent(setupIntentId: string): Promise<TrialRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_trials WHERE setup_intent_id=? ORDER BY created_at DESC LIMIT 1', [setupIntentId])
-    return row ? mapTrial(row) : null
+    return getTrialBySetupIntent(this, setupIntentId)
   }
 
   async findOpenTrial(accountId: string): Promise<TrialRow | null> {
-    const row = await this.db.get<any>("SELECT * FROM payvora_trials WHERE account_id=? AND status IN ('pending_card', 'active', 'converting') ORDER BY created_at DESC LIMIT 1", [accountId])
-    return row ? mapTrial(row) : null
+    return findOpenTrial(this, accountId)
   }
 
   async listTrialsNeedingReminder(reminderBeforeIso: string, nowIsoValue: string): Promise<TrialRow[]> {
-    const rows = await this.db.all<any>(
-      "SELECT * FROM payvora_trials WHERE status='active' AND reminder_sent_at IS NULL AND ends_at IS NOT NULL AND ends_at <= ? AND ends_at > ? ORDER BY ends_at, id",
-      [reminderBeforeIso, nowIsoValue],
-    )
-    return rows.map(mapTrial)
+    return listTrialsNeedingReminder(this, reminderBeforeIso, nowIsoValue)
   }
 
   async listTrialsDueForCharge(nowIsoValue: string): Promise<TrialRow[]> {
-    const rows = await this.db.all<any>(
-      `SELECT * FROM payvora_trials WHERE (
-        (status='active' AND ends_at IS NOT NULL AND ends_at <= ?)
-        OR (status='converting' AND next_charge_at IS NOT NULL AND next_charge_at <= ?)
-      ) ORDER BY ends_at, id`,
-      [nowIsoValue, nowIsoValue],
-    )
-    return rows.map(mapTrial)
+    return listTrialsDueForCharge(this, nowIsoValue)
   }
 
   async insertTrialSignal(input: { accountId: string; setupIntentId?: string | null; cardFingerprint?: string | null; declineCode?: string | null }): Promise<void> {
-    await this.db.run(
-      'INSERT INTO payvora_trial_signals (id, account_id, setup_intent_id, card_fingerprint, decline_code, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      [createId('sig'), input.accountId, input.setupIntentId ?? null, input.cardFingerprint ?? null, input.declineCode ?? null, this.iso()],
-    )
+    return insertTrialSignal(this, input)
   }
 
   async countTrialSignals(accountId: string): Promise<number> {
-    const row = await this.db.get<{ total: number | string | null }>('SELECT COUNT(*) AS total FROM payvora_trial_signals WHERE account_id=?', [accountId])
-    return Number(row?.total ?? 0)
+    return countTrialSignals(this, accountId)
   }
 
   async nextCatalogVersion(): Promise<number> {
