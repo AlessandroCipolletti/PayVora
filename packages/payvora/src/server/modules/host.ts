@@ -13,6 +13,8 @@ export interface ModuleHost {
     creditThresholdPercents: number[]
     reportingCurrency?: string | null
     creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full'
+    allowNegativeCreditBalance?: boolean
+    blockDebitWhenInDebt?: boolean
     webhookVerifier?: (input: { rawBody: string; signature: string; secret?: string; nowMs: number }) => void | Promise<void>
     beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
     trialFailedCardCap: number

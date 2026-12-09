@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { PayvoraError } from '../../errors.js'
+import { recordCreditDebt } from './credits.js'
 import { createId } from '../../ids.js'
 import type { VoucherBatchRow, VoucherRedemptionRow, VoucherRow } from '../../storage/store.js'
 import type { ModuleHost } from './host.js'
@@ -297,43 +298,70 @@ async function redeem(host: ModuleHost, input: { accountId: string; code: string
       await store.insertCreditLot({ accountId: current.accountId, bucket: 'plan', amount: current.creditsBalance, sourceType: 'backfill', sourceId: nowValue })
     }
     const redemptionId = createId('vrd')
-    const lot = await store.insertCreditLot({
-      accountId: current.accountId,
-      bucket: 'promo',
-      amount: batch.creditsAmount,
-      expiresAt: batch.expiresAt,
-      sourceType: 'voucher',
-      sourceId: redemptionId,
-    })
+    let netCredits = batch.creditsAmount
+    if (current.creditDebt > 0) {
+      const repaid = Math.min(current.creditDebt, batch.creditsAmount)
+      const debtAfter = current.creditDebt - repaid
+      netCredits = batch.creditsAmount - repaid
+      await store.updateAccount(current.accountId, { creditDebt: debtAfter })
+      const debtBalance = await store.refreshCreditBalance(current.accountId, nowValue)
+      await store.insertLedger({
+        accountId: current.accountId,
+        kind: 'debt_repaid',
+        amount: repaid,
+        balanceAfter: debtBalance,
+        idempotencyKey: `${input.idempotencyKey}:repay`,
+        reason: 'debt_repaid',
+        metadata: { sourceKey: input.idempotencyKey, batchId: batch.id, redemptionId },
+      })
+      await host.recordEvent({
+        type: 'credit.debt_repaid',
+        accountId: current.accountId,
+        correlationId: `${input.idempotencyKey}:repay`,
+        data: { amount: repaid, debtAfter, balanceAfter: debtBalance, idempotencyKey: `${input.idempotencyKey}:repay` },
+      })
+    }
+    const lot = netCredits > 0
+      ? await store.insertCreditLot({
+        accountId: current.accountId,
+        bucket: 'promo',
+        amount: netCredits,
+        expiresAt: batch.expiresAt,
+        sourceType: 'voucher',
+        sourceId: redemptionId,
+      })
+      : null
     const redemption = await store.insertVoucherRedemption({
       id: redemptionId,
       voucherId: voucher.id,
       batchId: batch.id,
       accountId: current.accountId,
-      lotId: lot.id,
-      creditsGranted: batch.creditsAmount,
+      lotId: lot?.id ?? null,
+      creditsGranted: netCredits,
     })
     const balanceAfter = await store.refreshCreditBalance(current.accountId, nowValue)
     await store.insertLedger({
       accountId: current.accountId,
       kind: 'grant',
-      amount: batch.creditsAmount,
+      amount: netCredits,
       balanceAfter,
       idempotencyKey: input.idempotencyKey,
       reason: 'voucher_redeemed',
-      metadata: { batchId: batch.id, redemptionId, lotId: lot.id, bucket: 'promo', code: voucher.code },
+      metadata: { batchId: batch.id, redemptionId, lotId: lot?.id ?? null, bucket: 'promo', code: voucher.code },
     })
-    await host.recordEvent({
-      type: 'credit.granted',
-      accountId: current.accountId,
-      correlationId: input.idempotencyKey,
-      data: { amount: batch.creditsAmount, balanceAfter, reason: 'voucher_redeemed', idempotencyKey: input.idempotencyKey },
-    })
+    if (netCredits > 0) {
+      await host.recordEvent({
+        type: 'credit.granted',
+        accountId: current.accountId,
+        correlationId: input.idempotencyKey,
+        data: { amount: netCredits, balanceAfter, reason: 'voucher_redeemed', idempotencyKey: input.idempotencyKey },
+      })
+    }
     await host.recordEvent({
       type: 'voucher.redeemed',
       accountId: current.accountId,
       correlationId: redemptionId,
-      data: { batchId: batch.id, code: voucher.code, accountId: current.accountId, redemptionId, creditsGranted: batch.creditsAmount, lotId: lot.id },
+      data: { batchId: batch.id, code: voucher.code, accountId: current.accountId, redemptionId, creditsGranted: netCredits, lotId: lot?.id ?? '' },
     })
     await emitThresholds(host, batch, current.accountId)
     await store.audit({ accountId: current.accountId, action: 'voucher_redeemed', payload: { batchId: batch.id, codeId: voucher.id, redemptionId, creditsGranted: batch.creditsAmount } })
@@ -397,10 +425,22 @@ async function endExpired(host: ModuleHost, redemptionId: string, nowValue: stri
 async function removeUnspent(host: ModuleHost, redemption: VoucherRedemptionRow, reason: 'voucher_expired' | 'voucher_revoked', nowValue: string): Promise<number> {
   const store = await host.use()
   const key = `${reason}:${redemption.id}`
-  if (await store.getLedger(key)) return 0
+  if (await store.getLedger(key) || await store.getLedger(`${key}:debt`)) return 0
+  await store.lockAccount(redemption.accountId)
   const lot = redemption.lotId ? (await store.listCreditLots(redemption.accountId)).find((item) => item.id === redemption.lotId) : null
   const amount = lot && lot.remainingAmount > 0 ? lot.remainingAmount : 0
   if (lot && amount > 0) await store.updateCreditLot(lot.id, { remainingAmount: 0 })
+  const target = lot ? lot.initialAmount : redemption.creditsGranted
+  const shortfall = reason === 'voucher_revoked' && host.config.allowNegativeCreditBalance ? Math.max(0, target - amount) : 0
+  if (shortfall > 0) {
+    await recordCreditDebt(store, host, {
+      accountId: redemption.accountId,
+      amount: shortfall,
+      idempotencyKey: `${key}:debt`,
+      reason: 'voucher_revoked',
+      metadata: { batchId: redemption.batchId, redemptionId: redemption.id, lotId: redemption.lotId },
+    })
+  }
   const balanceAfter = await store.refreshCreditBalance(redemption.accountId, nowValue)
   if (amount <= 0) return 0
   await store.insertLedger({

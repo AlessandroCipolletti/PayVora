@@ -61,6 +61,9 @@ Billing changes write a typed `PayvoraDomainEvent` in the same database transact
 | `credit.captured` | A hold is settled at the actual cost |
 | `credit.released` | A hold is returned |
 | `credit.reservation_expired` | A hold passes its time limit and is returned |
+| `credit.debt_incurred` | A clawback cannot recover credits that were already spent |
+| `credit.debt_repaid` | An incoming credit grant pays down credit debt |
+| `credit.debt_forgiven` | An admin forgives credit debt |
 | `order.paid` | A guest order is paid. One row per order |
 | `order.fulfilled`, `order.failed` | Fulfillment succeeds or fails |
 | `payment.refunded` | An order, purchase, or external Stripe refund is recorded |

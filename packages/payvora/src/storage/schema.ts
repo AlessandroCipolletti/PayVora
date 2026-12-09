@@ -150,6 +150,7 @@ CREATE TABLE IF NOT EXISTS payvora_accounts (
   blocked_at TEXT,
   catalog_id TEXT,
   catalog_entry_id TEXT,
+  credit_debt INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

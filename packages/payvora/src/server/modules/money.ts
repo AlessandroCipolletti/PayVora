@@ -94,6 +94,15 @@ export async function applyDispute(host: ModuleHost, event: { id: string; type: 
       correlationId: event.id,
       data: { orderId: order?.id ?? null, purchaseId: purchase?.id ?? null, paymentLogId: log?.id ?? null, status, amountMinor: amount, disputeType: event.type },
     })
+    if (domain === 'dispute.closed' && status === 'lost') {
+      const remembered = await rememberedSourceIds(store, order?.id, log?.providerObjectId ?? (paymentIntentId || invoiceId))
+      await applyClawback(store, host, {
+        accountId,
+        sourceIds: [...new Set([...grantSourceIds(log, order?.id), ...remembered])],
+        mode: clawbackMode(host.config.creditClawback, 'none'),
+        idempotencyKey: `clawback:dispute:${event.id}`,
+      })
+    }
   }))
 }
 

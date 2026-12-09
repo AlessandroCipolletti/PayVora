@@ -26,6 +26,8 @@ export interface PayvoraConfigInput {
   reportingCurrency?: string
   fxRateProvider?: (from: string, to: string, date: string) => number | null
   creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full'
+  allowNegativeCreditBalance?: boolean
+  blockDebitWhenInDebt?: boolean
   webhookVerifier?: WebhookVerifier
   beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
   trialFailedCardCap?: number
@@ -57,6 +59,8 @@ export interface ResolvedConfig {
   reportingCurrency: string | null
   fxRateProvider?: (from: string, to: string, date: string) => number | null
   creditClawback: 'none' | 'unspent_bonus_only' | 'unspent_full'
+  allowNegativeCreditBalance: boolean
+  blockDebitWhenInDebt: boolean
   webhookVerifier?: WebhookVerifier
   beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
   trialFailedCardCap: number
@@ -115,6 +119,8 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
     reportingCurrency: input.reportingCurrency ? input.reportingCurrency.toLowerCase() : null,
     fxRateProvider: input.fxRateProvider,
     creditClawback: input.creditClawback === 'unspent_bonus_only' || input.creditClawback === 'unspent_full' ? input.creditClawback : 'none',
+    allowNegativeCreditBalance: input.allowNegativeCreditBalance === true,
+    blockDebitWhenInDebt: input.blockDebitWhenInDebt !== false,
     webhookVerifier: input.webhookVerifier,
     beforeStartTrial: input.beforeStartTrial,
     trialFailedCardCap: clampCardCap(input.trialFailedCardCap),
@@ -192,6 +198,8 @@ export function redactConfig(config: ResolvedConfig): Record<string, unknown> {
     verifiedChannels: config.verifiedChannels,
     reportingCurrency: config.reportingCurrency,
     creditClawback: config.creditClawback,
+    allowNegativeCreditBalance: config.allowNegativeCreditBalance,
+    blockDebitWhenInDebt: config.blockDebitWhenInDebt,
     hasFxRateProvider: Boolean(config.fxRateProvider),
     stripe: {
       mode: config.stripe.mode,

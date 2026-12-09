@@ -44,7 +44,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 16
+export const REQUIRED_SCHEMA_VERSION = 17
 
 const CONTRACT_ACCOUNT_RESET: Partial<AccountRow> = {
   cancelAtPeriodEnd: false,
@@ -1513,6 +1513,7 @@ export const HTTP_ROUTES = [
   { method: 'POST', path: '/v1/admin/accounts/{accountId}/manual-plan', auth: 'admin', summary: 'Assign or extend a manual plan' },
   { method: 'POST', path: '/v1/admin/accounts/{accountId}/change-plan', auth: 'admin', summary: 'Change an account plan' },
   { method: 'POST', path: '/v1/admin/accounts/{accountId}/credits/adjust', auth: 'admin', summary: 'Adjust account credits' },
+  { method: 'POST', path: '/v1/admin/accounts/{accountId}/credits/forgive-debt', auth: 'admin', summary: 'Forgive credit debt' },
   { method: 'POST', path: '/v1/admin/accounts/{accountId}/clear-past-due', auth: 'admin', summary: 'Clear a past-due account' },
   { method: 'POST', path: '/v1/admin/accounts/{accountId}/block', auth: 'admin', summary: 'Block an account' },
   { method: 'POST', path: '/v1/admin/accounts/{accountId}/unblock', auth: 'admin', summary: 'Unblock an account' },

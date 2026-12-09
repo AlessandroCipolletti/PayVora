@@ -94,6 +94,7 @@ Auth:
 | POST | `/v1/admin/accounts/{accountId}/manual-plan` | admin |
 | POST | `/v1/admin/accounts/{accountId}/change-plan` | admin |
 | POST | `/v1/admin/accounts/{accountId}/credits/adjust` | admin |
+| POST | `/v1/admin/accounts/{accountId}/credits/forgive-debt` | admin |
 | POST | `/v1/admin/accounts/{accountId}/clear-past-due` | admin |
 | POST | `/v1/admin/accounts/{accountId}/block` | admin |
 | POST | `/v1/admin/accounts/{accountId}/unblock` | admin |

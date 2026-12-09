@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Credit debt
+
+Schema 17 adds an opt-in credit debt balance. It stays off unless `allowNegativeCreditBalance` is true. A refund, a lost dispute, or a voucher revocation then records the credits that were already spent and could not be clawed back. The next credit grant repays that debt before minting new credits. While debt remains and `blockDebitWhenInDebt` is left on, debits and new holds are refused. An admin can forgive some or all of the debt. Payvora does not invoice the debt in cash.
+
 ### Credit reservations
 
 Schema 16 adds two-phase credit spending. A host can reserve an integer amount, capture the actual cost (restoring the unused difference or debiting more when the job costs more), or release the hold. A time limit returns the credits automatically. The balance reports how many credits are still reserved. Active holds count toward the account spending limit.

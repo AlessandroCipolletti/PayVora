@@ -114,6 +114,7 @@ export interface AccountRow {
   blockedAt: string | null
   catalogId: string | null
   catalogEntryId: string | null
+  creditDebt: number
 }
 
 export type CreditBucket = 'rollover' | 'plan' | 'promo' | 'topup' | 'trial'
@@ -513,6 +514,7 @@ function mapAccount(row: any): AccountRow {
     blockedAt: row.blocked_at ?? null,
     catalogId: row.catalog_id ?? null,
     catalogEntryId: row.catalog_entry_id ?? null,
+    creditDebt: Number(row.credit_debt ?? 0),
   }
 }
 
@@ -1019,6 +1021,11 @@ export class PayvoraStore {
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [16, this.iso()])
       version = 16
     }
+    if (version < 17) {
+      await this.addColumn('payvora_accounts', 'credit_debt', 'INTEGER NOT NULL DEFAULT 0')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [17, this.iso()])
+      version = 17
+    }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
     this.migrated = true
@@ -1429,6 +1436,7 @@ export class PayvoraStore {
       blockedAt: 'blocked_at',
       catalogId: 'catalog_id',
       catalogEntryId: 'catalog_entry_id',
+      creditDebt: 'credit_debt',
     }
     const sets: string[] = []
     const values: unknown[] = []
@@ -2666,7 +2674,7 @@ export class PayvoraStore {
     return { capacity: Number(row?.capacity ?? 0), redeemed: Number(row?.redeemed ?? 0) }
   }
 
-  async insertVoucherRedemption(input: { id: string; voucherId: string; batchId: string; accountId: string; lotId: string; creditsGranted: number }): Promise<VoucherRedemptionRow> {
+  async insertVoucherRedemption(input: { id: string; voucherId: string; batchId: string; accountId: string; lotId: string | null; creditsGranted: number }): Promise<VoucherRedemptionRow> {
     await this.db.run(
       `INSERT INTO payvora_voucher_redemptions (id, voucher_id, batch_id, account_id, lot_id, credits_granted, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [input.id, input.voucherId, input.batchId, input.accountId, input.lotId, input.creditsGranted, this.iso()],

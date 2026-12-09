@@ -12,6 +12,8 @@ export interface TestPayvoraOptions {
   reportingCurrency?: string
   fxRateProvider?: (from: string, to: string, date: string) => number | null
   creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full'
+  allowNegativeCreditBalance?: boolean
+  blockDebitWhenInDebt?: boolean
   beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
   trialFailedCardCap?: number
 }
@@ -27,6 +29,8 @@ export async function createTestPayvora(options: TestPayvoraOptions = {}): Promi
       reportingCurrency: options.reportingCurrency,
       fxRateProvider: options.fxRateProvider,
       creditClawback: options.creditClawback,
+      allowNegativeCreditBalance: options.allowNegativeCreditBalance,
+      blockDebitWhenInDebt: options.blockDebitWhenInDebt,
       beforeStartTrial: options.beforeStartTrial,
       trialFailedCardCap: options.trialFailedCardCap,
       stripe: {

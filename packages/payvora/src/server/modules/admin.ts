@@ -90,5 +90,46 @@ export function createAdmin(host: ModuleHost) {
       await store.audit({ accountId: input.accountId, actorType: 'admin', action: 'account_unblocked', payload: { reason: input.reason } })
       return host.billingView(input.accountId)
     },
+    forgiveCreditDebt: async (input: { accountId: string; amount?: number; reason: string; idempotencyKey: string }): Promise<{ accountId: string; forgiven: number; debt: number; replayed: boolean }> => {
+      if (!input.accountId) throw new PayvoraError('INVALID_INPUT', { field: 'accountId' })
+      if (!input.reason) throw new PayvoraError('INVALID_INPUT', { field: 'reason' })
+      if (!input.idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'idempotencyKey' })
+      if (input.amount !== undefined && (!Number.isSafeInteger(input.amount) || input.amount <= 0)) throw new PayvoraError('INVALID_AMOUNT', { amount: input.amount })
+      const store = await host.use()
+      return host.withLock(`credits:${input.accountId}`, () => host.withEvents(() => store.transaction(async () => {
+        const prior = await store.getLedger(input.idempotencyKey)
+        if (prior) {
+          if (prior.kind !== 'debt_forgiven' || prior.accountId !== input.accountId) throw new PayvoraError('INVALID_INPUT', { field: 'idempotencyKey' })
+          const account = await store.getAccount(input.accountId)
+          return { accountId: input.accountId, forgiven: prior.amount, debt: account?.creditDebt ?? 0, replayed: true }
+        }
+        const found = await store.getAccount(input.accountId)
+        if (!found) throw new PayvoraError('ACCOUNT_NOT_FOUND')
+        await store.lockAccount(found.accountId)
+        const account = (await store.getAccount(found.accountId)) ?? found
+        const forgiven = Math.min(account.creditDebt, input.amount ?? account.creditDebt)
+        if (forgiven <= 0) throw new PayvoraError('INVALID_INPUT', { field: 'amount' })
+        const debtAfter = account.creditDebt - forgiven
+        await store.updateAccount(account.accountId, { creditDebt: debtAfter })
+        const balanceAfter = await store.refreshCreditBalance(account.accountId, host.config.now().toISOString())
+        await store.insertLedger({
+          accountId: account.accountId,
+          kind: 'debt_forgiven',
+          amount: forgiven,
+          balanceAfter,
+          idempotencyKey: input.idempotencyKey,
+          reason: input.reason,
+          metadata: { debtAfter },
+        })
+        await store.audit({ accountId: account.accountId, actorType: 'admin', action: 'credit_debt_forgiven', payload: { amount: forgiven, reason: input.reason, idempotencyKey: input.idempotencyKey, debtAfter } })
+        await host.recordEvent({
+          type: 'credit.debt_forgiven',
+          accountId: account.accountId,
+          correlationId: input.idempotencyKey,
+          data: { amount: forgiven, debtAfter, balanceAfter, reason: input.reason, idempotencyKey: input.idempotencyKey },
+        })
+        return { accountId: account.accountId, forgiven, debt: debtAfter, replayed: false }
+      })))
+    },
   }
 }

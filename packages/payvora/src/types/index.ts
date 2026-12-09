@@ -38,6 +38,9 @@ export type PayvoraDomainEvent =
   | EventEnvelope<'credit.captured', { reservationId: string; amount: number; capturedAmount: number; balanceAfter: number }>
   | EventEnvelope<'credit.released', { reservationId: string; amount: number; balanceAfter: number }>
   | EventEnvelope<'credit.reservation_expired', { reservationId: string; amount: number; balanceAfter: number }>
+  | EventEnvelope<'credit.debt_incurred', { amount: number; debtAfter: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
+  | EventEnvelope<'credit.debt_repaid', { amount: number; debtAfter: number; balanceAfter: number; idempotencyKey: string }>
+  | EventEnvelope<'credit.debt_forgiven', { amount: number; debtAfter: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
   | EventEnvelope<'order.paid', { orderId: string; channel: string; amountMinor: number; currency: string }>
   | EventEnvelope<'order.fulfilled', { orderId: string }>
   | EventEnvelope<'order.failed', { orderId: string }>

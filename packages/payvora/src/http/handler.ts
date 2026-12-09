@@ -295,6 +295,12 @@ async function adminRoute(options: PayvoraHandlerOptions, request: Request, path
   if (method === 'POST' && changePlan) return json(await payvora.admin.changePlan({ ...body, accountId: changePlan.accountId }))
   const adjustCredits = match(path, '/v1/admin/accounts/:accountId/credits/adjust')
   if (method === 'POST' && adjustCredits) return json(await payvora.admin.adjustCredits({ ...body, accountId: adjustCredits.accountId }))
+  const forgiveDebt = match(path, '/v1/admin/accounts/:accountId/credits/forgive-debt')
+  if (method === 'POST' && forgiveDebt) {
+    const idempotencyKey = request.headers.get('idempotency-key') ?? body.idempotencyKey
+    if (!idempotencyKey) throw new PayvoraError('INVALID_INPUT', { field: 'Idempotency-Key' })
+    return json(await payvora.admin.forgiveCreditDebt({ accountId: forgiveDebt.accountId, amount: body.amount, reason: body.reason, idempotencyKey }))
+  }
   const clearPastDue = match(path, '/v1/admin/accounts/:accountId/clear-past-due')
   if (method === 'POST' && clearPastDue) return json(await payvora.admin.clearPastDue({ accountId: clearPastDue.accountId, reason: body.reason }))
   const unblock = match(path, '/v1/admin/accounts/:accountId/unblock')

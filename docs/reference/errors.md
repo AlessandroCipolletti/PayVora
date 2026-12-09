@@ -21,6 +21,7 @@
 | `STRIPE_ERROR` | 502 | yes | The Stripe port failed |
 | `LIVE_MODE_NOT_AUTHORIZED` | 403 | no | Live mode needs `PAYVORA_LIVE_AUTHORIZED=true` |
 | `INSUFFICIENT_CREDITS` | 402 | no | Balance is too low |
+| `CREDIT_DEBT_OUTSTANDING` | 402 | no | The account owes credits and cannot spend |
 | `RESERVATION_NOT_FOUND` | 404 | no | Credit reservation id is missing |
 | `RESERVATION_SETTLED` | 409 | no | Credit reservation is already captured, released, or expired |
 | `INSUFFICIENT_CREDITS_RECOVERABLE` | 402 | yes | Top-up did not finish |

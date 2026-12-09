@@ -14,6 +14,8 @@
     "quoteTtlSeconds": { "type": "integer", "minimum": 1 },
     "autoMigrate": { "type": "boolean" },
     "liveAuthorized": { "type": "boolean" },
+    "allowNegativeCreditBalance": { "type": "boolean" },
+    "blockDebitWhenInDebt": { "type": "boolean" },
     "verifiedChannels": { "type": "array", "items": { "enum": ["checkout", "spt", "mpp"] } },
     "stripe": {
       "type": "object",

@@ -47,6 +47,7 @@ export function createCredits(host: ModuleHost) {
         const nowIsoValue = now.toISOString()
         if (host.config.blockDebitWhenPastDue && account.status === 'past_due') throw new PayvoraError('SUBSCRIPTION_PAST_DUE')
         if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
+        if (host.config.blockDebitWhenInDebt !== false && account.creditDebt > 0) throw new PayvoraError('CREDIT_DEBT_OUTSTANDING', { debt: account.creditDebt })
         if (host.config.blockDebitWhenPaused && accountPaused(account, now)) throw new PayvoraError('SUBSCRIPTION_PAUSED')
         await assertSpendingLimit(store, account, input.amount, now)
         const live = await balanceView(store, account.accountId, nowIsoValue)
@@ -119,27 +120,56 @@ export async function applyCreditMutation(host: ModuleHost, input: { accountId: 
       throw new PayvoraError('SUBSCRIPTION_PAUSED')
     }
     if (input.direction === 'debit' && input.kind === 'debit') await assertSpendingLimit(store, account, input.amount, now)
+    if (input.direction === 'debit' && input.kind === 'debit' && host.config.blockDebitWhenInDebt !== false && account.creditDebt > 0) {
+      throw new PayvoraError('CREDIT_DEBT_OUTSTANDING', { debt: account.creditDebt })
+    }
     const metadata: Record<string, unknown> = { ...(input.metadata ?? {}) }
     let ledgerKind = input.kind
+    let postedAmount = input.amount
+    if (input.direction === 'credit' && account.creditDebt > 0) {
+      const repaid = Math.min(account.creditDebt, input.amount)
+      const debtAfter = account.creditDebt - repaid
+      postedAmount = input.amount - repaid
+      await store.updateAccount(account.accountId, { creditDebt: debtAfter })
+      account.creditDebt = debtAfter
+      const debtBalance = await store.refreshCreditBalance(account.accountId, nowValue)
+      await store.insertLedger({
+        accountId: account.accountId,
+        kind: 'debt_repaid',
+        amount: repaid,
+        balanceAfter: debtBalance,
+        idempotencyKey: `${input.idempotencyKey}:repay`,
+        reason: 'debt_repaid',
+        metadata: { sourceKey: input.idempotencyKey },
+      })
+      await host.recordEvent({
+        type: 'credit.debt_repaid',
+        accountId: account.accountId,
+        correlationId: `${input.idempotencyKey}:repay`,
+        data: { amount: repaid, debtAfter, balanceAfter: debtBalance, idempotencyKey: `${input.idempotencyKey}:repay` },
+      })
+    }
     if (input.direction === 'credit' && input.kind === 'refund' && input.originalDebitKey) {
-      await restoreDebit(store, account.accountId, input.originalDebitKey, input.amount)
+      if (postedAmount > 0) await restoreDebit(store, account.accountId, input.originalDebitKey, postedAmount)
       metadata.originalDebitKey = input.originalDebitKey
       metadata.bucket = 'refund'
     } else if (input.direction === 'credit') {
       if (input.reason === 'subscription_renewal' || input.reason === 'subscription_upgrade') await rollPlanLots(store, account, now)
       if (input.reason === 'subscription_checkout') await store.unfreezeCreditLots(account.accountId)
-      const bucket = bucketFor(input)
-      const lot = await store.insertCreditLot({
-        accountId: account.accountId,
-        bucket,
-        amount: input.amount,
-        expiresAt: typeof metadata.expiresAt === 'string' ? metadata.expiresAt : null,
-        sourceType: input.reason,
-        sourceId: input.idempotencyKey,
-      })
-      metadata.bucket = bucket
-      metadata.lotId = lot.id
-      metadata.sourceType = input.reason
+      if (postedAmount > 0) {
+        const bucket = bucketFor(input)
+        const lot = await store.insertCreditLot({
+          accountId: account.accountId,
+          bucket,
+          amount: postedAmount,
+          expiresAt: typeof metadata.expiresAt === 'string' ? metadata.expiresAt : null,
+          sourceType: input.reason,
+          sourceId: input.idempotencyKey,
+        })
+        metadata.bucket = bucket
+        metadata.lotId = lot.id
+        metadata.sourceType = input.reason
+      }
     } else if (input.kind === 'expire') {
       const settled = await settleSubscriptionLots(store, account.accountId)
       metadata.expired = settled.expired
@@ -178,13 +208,15 @@ export async function applyCreditMutation(host: ModuleHost, input: { accountId: 
       }
     }
     const balanceAfter = await store.refreshCreditBalance(account.accountId, nowValue)
-    const row = await store.insertLedger({ accountId: account.accountId, kind: ledgerKind, amount: input.amount, balanceAfter, idempotencyKey: input.idempotencyKey, reason: input.reason, metadata })
-    await host.recordEvent({
-      type: creditEventType(input.kind),
-      accountId: account.accountId,
-      correlationId: input.idempotencyKey,
-      data: { amount: input.amount, balanceAfter, reason: input.reason, idempotencyKey: input.idempotencyKey },
-    })
+    const row = await store.insertLedger({ accountId: account.accountId, kind: ledgerKind, amount: postedAmount, balanceAfter, idempotencyKey: input.idempotencyKey, reason: input.reason, metadata })
+    if (!(input.direction === 'credit' && postedAmount === 0)) {
+      await host.recordEvent({
+        type: creditEventType(input.kind),
+        accountId: account.accountId,
+        correlationId: input.idempotencyKey,
+        data: { amount: postedAmount, balanceAfter, reason: input.reason, idempotencyKey: input.idempotencyKey },
+      })
+    }
     if (input.kind === 'debit') await recordMilestones(host, store, account, balanceAfter, now)
     return ledgerResult(row, false)
   }))
@@ -202,10 +234,13 @@ export async function balanceView(store: PayvoraStore, accountId: string, nowIso
   }
   const available = lots.reduce((sum, lot) => sum + (lot.frozen ? 0 : lot.remainingAmount), 0)
   const reserved = await store.sumHeldReservations(accountId)
+  const debt = (await store.getAccount(accountId))?.creditDebt ?? 0
   return {
     total: available + frozen,
     available,
     reserved,
+    debt,
+    netAvailable: available - debt,
     frozen,
     byBucket,
     lots: lots.map((lot) => ({ id: lot.id, bucket: lot.bucket, remainingAmount: lot.remainingAmount, initialAmount: lot.initialAmount, expiresAt: lot.expiresAt, frozen: lot.frozen, sourceType: lot.sourceType })),
@@ -321,40 +356,84 @@ async function allocateDebit(store: PayvoraStore, accountId: string, amount: num
   return allocations
 }
 
-export async function applyClawback(store: PayvoraStore, host: ModuleHost, input: { accountId: string | null; sourceIds: string[]; mode?: string; idempotencyKey: string }): Promise<number> {
+export async function applyClawback(store: PayvoraStore, host: ModuleHost, input: { accountId: string | null; sourceIds: string[]; mode?: string; idempotencyKey: string; targetAmount?: number }): Promise<number> {
   const mode = input.mode ?? 'none'
   if (!input.accountId || mode === 'none' || input.sourceIds.length === 0) return 0
   const existing = await store.getLedger(input.idempotencyKey)
-  if (existing) return existing.amount
+  const existingDebt = await store.getLedger(`${input.idempotencyKey}:debt`)
+  if (existing || existingDebt) return existing?.amount ?? 0
+  await store.lockAccount(input.accountId)
   const lots = await store.listCreditLots(input.accountId)
-  let amount = 0
+  let recovered = 0
+  let initial = 0
   const allocations: Array<{ lotId: string; bucket: string; amount: number }> = []
   for (const lot of lots) {
-    if (!lot.sourceId || !input.sourceIds.includes(lot.sourceId) || lot.remainingAmount <= 0) continue
+    if (!lot.sourceId || !input.sourceIds.includes(lot.sourceId)) continue
     if (mode === 'unspent_bonus_only' && lot.bucket !== 'promo' && lot.bucket !== 'trial') continue
     if (mode !== 'unspent_full' && mode !== 'unspent_bonus_only') continue
-    amount += lot.remainingAmount
+    initial += lot.initialAmount
+    if (lot.remainingAmount <= 0) continue
+    recovered += lot.remainingAmount
     allocations.push({ lotId: lot.id, bucket: lot.bucket, amount: lot.remainingAmount })
     await store.updateCreditLot(lot.id, { remainingAmount: 0 })
   }
-  if (amount <= 0) return 0
+  const target = input.targetAmount ?? initial
+  const shortfall = host.config.allowNegativeCreditBalance && target > recovered ? target - recovered : 0
+  if (recovered <= 0 && shortfall <= 0) return 0
   const balanceAfter = await store.refreshCreditBalance(input.accountId, host.config.now().toISOString())
+  if (recovered > 0) {
+    await store.insertLedger({
+      accountId: input.accountId,
+      kind: 'debit',
+      amount: recovered,
+      balanceAfter,
+      idempotencyKey: input.idempotencyKey,
+      reason: 'refund_clawback',
+      metadata: { allocations, sourceType: 'refund_clawback' },
+    })
+    await host.recordEvent({
+      type: 'credit.debited',
+      accountId: input.accountId,
+      correlationId: input.idempotencyKey,
+      data: { amount: recovered, balanceAfter, reason: 'refund_clawback', idempotencyKey: input.idempotencyKey },
+    })
+  }
+  if (shortfall > 0) {
+    await recordCreditDebt(store, host, {
+      accountId: input.accountId,
+      amount: shortfall,
+      idempotencyKey: `${input.idempotencyKey}:debt`,
+      reason: 'refund_clawback',
+      metadata: { sourceKey: input.idempotencyKey },
+    })
+  }
+  return recovered
+}
+
+export async function recordCreditDebt(store: PayvoraStore, host: ModuleHost, input: { accountId: string; amount: number; idempotencyKey: string; reason: string; metadata?: Record<string, unknown> }): Promise<number> {
+  if (input.amount <= 0) return 0
+  if (await store.getLedger(input.idempotencyKey)) return 0
+  const account = await store.getAccount(input.accountId)
+  if (!account) return 0
+  const debtAfter = account.creditDebt + input.amount
+  await store.updateAccount(account.accountId, { creditDebt: debtAfter })
+  const balanceAfter = await store.refreshCreditBalance(account.accountId, host.config.now().toISOString())
   await store.insertLedger({
-    accountId: input.accountId,
-    kind: 'debit',
-    amount,
+    accountId: account.accountId,
+    kind: 'debt_incurred',
+    amount: input.amount,
     balanceAfter,
     idempotencyKey: input.idempotencyKey,
-    reason: 'refund_clawback',
-    metadata: { allocations, sourceType: 'refund_clawback' },
+    reason: input.reason,
+    metadata: input.metadata,
   })
   await host.recordEvent({
-    type: 'credit.debited',
-    accountId: input.accountId,
+    type: 'credit.debt_incurred',
+    accountId: account.accountId,
     correlationId: input.idempotencyKey,
-    data: { amount, balanceAfter, reason: 'refund_clawback', idempotencyKey: input.idempotencyKey },
+    data: { amount: input.amount, debtAfter, balanceAfter, reason: input.reason, idempotencyKey: input.idempotencyKey },
   })
-  return amount
+  return input.amount
 }
 
 async function restoreDebit(store: PayvoraStore, accountId: string, originalDebitKey: string, amount: number): Promise<void> {
@@ -481,6 +560,7 @@ async function reserveCredits(host: ModuleHost, input: { accountId: string; amou
     const now = host.config.now()
     const nowValue = now.toISOString()
     if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
+    if (host.config.blockDebitWhenInDebt !== false && account.creditDebt > 0) throw new PayvoraError('CREDIT_DEBT_OUTSTANDING', { debt: account.creditDebt })
     if (host.config.blockDebitWhenPastDue && account.status === 'past_due') throw new PayvoraError('SUBSCRIPTION_PAST_DUE')
     if (host.config.blockDebitWhenPaused && accountPaused(account, now)) throw new PayvoraError('SUBSCRIPTION_PAUSED')
     await assertSpendingLimit(store, account, input.amount, now)
@@ -540,6 +620,7 @@ async function captureReservation(host: ModuleHost, input: { reservationId: stri
     const delta = actualAmount - reservation.amount
     let meteredAmount = 0
     if (delta > 0) {
+      if (host.config.blockDebitWhenInDebt !== false && account.creditDebt > 0) throw new PayvoraError('CREDIT_DEBT_OUTSTANDING', { debt: account.creditDebt })
       await assertSpendingLimit(store, account, delta, now)
       const available = (await store.listCreditLots(account.accountId)).filter((lot) => spendable(lot, nowValue)).reduce((sum, lot) => sum + lot.remainingAmount, 0)
       const plan = account.planId ? await store.getPlan(account.planId) : null
