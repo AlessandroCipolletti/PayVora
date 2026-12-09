@@ -14,6 +14,8 @@ export interface ModuleHost {
     reportingCurrency?: string | null
     creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full'
     webhookVerifier?: (input: { rawBody: string; signature: string; secret?: string; nowMs: number }) => void | Promise<void>
+    beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
+    trialFailedCardCap: number
     stripe: { secretKey?: string; webhookSecret?: string; businessProfileId?: string; mode: string; channels: string[]; automaticTax?: boolean; automaticTaxFallback?: boolean }
   }
   stripe: StripePort | null

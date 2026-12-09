@@ -35,7 +35,7 @@ export class RealStripe implements StripePort {
     const response = await (this.options.fetchImpl ?? fetch)(`https://api.stripe.com/v1${path}`, { method, headers, body: payload })
     const json = await response.json().catch(() => ({}))
     if (!response.ok) {
-      throw new PayvoraError('STRIPE_ERROR', { status: response.status, type: json?.error?.type, code: json?.error?.code }, json?.error?.message ?? 'Stripe request failed')
+      throw new PayvoraError('STRIPE_ERROR', { status: response.status, type: json?.error?.type, code: json?.error?.code, declineCode: json?.error?.decline_code }, json?.error?.message ?? 'Stripe request failed')
     }
     return json
   }
@@ -207,6 +207,7 @@ export class RealStripe implements StripePort {
     automaticTaxFallback?: boolean
     additionalPriceId?: string
     billingThresholdMinor?: number | null
+    trialPeriodDays?: number
     idempotencyKey: string
   }): Promise<{ id: string; url: string }> {
     const body: Record<string, unknown> = {
@@ -229,6 +230,7 @@ export class RealStripe implements StripePort {
       body.payment_method_collection = 'always'
       const subscriptionData: Record<string, unknown> = { metadata: input.subscriptionMetadata ?? input.metadata }
       if (input.billingThresholdMinor && input.billingThresholdMinor > 0) subscriptionData.billing_thresholds = { amount_gte: input.billingThresholdMinor }
+      if (input.trialPeriodDays) subscriptionData.trial_period_days = input.trialPeriodDays
       body.subscription_data = subscriptionData
     }
     if (input.promotionCodeId && input.allowPromotionCodes) throw new PayvoraError('INVALID_INPUT', { field: 'allowPromotionCodes' })
@@ -548,6 +550,76 @@ export class RealStripe implements StripePort {
 
   async deleteTaxId(input: { customerId: string; taxId: string }): Promise<void> {
     await this.request('DELETE', `/customers/${input.customerId}/tax_ids/${input.taxId}`)
+  }
+
+  async createSetupIntent(input: { customerId: string; metadata: Record<string, string>; requestThreeDSecure?: 'automatic' | 'challenge'; mandateOptions?: Record<string, unknown> }) {
+    const body: Record<string, unknown> = {
+      customer: input.customerId,
+      usage: 'off_session',
+      payment_method_types: ['card'],
+      metadata: input.metadata,
+      payment_method_options: { card: { request_three_d_secure: input.requestThreeDSecure ?? 'automatic' } },
+    }
+    if (input.mandateOptions) body.mandate_data = input.mandateOptions
+    return mapSetupIntent(await this.request('POST', '/setup_intents', body))
+  }
+
+  async retrieveSetupIntent(setupIntentId: string) {
+    return mapSetupIntent(await this.request('GET', `/setup_intents/${setupIntentId}`))
+  }
+
+  async cancelSetupIntent(setupIntentId: string): Promise<void> {
+    await this.request('POST', `/setup_intents/${setupIntentId}/cancel`)
+  }
+
+  async retrievePaymentMethod(paymentMethodId: string) {
+    const method = await this.request('GET', `/payment_methods/${paymentMethodId}`)
+    return {
+      id: method.id as string,
+      customerId: typeof method.customer === 'string' ? method.customer : method.customer?.id ?? null,
+      fingerprint: method.card?.fingerprint ?? null,
+      funding: method.card?.funding ?? null,
+    }
+  }
+
+  async createSubscriptionOffSession(input: { customerId: string; priceId: string; paymentMethodId: string; metadata: Record<string, string>; offSession: boolean; promotionCodeId?: string; idempotencyKey: string }) {
+    const body: Record<string, unknown> = {
+      customer: input.customerId,
+      items: [{ price: input.priceId }],
+      default_payment_method: input.paymentMethodId,
+      metadata: input.metadata,
+      payment_behavior: input.offSession ? 'error_if_incomplete' : 'allow_incomplete',
+      expand: ['latest_invoice.payment_intent'],
+    }
+    if (input.offSession) body.off_session = true
+    if (input.promotionCodeId) body.discounts = [{ promotion_code: input.promotionCodeId }]
+    try {
+      const subscription = await this.request('POST', '/subscriptions', body, input.idempotencyKey)
+      const intent = subscription.latest_invoice?.payment_intent
+      const intentStatus = typeof intent === 'object' ? intent?.status : undefined
+      const clientSecret = typeof intent === 'object' ? intent?.client_secret ?? null : null
+      if (subscription.status === 'incomplete' || intentStatus === 'requires_action') {
+        return { status: 'requires_action' as const, subscriptionId: subscription.id as string, clientSecret }
+      }
+      return { status: 'active' as const, subscriptionId: subscription.id as string, clientSecret }
+    } catch (error) {
+      if (isPayvoraError(error) && error.details.declineCode) {
+        throw new PayvoraError('CARD_DECLINED', { declineCode: error.details.declineCode })
+      }
+      throw error
+    }
+  }
+}
+
+function mapSetupIntent(intent: Record<string, any>) {
+  const paymentMethod = intent.payment_method
+  return {
+    id: String(intent.id),
+    clientSecret: intent.client_secret ?? null,
+    status: String(intent.status ?? 'requires_payment_method'),
+    customerId: typeof intent.customer === 'string' ? intent.customer : intent.customer?.id ?? null,
+    paymentMethodId: typeof paymentMethod === 'string' ? paymentMethod : paymentMethod?.id ?? null,
+    metadata: intent.metadata ?? {},
   }
 }
 

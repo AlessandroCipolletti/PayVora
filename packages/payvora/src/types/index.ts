@@ -42,8 +42,12 @@ export type PayvoraDomainEvent =
   | EventEnvelope<'dispute.closed', { orderId: string | null; purchaseId: string | null; paymentLogId: string | null; status: string; amountMinor: number; disputeType: string }>
   | EventEnvelope<'contract.invoice_created', { contractId: string; url: string; collectionMethod: string }>
   | EventEnvelope<'trial.started', { planId: string | null; endsAt: string | null }>
+  | EventEnvelope<'trial.ending_soon', { planId: string | null; endsAt: string | null }>
+  | EventEnvelope<'trial.reminder_due', { planId: string | null; endsAt: string | null }>
   | EventEnvelope<'trial.converted', { planId: string | null; endsAt: string | null }>
   | EventEnvelope<'trial.canceled', { planId: string | null; endsAt: string | null }>
+  | EventEnvelope<'trial.charge_failed', { planId: string | null; endsAt: string | null; declineCode: string | null }>
+  | EventEnvelope<'trial.setup_failed', { declineCode: string | null; setupIntentId: string | null }>
   | EventEnvelope<'voucher.created', { batchId: string | null; code: string | null }>
   | EventEnvelope<'voucher.redeemed', { batchId: string | null; code: string | null }>
   | EventEnvelope<'voucher.expired', { batchId: string | null; code: string | null }>

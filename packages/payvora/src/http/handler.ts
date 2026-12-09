@@ -180,6 +180,13 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
     return purchaseResponse(await payvora.purchases.paySubscription({ ...body, accountId: principal.accountId, idempotencyKey }))
   }
   if (method === 'POST' && path === '/v1/checkout/subscription') return json(await payvora.checkout.createSubscription({ ...body, accountId: principal.accountId, idempotencyKey: request.headers.get('idempotency-key') ?? body.idempotencyKey }), 201)
+  if (!principal.accountId) throw new PayvoraError('UNAUTHORIZED')
+  if (method === 'POST' && path === '/v1/trials/setup-intent') return json(await payvora.trials.createSetupIntent({ ...body, accountId: principal.accountId }), 201)
+  if (method === 'POST' && path === '/v1/trials/start') return json(await payvora.trials.start({ ...body, accountId: principal.accountId }), 201)
+  if (method === 'POST' && path === '/v1/trials/replace-payment-method') return json(await payvora.trials.replacePaymentMethod({ ...body, accountId: principal.accountId }))
+  if (method === 'POST' && path === '/v1/trials/switch-plan') return json(await payvora.trials.switchTargetPlan({ ...body, accountId: principal.accountId }))
+  if (method === 'POST' && path === '/v1/trials/convert') return json(await payvora.trials.convertNow({ accountId: principal.accountId }))
+  if (method === 'POST' && path === '/v1/trials/cancel') return json(await payvora.trials.cancel({ accountId: principal.accountId, reason: body.reason }))
   if (method === 'POST' && path === '/v1/checkout/credit-package') return json(await payvora.checkout.createCreditPackage({ ...body, accountId: principal.accountId }), 201)
   if (method === 'POST' && path === '/v1/checkout/one-time') return json(await payvora.checkout.createOneTime({ ...body, accountId: principal.accountId }), 201)
   if (method === 'POST' && path === '/v1/credits/debit') return json(await payvora.credits.tryDebit({ ...body, accountId: principal.accountId }))

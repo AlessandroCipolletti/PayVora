@@ -438,7 +438,41 @@ CREATE TABLE IF NOT EXISTS payvora_purchases (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS payvora_trials (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  setup_intent_id TEXT,
+  payment_method_id TEXT,
+  card_fingerprint TEXT,
+  card_funding TEXT,
+  target_plan_id TEXT,
+  target_interval TEXT,
+  currency TEXT,
+  trial_credits INTEGER NOT NULL DEFAULT 0,
+  starts_at TEXT,
+  ends_at TEXT,
+  reminder_sent_at TEXT,
+  charge_attempts INTEGER NOT NULL DEFAULT 0,
+  next_charge_at TEXT,
+  last_decline_code TEXT,
+  step_down_plan_id TEXT,
+  auto_charge_discount_code TEXT,
+  cancel_reason TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payvora_trial_signals (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  setup_intent_id TEXT,
+  card_fingerprint TEXT,
+  decline_code TEXT,
+  created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_payvora_ledger_account ON payvora_credit_ledger(account_id);
+CREATE INDEX IF NOT EXISTS idx_payvora_trials_account ON payvora_trials(account_id);
+CREATE INDEX IF NOT EXISTS idx_payvora_trial_signals_account ON payvora_trial_signals(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_lots_account ON payvora_credit_lots(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_account ON payvora_purchases(account_id);
 CREATE INDEX IF NOT EXISTS idx_payvora_purchases_intent ON payvora_purchases(stripe_payment_intent_id);

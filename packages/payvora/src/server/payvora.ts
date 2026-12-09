@@ -2,6 +2,7 @@ import type { ModuleHost } from './modules/host.js'
 import { discountMinor, disputeBlocksRefund, positive } from './modules/helpers.js'
 import { createAccounts, createPortal } from './modules/accounts.js'
 import { createAdmin } from './modules/admin.js'
+import { createTrials } from './modules/trials.js'
 import { createCatalog } from './modules/catalog.js'
 import { createCheckout, overageLine } from './modules/checkout.js'
 import { applyCreditMutation, applyClawback, createCredits, resetUnbilledMeter } from './modules/credits.js'
@@ -41,7 +42,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 12
+export const REQUIRED_SCHEMA_VERSION = 13
 
 const CONTRACT_ACCOUNT_RESET: Partial<AccountRow> = {
   cancelAtPeriodEnd: false,
@@ -180,6 +181,8 @@ export class Payvora {
 
   credits = createCredits(this as unknown as ModuleHost)
 
+  trials = createTrials(this as unknown as ModuleHost)
+
   private async mutateCredits(input: { accountId: string; amount: number; reason: string; idempotencyKey: string; direction: 'credit' | 'debit'; kind: string; metadata?: Record<string, unknown>; originalDebitKey?: string }): Promise<{ balanceAfter: number; amount: number; idempotencyKey: string; replayed: boolean; kind: string }> {
     return applyCreditMutation(this as unknown as ModuleHost, input)
   }
@@ -309,7 +312,7 @@ export class Payvora {
         if (input.kind === 'credit_package') await this.requirePackEligible(accountId)
         if (input.kind === 'subscription') {
           const account = await store.ensureAccount(accountId, input.userId)
-          if (account.stripeSubscriptionId && account.status === 'active') throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', {}, 'Subscription already active. Renewals are invoiced by Stripe.')
+          if (account.stripeSubscriptionId && (account.status === 'active' || account.status === 'trialing')) throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', {}, 'Subscription already active. Renewals are invoiced by Stripe.')
         }
       }
       const purchase = existing && ['attempting', 'processing', 'paid'].includes(existing.state)
@@ -674,10 +677,12 @@ export class Payvora {
     if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
     const interval = session.metadata.billingInterval === 'year' ? 'year' : 'month'
     let periodEnd: string | null = null
+    let subscriptionStatus = 'active'
     if (session.subscription) {
       const subscription = await this.requireStripe().retrieveSubscription(session.subscription)
       const period = subscriptionPeriodEndUnix(subscription)
       periodEnd = period ? new Date(period * 1000).toISOString() : null
+      if (subscription.status === 'trialing') subscriptionStatus = 'trialing'
     }
     const credits = interval === 'year' ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
     const previous = await store.getAccount(accountId)
@@ -688,7 +693,7 @@ export class Payvora {
         stripeCustomerId: session.customer,
         stripeSubscriptionId: session.subscription,
         planId: plan.id,
-        status: 'active',
+        status: subscriptionStatus,
         billingInterval: interval,
         currentPeriodEnd: periodEnd,
         cancelAtPeriodEnd: false,
@@ -705,6 +710,9 @@ export class Payvora {
       })
       if (credits > 0) {
         await this.credits.grant({ accountId, amount: credits, reason: 'subscription_checkout', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval } })
+      }
+      if (subscriptionStatus === 'trialing') {
+        await this.recordEvent({ type: 'trial.started', accountId, correlationId: String(session.id), data: { planId: plan.id, endsAt: periodEnd } })
       }
       await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription ?? session.payment_intent, planId: plan.id, channel: session.metadata.channel || 'checkout', metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, planId: plan.id, grantKey: `checkout:${session.id}` } })
     }))
@@ -851,6 +859,7 @@ export class Payvora {
       if (invoice.subscription) {
         const created = await this.requireStripe().retrieveSubscription(invoice.subscription)
         if (created.metadata.payvora_contract_id && created.metadata.collectionMethod === 'send_invoice') await this.activateSendInvoiceContract(invoice, created)
+        else if (created.metadata.payvora_trial_id) await this.trials.completeFromSubscription(created)
       }
       return
     }
@@ -1442,6 +1451,12 @@ export const HTTP_ROUTES = [
   { method: 'PATCH', path: '/v1/accounts/{accountId}/customer', auth: 'owner', summary: 'Update the Stripe customer profile' },
   { method: 'POST', path: '/v1/accounts/{accountId}/transfer-ownership', auth: 'owner', summary: 'Transfer account ownership' },
   { method: 'POST', path: '/v1/checkout/subscription', auth: 'owner', summary: 'Start subscription Checkout' },
+  { method: 'POST', path: '/v1/trials/setup-intent', auth: 'owner', summary: 'Start a card-required trial' },
+  { method: 'POST', path: '/v1/trials/start', auth: 'owner', summary: 'Start a trial after the card is saved' },
+  { method: 'POST', path: '/v1/trials/replace-payment-method', auth: 'owner', summary: 'Replace the trial card' },
+  { method: 'POST', path: '/v1/trials/switch-plan', auth: 'owner', summary: 'Change the trial target plan' },
+  { method: 'POST', path: '/v1/trials/convert', auth: 'owner', summary: 'Convert a trial now' },
+  { method: 'POST', path: '/v1/trials/cancel', auth: 'owner', summary: 'Cancel a trial' },
   { method: 'POST', path: '/v1/checkout/credit-package', auth: 'owner', summary: 'Start credit package Checkout' },
   { method: 'POST', path: '/v1/checkout/one-time', auth: 'owner', summary: 'Start one-time Checkout' },
   { method: 'POST', path: '/v1/credits/debit', auth: 'owner', summary: 'Debit credits' },

@@ -35,6 +35,7 @@ interface FakeSession {
   paymentIntentId?: string
   additionalPriceId?: string
   billingThresholdMinor?: number | null
+  trialPeriodDays?: number
 }
 
 interface FakePrice {
@@ -72,6 +73,12 @@ export class FakeStripe implements StripePort {
   readonly chargeTrialEnds: number[] = []
   readonly meterEvents: Array<{ eventName: string; customerId: string; value: number; identifier: string; timestamp: number }> = []
   readonly contractInvoices = new Map<string, { subscriptionId: string; customFields: Array<{ name: string; value: string }>; sent: boolean }>()
+  readonly offSessionScript: Array<'paid' | 'requires_action' | { declineCode: string }> = []
+  lastOffSessionPriceId: string | null = null
+  lastOffSessionPromotionCodeId: string | null = null
+  private readonly setupIntents = new Map<string, { id: string; clientSecret: string; customerId: string; status: string; paymentMethodId: string | null; metadata: Record<string, string> }>()
+  private readonly paymentMethods = new Map<string, { id: string; customerId: string | null; fingerprint: string | null; funding: string | null }>()
+  private readonly offSessionResults = new Map<string, { status: 'active' | 'requires_action'; subscriptionId: string; clientSecret?: string | null } | { error: PayvoraError }>()
   private readonly thresholdInvoiced = new Set<string>()
   readonly invoiceRecords = new Map<string, StripeInvoice>()
   readonly taxIds = new Map<string, StripeTaxId>()
@@ -297,6 +304,7 @@ export class FakeStripe implements StripePort {
     automaticTaxFallback?: boolean
     additionalPriceId?: string
     billingThresholdMinor?: number | null
+    trialPeriodDays?: number
     idempotencyKey: string
   }): Promise<CheckoutSessionResult> {
     if (input.promotionCodeId && input.allowPromotionCodes) throw new PayvoraError('INVALID_INPUT', { field: 'allowPromotionCodes' })
@@ -329,6 +337,7 @@ export class FakeStripe implements StripePort {
       paymentMethodCollection: input.mode === 'subscription' ? 'always' : undefined,
       additionalPriceId: input.additionalPriceId,
       billingThresholdMinor: input.billingThresholdMinor,
+      trialPeriodDays: input.trialPeriodDays,
       amountSubtotal,
       amountTotal: Math.max(0, amountSubtotal - discount),
       currency: price.currency,
@@ -612,9 +621,9 @@ export class FakeStripe implements StripePort {
       this.subscriptions.set(subscriptionId, {
         id: subscriptionId,
         customer: session.customerId ?? '',
-        status: 'active',
+        status: session.trialPeriodDays ? 'trialing' : 'active',
         cancel_at_period_end: false,
-        current_period_end: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+        current_period_end: Math.floor(Date.now() / 1000) + (session.trialPeriodDays ? session.trialPeriodDays : 30) * 24 * 60 * 60,
         metadata: session.subscriptionMetadata,
         billingThresholdMinor: session.billingThresholdMinor,
         items: {
@@ -650,7 +659,7 @@ export class FakeStripe implements StripePort {
           payment_intent: session.paymentIntentId ?? null,
           metadata: session.metadata,
           amount_subtotal: session.amountSubtotal,
-          amount_total: session.amountTotal,
+          amount_total: session.trialPeriodDays ? 0 : session.amountTotal,
           currency: session.currency,
           status: 'complete',
         },
@@ -758,6 +767,113 @@ export class FakeStripe implements StripePort {
     const current = this.taxIds.get(input.taxId)
     if (!current || current.customerId !== input.customerId) throw new PayvoraError('STRIPE_ERROR', { taxId: input.taxId }, 'Tax ID not found')
     this.taxIds.delete(input.taxId)
+  }
+
+  async createSetupIntent(input: { customerId: string; metadata: Record<string, string>; requestThreeDSecure?: 'automatic' | 'challenge'; mandateOptions?: Record<string, unknown> }) {
+    const id = createId('seti')
+    const intent = { id, clientSecret: `${id}_secret`, customerId: input.customerId, status: 'requires_payment_method', paymentMethodId: null as string | null, metadata: input.metadata }
+    this.setupIntents.set(id, intent)
+    return { id, clientSecret: intent.clientSecret, status: intent.status, customerId: input.customerId, paymentMethodId: null, metadata: input.metadata }
+  }
+
+  async retrieveSetupIntent(setupIntentId: string) {
+    const intent = this.setupIntents.get(setupIntentId)
+    if (!intent) throw new PayvoraError('STRIPE_ERROR', { setupIntentId }, 'SetupIntent not found')
+    return { id: intent.id, clientSecret: intent.clientSecret, status: intent.status, customerId: intent.customerId, paymentMethodId: intent.paymentMethodId, metadata: intent.metadata }
+  }
+
+  async cancelSetupIntent(setupIntentId: string): Promise<void> {
+    const intent = this.setupIntents.get(setupIntentId)
+    if (!intent) throw new PayvoraError('STRIPE_ERROR', { setupIntentId }, 'SetupIntent not found')
+    intent.status = 'canceled'
+  }
+
+  async retrievePaymentMethod(paymentMethodId: string) {
+    const method = this.paymentMethods.get(paymentMethodId)
+    if (!method) throw new PayvoraError('STRIPE_ERROR', { paymentMethodId }, 'Payment method not found')
+    return method
+  }
+
+  confirmSetupIntent(setupIntentId: string, card: { fingerprint: string; funding: string; paymentMethodId?: string }): { paymentMethodId: string } {
+    const intent = this.setupIntents.get(setupIntentId)
+    if (!intent) throw new PayvoraError('STRIPE_ERROR', { setupIntentId }, 'SetupIntent not found')
+    const paymentMethodId = card.paymentMethodId ?? createId('pm')
+    this.paymentMethods.set(paymentMethodId, { id: paymentMethodId, customerId: intent.customerId, fingerprint: card.fingerprint, funding: card.funding })
+    intent.status = 'succeeded'
+    intent.paymentMethodId = paymentMethodId
+    return { paymentMethodId }
+  }
+
+  failSetupIntent(setupIntentId: string, failure: { declineCode: string; fingerprint?: string }): StripeEvent {
+    const intent = this.setupIntents.get(setupIntentId)
+    if (!intent) throw new PayvoraError('STRIPE_ERROR', { setupIntentId }, 'SetupIntent not found')
+    intent.status = 'requires_payment_method'
+    return {
+      id: createId('evt'),
+      type: 'setup_intent.setup_failed',
+      data: {
+        object: {
+          id: intent.id,
+          object: 'setup_intent',
+          status: intent.status,
+          customer: intent.customerId,
+          metadata: intent.metadata,
+          last_setup_error: {
+            code: 'card_declined',
+            decline_code: failure.declineCode,
+            payment_method: { card: { fingerprint: failure.fingerprint ?? null } },
+          },
+        },
+      },
+    }
+  }
+
+  emitTrialWillEnd(subscriptionId: string): StripeEvent {
+    const subscription = this.subscriptions.get(subscriptionId)
+    if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId }, 'Subscription not found')
+    return { id: createId('evt'), type: 'customer.subscription.trial_will_end', data: { object: subscription } }
+  }
+
+  completeAuthentication(subscriptionId: string): StripeEvent {
+    const subscription = this.subscriptions.get(subscriptionId)
+    if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId }, 'Subscription not found')
+    subscription.status = 'active'
+    return {
+      id: createId('evt'),
+      type: 'invoice.paid',
+      data: { object: { id: createId('in'), object: 'invoice', billing_reason: 'subscription_create', subscription: subscriptionId, amount_paid: 0, currency: 'usd', metadata: subscription.metadata } },
+    }
+  }
+
+  async createSubscriptionOffSession(input: { customerId: string; priceId: string; paymentMethodId: string; metadata: Record<string, string>; offSession: boolean; promotionCodeId?: string; idempotencyKey: string }) {
+    const cached = this.offSessionResults.get(input.idempotencyKey)
+    if (cached && 'error' in cached) throw cached.error
+    if (cached && 'status' in cached) return cached
+    this.lastOffSessionPriceId = input.priceId
+    this.lastOffSessionPromotionCodeId = input.promotionCodeId ?? null
+    const next = this.offSessionScript.shift() ?? 'paid'
+    if (next !== 'paid' && next !== 'requires_action') {
+      const error = new PayvoraError('CARD_DECLINED', { declineCode: next.declineCode })
+      this.offSessionResults.set(input.idempotencyKey, { error })
+      throw error
+    }
+    const price = this.prices.get(input.priceId)
+    if (!price) throw new PayvoraError('PRICE_NOT_FOUND', { priceId: input.priceId })
+    const subscriptionId = createId('sub')
+    const status = next === 'requires_action' ? 'incomplete' : 'active'
+    this.subscriptions.set(subscriptionId, {
+      id: subscriptionId,
+      customer: input.customerId,
+      status,
+      cancel_at_period_end: false,
+      current_period_end: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+      metadata: input.metadata,
+      default_payment_method: input.paymentMethodId,
+      items: { data: [{ price: { id: price.id, unit_amount: price.unitAmount, currency: price.currency, recurring: { interval: price.interval ?? 'month' } } }] },
+    })
+    const result = { status: next === 'requires_action' ? 'requires_action' as const : 'active' as const, subscriptionId, clientSecret: next === 'requires_action' ? `${subscriptionId}_secret` : null }
+    this.offSessionResults.set(input.idempotencyKey, result)
+    return result
   }
 
   private rememberInvoice(invoice: StripeInvoice): void {

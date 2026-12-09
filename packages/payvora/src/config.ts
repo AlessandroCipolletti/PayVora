@@ -27,6 +27,8 @@ export interface PayvoraConfigInput {
   fxRateProvider?: (from: string, to: string, date: string) => number | null
   creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full'
   webhookVerifier?: WebhookVerifier
+  beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
+  trialFailedCardCap?: number
   stripe?: {
     secretKey?: string
     webhookSecret?: string
@@ -56,6 +58,8 @@ export interface ResolvedConfig {
   fxRateProvider?: (from: string, to: string, date: string) => number | null
   creditClawback: 'none' | 'unspent_bonus_only' | 'unspent_full'
   webhookVerifier?: WebhookVerifier
+  beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
+  trialFailedCardCap: number
   stripe: {
     secretKey?: string
     webhookSecret?: string
@@ -70,6 +74,14 @@ export interface ResolvedConfig {
 }
 
 const CHANNELS = new Set<PaymentChannel>(['checkout', 'spt', 'mpp'])
+
+function clampCardCap(value: number | undefined): number {
+  if (value == null) return 3
+  if (!Number.isSafeInteger(value) || value < 1 || value > 20) {
+    throw new PayvoraError('INVALID_INPUT', { field: 'trialFailedCardCap' })
+  }
+  return value
+}
 
 function asChannels(values: string[] | PaymentChannel[] | undefined, fallback: PaymentChannel[]): PaymentChannel[] {
   if (!values) return fallback
@@ -104,6 +116,8 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
     fxRateProvider: input.fxRateProvider,
     creditClawback: input.creditClawback === 'unspent_bonus_only' || input.creditClawback === 'unspent_full' ? input.creditClawback : 'none',
     webhookVerifier: input.webhookVerifier,
+    beforeStartTrial: input.beforeStartTrial,
+    trialFailedCardCap: clampCardCap(input.trialFailedCardCap),
     stripe: {
       secretKey: input.stripe?.secretKey,
       webhookSecret: input.stripe?.webhookSecret,

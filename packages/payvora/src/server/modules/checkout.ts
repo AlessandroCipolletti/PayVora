@@ -5,7 +5,7 @@ import type { ModuleHost } from './host.js'
 
 export function createCheckout(host: ModuleHost) {
   return {
-    createSubscription: async (input: { accountId: string; planId: string; billingInterval: 'month' | 'year'; successUrl: string; cancelUrl: string; userId?: string; promotionCode?: string; allowPromotionCodes?: boolean; idempotencyKey?: string; currency?: string }) => {
+    createSubscription: async (input: { accountId: string; planId: string; billingInterval: 'month' | 'year'; successUrl: string; cancelUrl: string; userId?: string; promotionCode?: string; allowPromotionCodes?: boolean; idempotencyKey?: string; currency?: string; trialPeriodDays?: number }) => {
       const store = await host.use()
       if (!host.channelEnabled('checkout')) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: 'checkout' })
       const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
@@ -14,8 +14,11 @@ export function createCheckout(host: ModuleHost) {
       const account = await store.ensureAccount(input.accountId, input.userId)
       if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
       const discount = input.promotionCode ? await host.discounts.validate({ code: input.promotionCode, context: 'subscription', planId: plan.id, userId: input.userId, accountId: account.accountId, currency: price.currency }) : null
-      if (account.stripeSubscriptionId && account.status === 'active') {
+      if (account.stripeSubscriptionId && (account.status === 'active' || account.status === 'trialing')) {
         throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', {}, 'This account already has an active subscription')
+      }
+      if (input.trialPeriodDays != null && (!Number.isSafeInteger(input.trialPeriodDays) || input.trialPeriodDays < 1 || input.trialPeriodDays > 730)) {
+        throw new PayvoraError('INVALID_INPUT', { field: 'trialPeriodDays' })
       }
       const customerId = await host.ensureCustomer(account)
       const stripe = host.requireStripe()
@@ -42,6 +45,7 @@ export function createCheckout(host: ModuleHost) {
         promotionCodeId: discount?.stripePromotionCodeId ?? undefined,
         ...checkoutExtras(host, input.allowPromotionCodes, input.promotionCode),
         ...overage,
+        trialPeriodDays: input.trialPeriodDays,
         idempotencyKey,
       })
       return { id: session.id, url: session.url }

@@ -94,6 +94,8 @@ export const ERRORS = {
   PURCHASE_KIND_INVALID: { httpStatus: 422, retryable: false, message: 'Purchase kind is invalid.' },
   ACTION_REQUIRED: { httpStatus: 402, retryable: true, message: 'The payer must complete an extra action.' },
   ORDER_NOT_CANCELABLE: { httpStatus: 409, retryable: false, message: 'This order can no longer be canceled.' },
+  TRIAL_NOT_ALLOWED: { httpStatus: 403, retryable: false, message: 'This card cannot start a trial.' },
+  CARD_DECLINED: { httpStatus: 402, retryable: false, message: 'The card was declined.' },
   PURCHASE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Purchase not found.' },
 } as const satisfies Record<string, ErrorSpec>
 

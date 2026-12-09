@@ -7,8 +7,17 @@ Payvora does not grant credits from the browser return URL. The signed webhook i
 | Event | Effect |
 | --- | --- |
 | `checkout.session.completed` | Marks the Checkout paid and grants the plan, package, one-time credits, or guest fulfillment |
-| `invoice.paid` | Grants credits on a renewal or a flagged upgrade. `subscription_create` is ignored here because Checkout already granted the first period. A send-invoice custom contract is the exception: that first invoice activates the account |
+| `invoice.paid` | Grants credits on a renewal or a flagged upgrade. `subscription_create` is ignored here because Checkout already granted the first period. A send-invoice custom contract and a trial conversion are the exceptions: those first invoices activate the account |
+| `customer.subscription.trial_will_end` | Emits `trial.ending_soon` for a native Stripe trial |
+| `setup_intent.setup_failed` | Records a card-testing signal and cancels the SetupIntent after the failed-card cap |
 | `contract.invoice_created` | A custom contract checkout URL or hosted invoice URL is ready for the host to deliver |
+| `trial.started` | A native trial checkout or a card-required trial grants its credits |
+| `trial.ending_soon` | Stripe reports that a native trial is about to end |
+| `trial.reminder_due` | A card-required trial is inside the reminder window |
+| `trial.converted` | A card-required trial becomes a subscription |
+| `trial.canceled` | A card-required trial is canceled and its credits expire |
+| `trial.charge_failed` | Automatic conversion gives up after a hard decline or the last retry |
+| `trial.setup_failed` | Saving a trial card failed |
 | `invoice.payment_failed` | Writes an audit row for the invoice |
 | `customer.subscription.updated` | Updates cancel-at-period-end, status, period end, and whether auto top-up stays on |
 | `customer.subscription.deleted` | Clears the plan and expires the remaining credits |
@@ -54,7 +63,7 @@ Billing changes write a typed `PayvoraDomainEvent` in the same database transact
 | `dispute.updated` | A dispute status changes |
 | `dispute.closed` | A dispute is closed |
 
-`trial.*` and `voucher.*` are reserved types. Current flows do not emit them.
+`voucher.*` is reserved. Current flows do not emit it.
 
 A listener that throws does not undo the billing change. The row stays pending, `attempts` increases, and `next_attempt_at` moves out by exponential backoff, capped at one hour. After `max_attempts` (8) the row becomes `dead_letter`. `outbox.processBatch({ limit, leaseMs })` claims due rows, runs listeners, and publishes or retries them. `outbox.listDeadLetters` and `outbox.replay(id)` retry one dead letter. Admin HTTP exposes `GET /v1/admin/outbox/dead-letters` and `POST /v1/admin/outbox/{id}/replay`.
 

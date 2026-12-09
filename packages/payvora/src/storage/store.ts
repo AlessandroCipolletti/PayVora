@@ -130,6 +130,33 @@ export interface CreditLotRow {
   updatedAt: string
 }
 
+export type TrialStatus = 'pending_card' | 'active' | 'converting' | 'converted' | 'failed' | 'canceled'
+
+export interface TrialRow {
+  id: string
+  accountId: string
+  status: TrialStatus
+  setupIntentId: string | null
+  paymentMethodId: string | null
+  cardFingerprint: string | null
+  cardFunding: string | null
+  targetPlanId: string | null
+  targetInterval: string | null
+  currency: string | null
+  trialCredits: number
+  startsAt: string | null
+  endsAt: string | null
+  reminderSentAt: string | null
+  chargeAttempts: number
+  nextChargeAt: string | null
+  lastDeclineCode: string | null
+  stepDownPlanId: string | null
+  autoChargeDiscountCode: string | null
+  cancelReason: string | null
+  createdAt: string
+  updatedAt: string
+}
+
 export interface ListQuery {
   q?: string
   cursor?: string
@@ -391,6 +418,33 @@ function mapLot(row: any): CreditLotRow {
   }
 }
 
+function mapTrial(row: any): TrialRow {
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    status: row.status,
+    setupIntentId: row.setup_intent_id ?? null,
+    paymentMethodId: row.payment_method_id ?? null,
+    cardFingerprint: row.card_fingerprint ?? null,
+    cardFunding: row.card_funding ?? null,
+    targetPlanId: row.target_plan_id ?? null,
+    targetInterval: row.target_interval ?? null,
+    currency: row.currency ?? null,
+    trialCredits: Number(row.trial_credits ?? 0),
+    startsAt: row.starts_at ?? null,
+    endsAt: row.ends_at ?? null,
+    reminderSentAt: row.reminder_sent_at ?? null,
+    chargeAttempts: Number(row.charge_attempts ?? 0),
+    nextChargeAt: row.next_charge_at ?? null,
+    lastDeclineCode: row.last_decline_code ?? null,
+    stepDownPlanId: row.step_down_plan_id ?? null,
+    autoChargeDiscountCode: row.auto_charge_discount_code ?? null,
+    cancelReason: row.cancel_reason ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
 function parseMetadata(value: unknown): Record<string, string> | null {
   if (!value || typeof value !== 'string') return null
   try {
@@ -591,6 +645,44 @@ export class PayvoraStore {
       await this.addColumn('payvora_accounts', 'blocked_at', 'TEXT')
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [12, this.iso()])
       version = 12
+    }
+    if (version < 13) {
+      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_trials (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        setup_intent_id TEXT,
+        payment_method_id TEXT,
+        card_fingerprint TEXT,
+        card_funding TEXT,
+        target_plan_id TEXT,
+        target_interval TEXT,
+        currency TEXT,
+        trial_credits INTEGER NOT NULL DEFAULT 0,
+        starts_at TEXT,
+        ends_at TEXT,
+        reminder_sent_at TEXT,
+        charge_attempts INTEGER NOT NULL DEFAULT 0,
+        next_charge_at TEXT,
+        last_decline_code TEXT,
+        step_down_plan_id TEXT,
+        auto_charge_discount_code TEXT,
+        cancel_reason TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`)
+      await this.db.exec(`CREATE TABLE IF NOT EXISTS payvora_trial_signals (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        setup_intent_id TEXT,
+        card_fingerprint TEXT,
+        decline_code TEXT,
+        created_at TEXT NOT NULL
+      )`)
+      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_trials_account ON payvora_trials(account_id)')
+      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_payvora_trial_signals_account ON payvora_trial_signals(account_id)')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [13, this.iso()])
+      version = 13
     }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
@@ -1794,6 +1886,100 @@ export class PayvoraStore {
   async findCustomProductId(): Promise<string | null> {
     const row = await this.db.get<any>('SELECT stripe_product_id FROM payvora_custom_contracts WHERE stripe_product_id IS NOT NULL LIMIT 1')
     return row?.stripe_product_id ?? null
+  }
+
+  async insertTrial(input: { accountId: string; status: string; setupIntentId?: string | null; targetPlanId?: string | null; targetInterval?: string | null; currency?: string | null; trialCredits?: number; stepDownPlanId?: string | null; autoChargeDiscountCode?: string | null }): Promise<TrialRow> {
+    const id = createId('trl')
+    const ts = this.iso()
+    await this.db.run(
+      `INSERT INTO payvora_trials (
+        id, account_id, status, setup_intent_id, target_plan_id, target_interval, currency, trial_credits,
+        step_down_plan_id, auto_charge_discount_code, charge_attempts, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      [id, input.accountId, input.status, input.setupIntentId ?? null, input.targetPlanId ?? null, input.targetInterval ?? null, input.currency ?? null, input.trialCredits ?? 0, input.stepDownPlanId ?? null, input.autoChargeDiscountCode ?? null, ts, ts],
+    )
+    return (await this.getTrial(id))!
+  }
+
+  async updateTrial(id: string, patch: Partial<TrialRow>): Promise<void> {
+    const columns: Array<[keyof TrialRow, string]> = [
+      ['status', 'status'],
+      ['setupIntentId', 'setup_intent_id'],
+      ['paymentMethodId', 'payment_method_id'],
+      ['cardFingerprint', 'card_fingerprint'],
+      ['cardFunding', 'card_funding'],
+      ['targetPlanId', 'target_plan_id'],
+      ['targetInterval', 'target_interval'],
+      ['currency', 'currency'],
+      ['trialCredits', 'trial_credits'],
+      ['startsAt', 'starts_at'],
+      ['endsAt', 'ends_at'],
+      ['reminderSentAt', 'reminder_sent_at'],
+      ['chargeAttempts', 'charge_attempts'],
+      ['nextChargeAt', 'next_charge_at'],
+      ['lastDeclineCode', 'last_decline_code'],
+      ['stepDownPlanId', 'step_down_plan_id'],
+      ['autoChargeDiscountCode', 'auto_charge_discount_code'],
+      ['cancelReason', 'cancel_reason'],
+    ]
+    const sets: string[] = []
+    const params: unknown[] = []
+    for (const [key, column] of columns) {
+      if (patch[key] !== undefined) {
+        sets.push(`${column}=?`)
+        params.push(patch[key])
+      }
+    }
+    if (!sets.length) return
+    sets.push('updated_at=?')
+    params.push(this.iso(), id)
+    await this.db.run(`UPDATE payvora_trials SET ${sets.join(', ')} WHERE id=?`, params)
+  }
+
+  async getTrial(id: string): Promise<TrialRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_trials WHERE id=?', [id])
+    return row ? mapTrial(row) : null
+  }
+
+  async getTrialBySetupIntent(setupIntentId: string): Promise<TrialRow | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_trials WHERE setup_intent_id=? ORDER BY created_at DESC LIMIT 1', [setupIntentId])
+    return row ? mapTrial(row) : null
+  }
+
+  async findOpenTrial(accountId: string): Promise<TrialRow | null> {
+    const row = await this.db.get<any>("SELECT * FROM payvora_trials WHERE account_id=? AND status IN ('pending_card', 'active', 'converting') ORDER BY created_at DESC LIMIT 1", [accountId])
+    return row ? mapTrial(row) : null
+  }
+
+  async listTrialsNeedingReminder(reminderBeforeIso: string, nowIsoValue: string): Promise<TrialRow[]> {
+    const rows = await this.db.all<any>(
+      "SELECT * FROM payvora_trials WHERE status='active' AND reminder_sent_at IS NULL AND ends_at IS NOT NULL AND ends_at <= ? AND ends_at > ? ORDER BY ends_at, id",
+      [reminderBeforeIso, nowIsoValue],
+    )
+    return rows.map(mapTrial)
+  }
+
+  async listTrialsDueForCharge(nowIsoValue: string): Promise<TrialRow[]> {
+    const rows = await this.db.all<any>(
+      `SELECT * FROM payvora_trials WHERE (
+        (status='active' AND ends_at IS NOT NULL AND ends_at <= ?)
+        OR (status='converting' AND next_charge_at IS NOT NULL AND next_charge_at <= ?)
+      ) ORDER BY ends_at, id`,
+      [nowIsoValue, nowIsoValue],
+    )
+    return rows.map(mapTrial)
+  }
+
+  async insertTrialSignal(input: { accountId: string; setupIntentId?: string | null; cardFingerprint?: string | null; declineCode?: string | null }): Promise<void> {
+    await this.db.run(
+      'INSERT INTO payvora_trial_signals (id, account_id, setup_intent_id, card_fingerprint, decline_code, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [createId('sig'), input.accountId, input.setupIntentId ?? null, input.cardFingerprint ?? null, input.declineCode ?? null, this.iso()],
+    )
+  }
+
+  async countTrialSignals(accountId: string): Promise<number> {
+    const row = await this.db.get<{ total: number | string | null }>('SELECT COUNT(*) AS total FROM payvora_trial_signals WHERE account_id=?', [accountId])
+    return Number(row?.total ?? 0)
   }
 
   async upsertPlanOveragePrice(planId: string, currency: string, interval: string, unitAmountMinor: number): Promise<OveragePriceRow> {

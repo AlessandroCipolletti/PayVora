@@ -48,7 +48,7 @@ export async function createCustomContract(host: ModuleHost, input: CustomContra
     throw new PayvoraError('INVALID_AMOUNT', { amount: input.overageUnitAmountMinor })
   }
   const currency = input.currency.toLowerCase()
-  if (account.stripeSubscriptionId && (account.status === 'active' || account.status === 'past_due')) {
+  if (account.stripeSubscriptionId && (account.status === 'active' || account.status === 'past_due' || account.status === 'trialing')) {
     const subscription = await stripe.retrieveSubscription(account.stripeSubscriptionId)
     const priceId = subscription.items.data[0]?.price.id
     const current = priceId ? await store.findPlanPriceByStripePriceId(priceId) : null

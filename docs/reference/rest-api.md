@@ -35,6 +35,12 @@ Auth:
 | GET | `/v1/accounts/{accountId}` | owner |
 | PATCH | `/v1/accounts/{accountId}/settings` | owner |
 | POST | `/v1/checkout/subscription` | owner |
+| POST | `/v1/trials/setup-intent` | owner |
+| POST | `/v1/trials/start` | owner |
+| POST | `/v1/trials/replace-payment-method` | owner |
+| POST | `/v1/trials/switch-plan` | owner |
+| POST | `/v1/trials/convert` | owner |
+| POST | `/v1/trials/cancel` | owner |
 | POST | `/v1/checkout/credit-package` | owner |
 | POST | `/v1/checkout/one-time` | owner |
 | POST | `/v1/credits/debit` | owner |

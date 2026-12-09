@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Free trials
+
+Schema 13 adds opt-in native Stripe trials and card-required SetupIntent trials. A native trial keeps the account trialing so credits can still be spent. A card-required trial saves a card, grants a capped trial credit lot, reminds the account, and converts off session with retries and an optional cheaper plan. The host can refuse a card before the trial starts. Repeated setup failures cancel the SetupIntent.
+
 ### Custom contracts
 
 Schema 12 adds private plans, flexible billing intervals, per-account custom contracts, manual off-Stripe plans, and account blocks. A private plan stays out of the public catalog and the merchant index. A custom contract can bill every few months, end on a fixed date, include metered overage, and collect by Checkout or by a bank-transfer invoice. Paying that invoice with a card can switch later renewals to automatic card charges. A manual plan expires back to no plan. Admins can change a plan, adjust credits, clear a past-due flag, and block or unblock an account. A blocked account cannot spend credits or start Checkout. An activated custom contract cancels the account's previous subscription, and a manual plan can be assigned to an account that does not exist yet.

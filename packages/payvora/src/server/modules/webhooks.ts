@@ -36,6 +36,8 @@ export function createWebhooks(host: ModuleHost) {
             if (scheduled) await store.updateAccount(scheduled.accountId, { pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
           }
         }
+        if (event.type === 'customer.subscription.trial_will_end') await host.trials.noteTrialEnding(event.data.object)
+        if (event.type === 'setup_intent.setup_failed') await host.trials.noteSetupFailed(event.data.object)
         if (event.type === 'setup_intent.succeeded') {
           const customerId = event.data.object?.customer
           if (typeof customerId === 'string' && host.stripe) {

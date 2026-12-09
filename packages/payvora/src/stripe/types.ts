@@ -19,6 +19,28 @@ export interface StripeSubscription {
   cancel_at?: number | null
 }
 
+export interface StripeSetupIntent {
+  id: string
+  clientSecret: string | null
+  status: string
+  customerId: string | null
+  paymentMethodId: string | null
+  metadata: Record<string, string>
+}
+
+export interface StripePaymentMethod {
+  id: string
+  customerId: string | null
+  fingerprint: string | null
+  funding: string | null
+}
+
+export interface OffSessionSubscriptionResult {
+  status: 'active' | 'requires_action'
+  subscriptionId: string
+  clientSecret?: string | null
+}
+
 export interface StripeInvoice {
   id: string
   customerId: string | null
@@ -150,6 +172,7 @@ export interface StripePort {
     automaticTaxFallback?: boolean
     additionalPriceId?: string
     billingThresholdMinor?: number | null
+    trialPeriodDays?: number
     idempotencyKey: string
   }): Promise<CheckoutSessionResult>
   expireCheckoutSession(sessionId: string): Promise<void>
@@ -177,4 +200,22 @@ export interface StripePort {
   listTaxIds(customerId: string): Promise<StripeTaxId[]>
   createTaxId(input: { customerId: string; type: string; value: string }): Promise<StripeTaxId>
   deleteTaxId(input: { customerId: string; taxId: string }): Promise<void>
+  createSetupIntent(input: {
+    customerId: string
+    metadata: Record<string, string>
+    requestThreeDSecure?: 'automatic' | 'challenge'
+    mandateOptions?: Record<string, unknown>
+  }): Promise<StripeSetupIntent>
+  retrieveSetupIntent(setupIntentId: string): Promise<StripeSetupIntent>
+  cancelSetupIntent(setupIntentId: string): Promise<void>
+  retrievePaymentMethod(paymentMethodId: string): Promise<StripePaymentMethod>
+  createSubscriptionOffSession(input: {
+    customerId: string
+    priceId: string
+    paymentMethodId: string
+    metadata: Record<string, string>
+    offSession: boolean
+    promotionCodeId?: string
+    idempotencyKey: string
+  }): Promise<OffSessionSubscriptionResult>
 }

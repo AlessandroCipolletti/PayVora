@@ -79,7 +79,7 @@ export function createDiscounts(host: ModuleHost) {
       }
       if (discount.policy === 'first_subscription_only' && input.accountId) {
         const account = await store.getAccount(input.accountId)
-        if (account && (account.stripeSubscriptionId || account.status !== 'none')) throw new PayvoraError('DISCOUNT_CODE_NOT_APPLICABLE')
+        if (account && (account.stripeSubscriptionId || (account.status !== 'none' && account.status !== 'trialing'))) throw new PayvoraError('DISCOUNT_CODE_NOT_APPLICABLE')
       }
       if (discount.usageMode === 'single_global' && (await store.redemptionCount(discount.id)) > 0) throw new PayvoraError('DISCOUNT_ALREADY_USED')
       if (discount.usageMode === 'once_per_user') {

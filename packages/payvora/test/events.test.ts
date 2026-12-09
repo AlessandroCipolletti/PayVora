@@ -100,7 +100,7 @@ test('schema 7 outbox columns survive the migration to schema 8', async () => {
   )
   const store = new PayvoraStore(driver, () => new Date('2026-01-01T00:00:00.000Z'))
   await store.migrate()
-  assert.equal(await store.schemaVersion(), 12)
+  assert.equal(await store.schemaVersion(), 13)
   const migrated = await driver.get<{ status: string; attempts: number }>('SELECT status, attempts FROM payvora_outbox WHERE id=?', ['out_old'])
   assert.equal(migrated?.status, 'published')
   assert.equal(Number(migrated?.attempts), 0)

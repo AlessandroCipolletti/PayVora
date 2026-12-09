@@ -117,6 +117,12 @@
         }
       }
     },
+    "/v1/trials/setup-intent": { "post": { "summary": "Start a card-required trial", "operationId": "post_v1_trials_setup_intent", "tags": ["owner"], "responses": { "201": { "description": "Start a card-required trial" } } } },
+    "/v1/trials/start": { "post": { "summary": "Start a trial after the card is saved", "operationId": "post_v1_trials_start", "tags": ["owner"], "responses": { "201": { "description": "Start a trial after the card is saved" } } } },
+    "/v1/trials/replace-payment-method": { "post": { "summary": "Replace the trial card", "operationId": "post_v1_trials_replace_payment_method", "tags": ["owner"], "responses": { "200": { "description": "Replace the trial card" } } } },
+    "/v1/trials/switch-plan": { "post": { "summary": "Change the trial target plan", "operationId": "post_v1_trials_switch_plan", "tags": ["owner"], "responses": { "200": { "description": "Change the trial target plan" } } } },
+    "/v1/trials/convert": { "post": { "summary": "Convert a trial now", "operationId": "post_v1_trials_convert", "tags": ["owner"], "responses": { "200": { "description": "Convert a trial now" } } } },
+    "/v1/trials/cancel": { "post": { "summary": "Cancel a trial", "operationId": "post_v1_trials_cancel", "tags": ["owner"], "responses": { "200": { "description": "Cancel a trial" } } } },
     "/v1/checkout/subscription": {
       "post": {
         "summary": "Start subscription Checkout",
