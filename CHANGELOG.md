@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### SQLite transactions
+
+Concurrent work on one SQLite connection no longer shares a single transaction. A rollback in one caller leaves another caller's committed writes in place. A transaction started inside a transaction still joins that transaction.
+
 ### Operational retention
 
 Schema 20 adds pruning for operational tables. `maintenance.prune` and `payvora prune` delete handled webhook inbox rows, published outbox rows, expired challenges, and settled credit reservations after a configurable window. The defaults are 30, 30, 7, and 90 days. A dry run counts without deleting. The worker does not prune unless `retention.autoPruneInWorker` is true. Ledger, payment, order, purchase, and audit rows stay, as do pending or dead-letter outbox rows, failed webhooks, and active holds.

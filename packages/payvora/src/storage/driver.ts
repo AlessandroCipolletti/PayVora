@@ -77,13 +77,21 @@ function isIgnorableDdlError(error: unknown): boolean {
   return /duplicate|already exists/i.test(message)
 }
 
+const sqliteTransaction = new AsyncLocalStorage<true>()
+
 class SqliteDriver implements SqlDriver {
   dialect = 'sqlite' as const
-  private depth = 0
+  private queue: Promise<void> = Promise.resolve()
   private readonly db: import('node:sqlite').DatabaseSync
   constructor(db: import('node:sqlite').DatabaseSync) {
     this.db = db
     db.exec('PRAGMA foreign_keys = ON')
+  }
+
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn)
+    this.queue = run.then(() => undefined, () => undefined)
+    return run
   }
 
   async exec(sql: string): Promise<void> {
@@ -104,26 +112,20 @@ class SqliteDriver implements SqlDriver {
   }
 
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.depth > 0) {
-      this.depth += 1
+    if (sqliteTransaction.getStore()) {
+      return fn()
+    }
+    return this.exclusive(() => sqliteTransaction.run(true, async () => {
+      this.db.exec('BEGIN IMMEDIATE')
       try {
-        return await fn()
-      } finally {
-        this.depth -= 1
+        const result = await fn()
+        this.db.exec('COMMIT')
+        return result
+      } catch (error) {
+        this.db.exec('ROLLBACK')
+        throw error
       }
-    }
-    this.depth = 1
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
-      const result = await fn()
-      this.db.exec('COMMIT')
-      return result
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    } finally {
-      this.depth = 0
-    }
+    }))
   }
 
   async close(): Promise<void> {
