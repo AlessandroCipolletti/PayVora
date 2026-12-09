@@ -1,6 +1,7 @@
 import { createId, nowIso } from '../ids.js'
 import { pruneBatch } from './sql.js'
 import { runMigrations } from './migrations.js'
+import { insertOutbox, insertDomainEvent, listPendingOutbox, outboxCounts, claimOutbox, claimOutboxById, markOutboxPublished, failOutbox, resetOutbox, listDeadLetters, publishOutbox, insertJob, claimJob, updateJob, outboxStatus } from './repositories/outbox.js'
 import { upsertService, listServices, getService, insertQuote, getQuote, consumeQuote, insertOrder, getOrder, updateOrder, insertAttempt, listAttempts, updateAttempt, insertChallenge, getChallenge, latestChallenge, findOpenChallenge, updateChallenge, countStaleAttempts, findAttemptByPaymentIntent, listAttemptsWithIntent, expireStaleAttempts, insertPurchase, getPurchase, findOpenPurchase, findPurchaseByOrder, findPurchaseByIdempotency, findPurchaseByPaymentIntent, updatePurchase, listPurchasesWithIntent } from './repositories/orders.js'
 import { upsertDiscount, getDiscountByCode, getDiscount, listDiscounts, markDiscountStripe, clearDiscountStripe, deactivateDiscount, redemptionCount, insertRedemption, redemptionBySession, listRedemptions } from './repositories/discounts.js'
 import { insertPayment, getPayment, findPaymentByProvider, listPaymentsForOrder, setPaymentRefunded, setPaymentDispute, listPayments } from './repositories/payments.js'
@@ -10,7 +11,7 @@ import { nextCatalogVersion, insertCatalog, getCatalog, updateCatalog, archiveOt
 import { upsertPlan, upsertPriceRow, getPlanBySlug, getPlan, listPlans, markPlanStripe, findPlanPriceByStripePriceId, listPrices, markPriceSynced, upsertPackage, getPackage, getPackageBySlug, listPackages, markPackageStripe, upsertOneTime, getOneTime, getOneTimeBySlug, listOneTime, markOneTimeStripe, upsertPackagePrice, listPackagePrices, markPackagePriceSynced, upsertOneTimeAmount, listOneTimeAmounts, markOneTimeAmountSynced, upsertPlanTopUp, listPlanTopUps, markPlanTopUpSynced, markPlanMeter, upsertPlanOveragePrice, listPlanOveragePrices, markPlanOverageSynced, setPlanActive, setPackageActive, setOneTimeActive, upsertAddon, getAddon, getAddonBySlug, findAddonByStripePriceId, listAddons, markAddonStripe } from './repositories/catalog.js'
 import type { SqlDriver } from './driver.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow } from './rows.js'
-import { readAggregate, mapOutboxSummary, page, mapAudit, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm } from './mappers.js'
+import { page, mapAudit, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm } from './mappers.js'
 export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow }
 export { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAccount, mapCatalog, mapCatalogEntry, parseJson, parseRollover, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, parseMetadata, clampLimit, decodeCursor, encodeCursor, likeTerm, mapAddon, mapAccountAddon, mapCreditDrip, mapPurchase, parsePlanIds, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 // Compatibility surface. Callers keep using these methods; each one delegates to a repository.
@@ -414,156 +415,59 @@ export class PayvoraStore {
   }
 
   async insertOutbox(aggregateId: string, kind: string, payload: unknown): Promise<string> {
-    const id = createId('out')
-    await this.db.run('INSERT INTO payvora_outbox (id, aggregate_id, kind, payload_json, created_at) VALUES (?, ?, ?, ?, ?)', [id, aggregateId, kind, JSON.stringify(payload), this.iso()])
-    return id
+    return insertOutbox(this, aggregateId, kind, payload)
   }
 
   async insertDomainEvent(event: { id: string; type: string; occurredAt: string; accountId: string | null; correlationId: string; data: unknown }): Promise<void> {
-    const aggregateId = event.accountId ?? readAggregate(event.data) ?? event.correlationId
-    await this.db.run(
-      `INSERT INTO payvora_outbox (id, aggregate_id, kind, payload_json, created_at, account_id, status, attempts, max_attempts, correlation_id)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, 8, ?)`,
-      [event.id, aggregateId, event.type, JSON.stringify(event), event.occurredAt, event.accountId, event.correlationId],
-    )
+    return insertDomainEvent(this, event)
   }
 
   async listPendingOutbox(): Promise<any[]> {
-    const rows = await this.db.all<any>(`SELECT * FROM payvora_outbox WHERE status IN ('pending', 'processing') ORDER BY created_at`)
-    return rows.map(mapOutboxSummary)
+    return listPendingOutbox(this)
   }
 
   async outboxCounts(): Promise<{ pending: number; dead: number }> {
-    const row = await this.db.get<{ pending: number | null; dead: number | null }>(
-      `SELECT SUM(CASE WHEN status IN ('pending', 'processing') THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN status='dead_letter' THEN 1 ELSE 0 END) AS dead FROM payvora_outbox`,
-    )
-    return { pending: Number(row?.pending ?? 0), dead: Number(row?.dead ?? 0) }
+    return outboxCounts(this)
   }
 
   async claimOutbox(limit: number, leaseMs: number, now: Date): Promise<any[]> {
-    const iso = now.toISOString()
-    await this.db.run(
-      `UPDATE payvora_outbox SET status='pending', lease_until=NULL, lease_owner=NULL WHERE status='processing' AND lease_until IS NOT NULL AND lease_until <= ?`,
-      [iso],
-    )
-    const claimed: any[] = []
-    for (let index = 0; index < limit; index += 1) {
-      const row = await this.db.get<any>(
-        `SELECT * FROM payvora_outbox WHERE status='pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY created_at LIMIT 1`,
-        [iso],
-      )
-      if (!row) break
-      const owner = createId('lease')
-      const leaseUntil = new Date(now.getTime() + leaseMs).toISOString()
-      const updated = await this.db.run(
-        `UPDATE payvora_outbox SET status='processing', lease_until=?, lease_owner=? WHERE id=? AND status='pending'`,
-        [leaseUntil, owner, row.id],
-      )
-      if (updated.changes !== 1) continue
-      claimed.push({ ...mapOutboxSummary(row), leaseOwner: owner, event: JSON.parse(row.payload_json) })
-    }
-    return claimed
+    return claimOutbox(this, limit, leaseMs, now)
   }
 
   async claimOutboxById(id: string, leaseMs: number, now: Date): Promise<any | null> {
-    const owner = createId('lease')
-    const leaseUntil = new Date(now.getTime() + leaseMs).toISOString()
-    const updated = await this.db.run(
-      `UPDATE payvora_outbox SET status='processing', lease_until=?, lease_owner=? WHERE id=? AND status='pending'`,
-      [leaseUntil, owner, id],
-    )
-    if (updated.changes !== 1) return null
-    const row = await this.db.get<any>('SELECT * FROM payvora_outbox WHERE id=?', [id])
-    if (!row) return null
-    return { ...mapOutboxSummary(row), leaseOwner: owner, event: JSON.parse(row.payload_json) }
+    return claimOutboxById(this, id, leaseMs, now)
   }
 
   async markOutboxPublished(id: string, leaseOwner?: string): Promise<boolean> {
-    const updated = leaseOwner
-      ? await this.db.run(`UPDATE payvora_outbox SET status='published', published_at=?, lease_until=NULL, lease_owner=NULL WHERE id=? AND lease_owner=?`, [this.iso(), id, leaseOwner])
-      : await this.db.run(`UPDATE payvora_outbox SET status='published', published_at=?, lease_until=NULL, lease_owner=NULL WHERE id=?`, [this.iso(), id])
-    return updated.changes === 1
+    return markOutboxPublished(this, id, leaseOwner)
   }
 
   async failOutbox(id: string, error: string, now: Date, leaseOwner?: string): Promise<'retry' | 'dead' | 'skipped'> {
-    const row = await this.db.get<any>('SELECT attempts, max_attempts, lease_owner FROM payvora_outbox WHERE id=?', [id])
-    if (!row) return 'skipped'
-    if (leaseOwner && row.lease_owner !== leaseOwner) return 'skipped'
-    const attempts = Number(row.attempts ?? 0) + 1
-    const maxAttempts = Number(row.max_attempts ?? 8)
-    const message = error.slice(0, 500)
-    if (attempts >= maxAttempts) {
-      await this.db.run(
-        `UPDATE payvora_outbox SET status='dead_letter', attempts=?, last_error=?, lease_until=NULL, lease_owner=NULL WHERE id=?`,
-        [attempts, message, id],
-      )
-      return 'dead'
-    }
-    const delay = Math.min(60 * 60 * 1000, 1000 * 2 ** (attempts - 1))
-    const nextAttemptAt = new Date(now.getTime() + delay).toISOString()
-    await this.db.run(
-      `UPDATE payvora_outbox SET status='pending', attempts=?, next_attempt_at=?, last_error=?, lease_until=NULL, lease_owner=NULL WHERE id=?`,
-      [attempts, nextAttemptAt, message, id],
-    )
-    return 'retry'
+    return failOutbox(this, id, error, now, leaseOwner)
   }
 
   async resetOutbox(id: string): Promise<boolean> {
-    const updated = await this.db.run(
-      `UPDATE payvora_outbox SET status='pending', attempts=0, next_attempt_at=NULL, last_error=NULL, lease_until=NULL, lease_owner=NULL, published_at=NULL WHERE id=?`,
-      [id],
-    )
-    return updated.changes === 1
+    return resetOutbox(this, id)
   }
 
   async listDeadLetters(query: ListQuery = {}): Promise<Page<any>> {
-    const limit = clampLimit(query.limit)
-    const cursor = decodeCursor(query.cursor)
-    const rows = await this.db.all<any>(
-      `SELECT * FROM payvora_outbox
-       WHERE status='dead_letter'
-         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
-       ORDER BY created_at DESC, id DESC
-       LIMIT ?`,
-      [cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
-    )
-    return page(rows, limit, mapOutboxSummary, (row) => row.id)
+    return listDeadLetters(this, query)
   }
 
   async publishOutbox(id: string): Promise<void> {
-    await this.db.run(`UPDATE payvora_outbox SET published_at=?, status='published', lease_until=NULL, lease_owner=NULL WHERE id=?`, [this.iso(), id])
+    return publishOutbox(this, id)
   }
 
   async insertJob(orderId: string): Promise<void> {
-    const existing = await this.db.get('SELECT id FROM payvora_jobs WHERE order_id=?', [orderId])
-    if (existing) return
-    const ts = this.iso()
-    await this.db.run('INSERT INTO payvora_jobs (id, order_id, status, attempts, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)', [createId('job'), orderId, 'queued', ts, ts])
+    return insertJob(this, orderId)
   }
 
   async claimJob(leaseMs = 60_000): Promise<any | null> {
-    const now = this.iso()
-    await this.db.run(
-      `UPDATE payvora_jobs SET status='queued', lease_until=NULL, lease_owner=NULL WHERE status='running' AND lease_until IS NOT NULL AND lease_until <= ?`,
-      [now],
-    )
-    const row = await this.db.get<any>(`SELECT * FROM payvora_jobs WHERE status='queued' ORDER BY created_at LIMIT 1`)
-    if (!row) return null
-    const token = Number(row.attempt_token ?? 0) + 1
-    const leaseUntil = new Date(this.clock().getTime() + leaseMs).toISOString()
-    const updated = await this.db.run(
-      `UPDATE payvora_jobs SET status='running', attempts=attempts+1, lease_until=?, lease_owner=?, attempt_token=?, updated_at=? WHERE id=? AND status='queued'`,
-      [leaseUntil, createId('wrk'), token, now, row.id],
-    )
-    if (updated.changes !== 1) return this.claimJob(leaseMs)
-    return { id: row.id, orderId: row.order_id, status: 'running', attempts: Number(row.attempts) + 1, attemptToken: token }
+    return claimJob(this, leaseMs)
   }
 
   async updateJob(id: string, status: string, lastError?: string, attemptToken?: number): Promise<boolean> {
-    const updated = attemptToken == null
-      ? await this.db.run('UPDATE payvora_jobs SET status=?, last_error=?, lease_until=NULL, updated_at=? WHERE id=?', [status, lastError ?? null, this.iso(), id])
-      : await this.db.run('UPDATE payvora_jobs SET status=?, last_error=?, lease_until=NULL, updated_at=? WHERE id=? AND attempt_token=?', [status, lastError ?? null, this.iso(), id, attemptToken])
-    return updated.changes === 1
+    return updateJob(this, id, status, lastError, attemptToken)
   }
 
   async countStaleAttempts(olderThanIso: string): Promise<any[]> {
@@ -1079,8 +983,7 @@ export class PayvoraStore {
   }
 
   async outboxStatus(id: string): Promise<string | null> {
-    const row = await this.db.get<{ status: string | null }>('SELECT status FROM payvora_outbox WHERE id=?', [id])
-    return row?.status ?? null
+    return outboxStatus(this, id)
   }
 
   async pruneWebhookInbox(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
