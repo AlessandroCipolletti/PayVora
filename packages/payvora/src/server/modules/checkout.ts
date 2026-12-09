@@ -1,5 +1,6 @@
 import { PayvoraError } from '../../errors.js'
 import { createId } from '../../ids.js'
+import type { AccountRow, PayvoraStore, PlanRow } from '../../storage/store.js'
 import type { ModuleHost } from './host.js'
 
 export function createCheckout(host: ModuleHost) {
@@ -17,6 +18,7 @@ export function createCheckout(host: ModuleHost) {
       }
       const customerId = await host.ensureCustomer(account)
       const stripe = host.requireStripe()
+      const overage = await overageLine(store, account, plan, input.billingInterval, price.currency)
       const openSessions = await stripe.listOpenCheckoutSessions(customerId)
       for (const open of openSessions) {
         if (open.mode !== 'subscription') continue
@@ -38,6 +40,7 @@ export function createCheckout(host: ModuleHost) {
         subscriptionMetadata: { accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval },
         promotionCodeId: discount?.stripePromotionCodeId ?? undefined,
         ...checkoutExtras(host, input.allowPromotionCodes, input.promotionCode),
+        ...overage,
         idempotencyKey,
       })
       return { id: session.id, url: session.url }
@@ -94,4 +97,11 @@ function checkoutExtras(host: ModuleHost, allowPromotionCodes?: boolean, promoti
     automaticTax: host.config.stripe.automaticTax === true,
     automaticTaxFallback: host.config.stripe.automaticTaxFallback === true,
   }
+}
+
+export async function overageLine(store: PayvoraStore, account: AccountRow, plan: PlanRow, interval: string, currency: string): Promise<{ additionalPriceId?: string; billingThresholdMinor?: number | null; meteredPriceId?: string }> {
+  if (!account.overageEnabled || plan.overageMode !== 'metered') return {}
+  const price = (await store.listPlanOveragePrices(plan.id)).find((item) => item.active && item.currency === currency && item.interval === interval && item.stripePriceId)
+  if (!price?.stripePriceId) return {}
+  return { additionalPriceId: price.stripePriceId, meteredPriceId: price.stripePriceId, billingThresholdMinor: plan.billingThresholdMinor }
 }

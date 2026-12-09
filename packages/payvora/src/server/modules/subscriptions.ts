@@ -2,6 +2,8 @@ import { PayvoraError } from '../../errors.js'
 import { nowIso } from '../../ids.js'
 import type { PriceRow } from '../../storage/store.js'
 import type { StripeSubscription } from '../../stripe/types.js'
+import { overageLine } from './checkout.js'
+import { resetUnbilledMeter } from './credits.js'
 import type { ModuleHost } from './host.js'
 import { subscriptionPeriodEndUnix } from './period.js'
 
@@ -79,10 +81,13 @@ export function createSubscriptions(host: ModuleHost) {
         if (credit > 0) couponId = (await stripe.createCoupon({ amountOffCents: credit, currency, duration: 'once' })).id
       }
       let updated
+      const overage = await overageLine(store, account, plan, input.billingInterval, currency)
       try {
         updated = await stripe.updateSubscription({
           subscriptionId: account.stripeSubscriptionId,
           priceId: price.stripePriceId,
+          meteredPriceId: overage.meteredPriceId,
+          billingThresholdMinor: overage.billingThresholdMinor,
           billingCycleAnchor: proration.billingCycleAnchor,
           prorationBehavior: proration.prorationBehavior,
           paymentBehavior: 'error_if_incomplete',
@@ -98,6 +103,7 @@ export function createSubscriptions(host: ModuleHost) {
         await store.insertUpgradeAttempt({ accountId: account.accountId, fromPlanId: account.planId, toPlanId: plan.id, toInterval: input.billingInterval, stripeInvoiceId: updated.requiresAction.invoiceId || null, failureCode: 'authentication_required' })
         return { kind: 'requires_action' as const, ...updated.requiresAction }
       }
+      await resetUnbilledMeter(host, account, `meter-reset:${account.stripeSubscriptionId}:${account.meteredOverageCredits}`)
       if (updated.invoiceEvent) await host.webhooks.handleEvent(updated.invoiceEvent)
       return { kind: 'applied' as const, account: await host.billingView(account.accountId) }
     },

@@ -107,7 +107,11 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
   const settings = match(path, '/v1/accounts/:accountId/settings')
   if (method === 'PATCH' && settings) {
     if (settings.accountId !== principal.accountId) throw new PayvoraError('NOT_OWNER')
-    return json(await payvora.accounts.updateSettings({ accountId: settings.accountId, autoPurchaseExtraCredits: Boolean(body.autoPurchaseExtraCredits) }))
+    return json(await payvora.accounts.updateSettings({
+      accountId: settings.accountId,
+      ...('autoPurchaseExtraCredits' in body ? { autoPurchaseExtraCredits: Boolean(body.autoPurchaseExtraCredits) } : {}),
+      ...('overageEnabled' in body ? { overageEnabled: Boolean(body.overageEnabled) } : {}),
+    }))
   }
   const customer = match(path, '/v1/accounts/:accountId/customer')
   if (method === 'PATCH' && customer) {
@@ -223,6 +227,8 @@ async function adminRoute(options: PayvoraHandlerOptions, request: Request, path
   if (method === 'POST' && path === '/v1/admin/credits/grant') return json(await payvora.admin.grantCredits(body))
   if (method === 'POST' && path === '/v1/admin/refunds') return json(await payvora.admin.refund(body))
   if (method === 'POST' && path === '/v1/admin/catalog/plans') return json(await payvora.catalog.upsertPlan(body), 201)
+  const planOverage = match(path, '/v1/admin/catalog/plans/:planId/overage-prices')
+  if (method === 'POST' && planOverage) return json(await payvora.catalog.upsertPlanOveragePrice({ ...body, planId: planOverage.planId }), 201)
   const planPrice = match(path, '/v1/admin/catalog/plans/:planId/prices')
   if (method === 'POST' && planPrice) return json(await payvora.catalog.upsertPlanPrice({ ...body, planId: planPrice.planId }), 201)
   const planSync = match(path, '/v1/admin/catalog/plans/:planId/sync')

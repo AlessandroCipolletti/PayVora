@@ -91,6 +91,46 @@ export class RealStripe implements StripePort {
     return { id: price.id, unitAmount: input.unitAmount }
   }
 
+  async ensureMeter(input: { displayName: string; eventName: string; existingId?: string | null }): Promise<{ id: string; eventName: string }> {
+    if (input.existingId) {
+      const current = await this.request('GET', `/billing/meters/${input.existingId}`)
+      if (current?.id) return { id: current.id, eventName: current.event_name ?? input.eventName }
+    }
+    const listed = await this.request('GET', `/billing/meters?limit=100`)
+    const found = (listed.data ?? []).find((meter: { event_name?: string }) => meter.event_name === input.eventName)
+    if (found) return { id: found.id, eventName: input.eventName }
+    const created = await this.request('POST', '/billing/meters', {
+      display_name: input.displayName,
+      event_name: input.eventName,
+      default_aggregation: { formula: 'sum' },
+    })
+    return { id: created.id, eventName: input.eventName }
+  }
+
+  async ensureMeteredRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'month' | 'year'; meterId: string; lookupKey: string }): Promise<CreatedPrice> {
+    const existing = await this.reusablePrice(input.lookupKey, input.productId, input.unitAmount, input.currency, input.interval)
+    if (existing) return existing
+    const price = await this.request('POST', '/prices', {
+      product: input.productId,
+      unit_amount: input.unitAmount,
+      currency: input.currency,
+      lookup_key: input.lookupKey,
+      transfer_lookup_key: true,
+      recurring: { interval: input.interval, usage_type: 'metered', meter: input.meterId },
+    })
+    return { id: price.id, unitAmount: input.unitAmount }
+  }
+
+  async recordMeterEvent(input: { eventName: string; customerId: string; value: number; identifier: string; timestamp?: number }): Promise<{ identifier: string }> {
+    await this.request('POST', '/billing/meter_events', {
+      event_name: input.eventName,
+      identifier: input.identifier,
+      timestamp: input.timestamp,
+      payload: { stripe_customer_id: input.customerId, value: String(input.value) },
+    })
+    return { identifier: input.identifier }
+  }
+
   async deactivatePrice(priceId: string): Promise<void> {
     await this.request('POST', `/prices/${priceId}`, { active: false })
   }
@@ -130,6 +170,8 @@ export class RealStripe implements StripePort {
     allowPromotionCodes?: boolean
     automaticTax?: boolean
     automaticTaxFallback?: boolean
+    additionalPriceId?: string
+    billingThresholdMinor?: number | null
     idempotencyKey: string
   }): Promise<{ id: string; url: string }> {
     const body: Record<string, unknown> = {
@@ -139,7 +181,9 @@ export class RealStripe implements StripePort {
       cancel_url: input.cancelUrl,
       client_reference_id: input.metadata.accountId ?? input.metadata.orderId,
       metadata: input.metadata,
-      line_items: [{ price: input.priceId, quantity: input.quantity ?? 1 }],
+      line_items: input.additionalPriceId
+        ? [{ price: input.priceId, quantity: input.quantity ?? 1 }, { price: input.additionalPriceId }]
+        : [{ price: input.priceId, quantity: input.quantity ?? 1 }],
       billing_address_collection: 'required',
       tax_id_collection: { enabled: true, required: 'never' },
     }
@@ -148,7 +192,9 @@ export class RealStripe implements StripePort {
     }
     if (input.mode === 'subscription') {
       body.payment_method_collection = 'always'
-      body.subscription_data = { metadata: input.subscriptionMetadata ?? input.metadata }
+      const subscriptionData: Record<string, unknown> = { metadata: input.subscriptionMetadata ?? input.metadata }
+      if (input.billingThresholdMinor && input.billingThresholdMinor > 0) subscriptionData.billing_thresholds = { amount_gte: input.billingThresholdMinor }
+      body.subscription_data = subscriptionData
     }
     if (input.promotionCodeId && input.allowPromotionCodes) throw new PayvoraError('INVALID_INPUT', { field: 'allowPromotionCodes' })
     if (input.promotionCodeId) body.discounts = [{ promotion_code: input.promotionCodeId }]
@@ -204,10 +250,24 @@ export class RealStripe implements StripePort {
     if (input.couponId) body.discounts = [{ coupon: input.couponId }]
     if (input.pauseCollection) body.pause_collection = { behavior: 'void', resumes_at: input.pauseCollection.resumesAt }
     if (input.pauseCollection === null) body.pause_collection = ''
-    if (input.priceId) {
-      const itemId = current.items.data[0]?.id
-      body.items = [{ id: itemId, price: input.priceId }]
+    if (input.priceId || input.meteredPriceId) {
+      const licensedId = input.priceId ?? current.items.data[0]?.price.id
+      const licensedItem = current.items.data.find((item) => item.price.id === licensedId) ?? current.items.data[0]
+      const items: Array<Record<string, unknown>> = []
+      if (licensedId) items.push({ id: licensedItem?.id, price: licensedId })
+      if (input.meteredPriceId) {
+        const existing = current.items.data.find((item) => item.price.id === input.meteredPriceId)
+        items.push(existing?.id ? { id: existing.id, price: input.meteredPriceId } : { price: input.meteredPriceId })
+      }
+      if (input.priceId) {
+        for (const item of current.items.data) {
+          if (!item.id || item.id === licensedItem?.id || item.price.id === input.meteredPriceId) continue
+          items.push({ id: item.id, deleted: true })
+        }
+      }
+      body.items = items
     }
+    if (input.billingThresholdMinor && input.billingThresholdMinor > 0) body.billing_thresholds = { amount_gte: input.billingThresholdMinor }
     let subscription: any
     try {
       subscription = await this.request('POST', `/subscriptions/${input.subscriptionId}`, { ...body, expand: ['latest_invoice'] })

@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS payvora_plans (
   stripe_top_up_price_id TEXT,
   top_up_synced_amount_cents INTEGER,
   rollover_policy_json TEXT,
+  overage_mode TEXT NOT NULL DEFAULT 'auto_top_up',
+  stripe_meter_id TEXT,
+  stripe_meter_event_name TEXT,
+  billing_threshold_minor INTEGER,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -34,6 +38,19 @@ CREATE TABLE IF NOT EXISTS payvora_plan_prices (
   list_amount_cents INTEGER NOT NULL,
   stripe_price_id TEXT,
   synced_amount_cents INTEGER,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(plan_id, currency, interval)
+);
+CREATE TABLE IF NOT EXISTS payvora_plan_overage_prices (
+  id TEXT PRIMARY KEY,
+  plan_id TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  interval TEXT NOT NULL,
+  unit_amount_minor INTEGER NOT NULL,
+  stripe_price_id TEXT,
+  synced_amount_minor INTEGER,
   active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -96,6 +113,8 @@ CREATE TABLE IF NOT EXISTS payvora_accounts (
   last_save_offer_at TEXT,
   spending_limit_credits INTEGER,
   spending_limit_period TEXT,
+  overage_enabled INTEGER NOT NULL DEFAULT 0,
+  metered_overage_credits INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

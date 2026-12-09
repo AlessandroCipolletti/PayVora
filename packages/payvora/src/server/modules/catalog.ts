@@ -18,6 +18,8 @@ export function createCatalog(host: ModuleHost) {
       topUpPackCredits?: number
       topUpPackAmountCents?: number | null
       rolloverPolicy?: { enabled: boolean; maxRolloverCredits?: number | null; expiresAfterPeriods?: number | null } | null
+      overageMode?: 'none' | 'auto_top_up' | 'metered'
+      billingThresholdMinor?: number | null
     }): Promise<PlanRow> => {
       const store = await host.use()
       nonNegative(input.creditsPerPeriod)
@@ -38,6 +40,8 @@ export function createCatalog(host: ModuleHost) {
         topUpPackCredits: input.topUpPackCredits ?? 1000,
         topUpPackAmountCents: input.topUpPackAmountCents ?? null,
         rolloverPolicy: input.rolloverPolicy,
+        overageMode: input.overageMode,
+        billingThresholdMinor: input.billingThresholdMinor,
       })
     },
     listPlans: async () => (await host.use()).listPlans(),
@@ -102,6 +106,26 @@ export function createCatalog(host: ModuleHost) {
         })
         await store.markPlanTopUpSynced(topUp.id, created.id, topUp.amountCents)
         if (topUp.currency === plan.currency) await store.markPlanStripe(plan.id, { stripeTopUpPriceId: created.id, topUpSyncedAmountCents: topUp.amountCents })
+      }
+      if (plan.overageMode === 'metered') {
+        const eventName = plan.stripeMeterEventName ?? `payvora_${plan.slug}_overage`
+        const meter = await stripe.ensureMeter({ displayName: `${plan.name} overage`, eventName, existingId: plan.stripeMeterId })
+        await store.markPlanMeter(plan.id, meter.id, eventName)
+        for (const overage of await store.listPlanOveragePrices(plan.id)) {
+          if (!overage.active) continue
+          if (overage.stripePriceId && overage.syncedAmountMinor === overage.unitAmountMinor) continue
+          if (overage.stripePriceId) await stripe.deactivatePrice(overage.stripePriceId)
+          const interval = overage.interval === 'year' ? 'year' : 'month'
+          const created = await stripe.ensureMeteredRecurringPrice({
+            productId: product.id,
+            unitAmount: overage.unitAmountMinor,
+            currency: overage.currency,
+            interval,
+            meterId: meter.id,
+            lookupKey: `${plan.id}:overage:${overage.currency}:${interval}:${overage.unitAmountMinor}`,
+          })
+          await store.markPlanOverageSynced(overage.id, created.id, overage.unitAmountMinor)
+        }
       }
       await store.audit({ accountId: null, action: 'plan_synced', payload: { planId: plan.id } })
       return store.getPlan(plan.id)
@@ -207,6 +231,14 @@ export function createCatalog(host: ModuleHost) {
       nonNegative(input.listAmountCents)
       await store.upsertPriceRow(plan.id, input.currency.toLowerCase(), input.interval, input.promotionalAmountCents, input.listAmountCents)
       return (await store.listPrices(plan.id)).find((price) => price.currency === input.currency.toLowerCase() && price.interval === input.interval)
+    },
+    upsertPlanOveragePrice: async (input: { planId: string; currency: string; interval: 'month' | 'year'; unitAmountMinor: number }) => {
+      const store = await host.use()
+      const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
+      if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
+      positive(input.unitAmountMinor)
+      if (input.interval !== 'month' && input.interval !== 'year') throw new PayvoraError('INVALID_INPUT', { field: 'interval' })
+      return store.upsertPlanOveragePrice(plan.id, input.currency.toLowerCase(), input.interval, input.unitAmountMinor)
     },
     listPlanPrices: async (planId: string) => {
       const store = await host.use()

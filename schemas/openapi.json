@@ -77,14 +77,14 @@
     },
     "/v1/accounts/{accountId}/settings": {
       "patch": {
-        "summary": "Update auto top-up",
+        "summary": "Update auto top-up and metered overage",
         "operationId": "patch_v1_accounts_accountId_settings",
         "tags": [
           "owner"
         ],
         "responses": {
           "200": {
-            "description": "Update auto top-up"
+            "description": "Update auto top-up and metered overage"
           }
         }
       }
@@ -725,6 +725,20 @@
         "responses": {
           "200": {
             "description": "Create or update a plan"
+          }
+        }
+      }
+    },
+    "/v1/admin/catalog/plans/{planId}/overage-prices": {
+      "post": {
+        "summary": "Set a metered overage price",
+        "operationId": "post_v1_admin_catalog_plans_planId_overage_prices",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Set a metered overage price"
           }
         }
       }

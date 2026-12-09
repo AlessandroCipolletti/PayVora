@@ -33,6 +33,8 @@ interface FakeSession {
   status: 'open' | 'complete' | 'expired'
   subscriptionId?: string
   paymentIntentId?: string
+  additionalPriceId?: string
+  billingThresholdMinor?: number | null
 }
 
 interface FakePrice {
@@ -44,6 +46,8 @@ interface FakePrice {
   active: boolean
   lookupKey: string
   nickname?: string
+  metered?: boolean
+  meterId?: string
 }
 
 export class FakeStripe implements StripePort {
@@ -65,6 +69,8 @@ export class FakeStripe implements StripePort {
   readonly portalConfigurations: Array<{ id: string; features?: PortalFeatures }> = []
   readonly voidedInvoiceIds: string[] = []
   readonly chargeTrialEnds: number[] = []
+  readonly meterEvents: Array<{ eventName: string; customerId: string; value: number; identifier: string; timestamp: number }> = []
+  private readonly thresholdInvoiced = new Set<string>()
   readonly invoiceRecords = new Map<string, StripeInvoice>()
   readonly taxIds = new Map<string, StripeTaxId>()
   private renewalCount = 0
@@ -96,6 +102,49 @@ export class FakeStripe implements StripePort {
 
   async ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string }): Promise<CreatedPrice> {
     return this.ensurePrice(input)
+  }
+
+  async ensureMeter(input: { displayName: string; eventName: string; existingId?: string | null }): Promise<{ id: string; eventName: string }> {
+    if (input.existingId) return { id: input.existingId, eventName: input.eventName }
+    return { id: `mtr_${input.eventName}`, eventName: input.eventName }
+  }
+
+  async ensureMeteredRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'month' | 'year'; meterId: string; lookupKey: string }): Promise<CreatedPrice> {
+    const created = this.ensurePrice({ ...input, interval: input.interval })
+    const price = this.prices.get(created.id)
+    if (price) {
+      price.metered = true
+      price.meterId = input.meterId
+    }
+    return created
+  }
+
+  async recordMeterEvent(input: { eventName: string; customerId: string; value: number; identifier: string; timestamp?: number }): Promise<{ identifier: string }> {
+    if (this.meterEvents.some((event) => event.identifier === input.identifier)) return { identifier: input.identifier }
+    this.meterEvents.push({ eventName: input.eventName, customerId: input.customerId, value: input.value, identifier: input.identifier, timestamp: input.timestamp ?? Math.floor(Date.now() / 1000) })
+    const usage = this.meterEvents.filter((event) => event.customerId === input.customerId && event.eventName === input.eventName).reduce((sum, event) => sum + event.value, 0)
+    for (const subscription of this.subscriptions.values()) {
+      if (subscription.customer !== input.customerId || !subscription.billingThresholdMinor || this.thresholdInvoiced.has(subscription.id)) continue
+      const metered = subscription.items.data.map((item) => this.prices.get(item.price.id)).find((price) => price?.metered)
+      const amount = usage * (metered?.unitAmount ?? 0)
+      if (amount < subscription.billingThresholdMinor) continue
+      this.thresholdInvoiced.add(subscription.id)
+      const invoiceId = createId('in')
+      this.invoiceRecords.set(invoiceId, {
+        id: invoiceId,
+        customerId: input.customerId,
+        status: 'open',
+        amountPaid: amount,
+        currency: metered?.currency ?? 'usd',
+        hostedInvoiceUrl: `https://invoice.stripe.test/${invoiceId}`,
+        invoicePdf: null,
+        periodStart: null,
+        periodEnd: null,
+        paymentIntentId: null,
+        chargeId: null,
+      })
+    }
+    return { identifier: input.identifier }
   }
 
   private ensurePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; interval?: 'month' | 'year'; nickname?: string }): CreatedPrice {
@@ -156,6 +205,8 @@ export class FakeStripe implements StripePort {
     allowPromotionCodes?: boolean
     automaticTax?: boolean
     automaticTaxFallback?: boolean
+    additionalPriceId?: string
+    billingThresholdMinor?: number | null
     idempotencyKey: string
   }): Promise<CheckoutSessionResult> {
     if (input.promotionCodeId && input.allowPromotionCodes) throw new PayvoraError('INVALID_INPUT', { field: 'allowPromotionCodes' })
@@ -186,6 +237,8 @@ export class FakeStripe implements StripePort {
       allowPromotionCodes: input.allowPromotionCodes,
       automaticTaxApplied,
       paymentMethodCollection: input.mode === 'subscription' ? 'always' : undefined,
+      additionalPriceId: input.additionalPriceId,
+      billingThresholdMinor: input.billingThresholdMinor,
       amountSubtotal,
       amountTotal: Math.max(0, amountSubtotal - discount),
       currency: price.currency,
@@ -248,6 +301,13 @@ export class FakeStripe implements StripePort {
       if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
       subscription.items.data = [{ price: { id: price.id, unit_amount: price.unitAmount, currency: price.currency, recurring: price.interval ? { interval: price.interval } : undefined } }]
     }
+    if (input.meteredPriceId) {
+      const metered = this.prices.get(input.meteredPriceId)
+      if (!metered) throw new PayvoraError('PRICE_NOT_FOUND')
+      const licensed = subscription.items.data.filter((item) => item.price.id !== input.meteredPriceId)
+      subscription.items.data = [...licensed, { price: { id: metered.id, unit_amount: metered.unitAmount, currency: metered.currency, recurring: metered.interval ? { interval: metered.interval } : undefined } }]
+    }
+    if (input.billingThresholdMinor && input.billingThresholdMinor > 0) subscription.billingThresholdMinor = input.billingThresholdMinor
     if (input.billingCycleAnchor === 'now') {
       subscription.current_period_end = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60
     }
@@ -456,6 +516,7 @@ export class FakeStripe implements StripePort {
     session.status = 'complete'
     if (session.mode === 'subscription' && !session.subscriptionId) {
       const price = this.prices.get(session.priceId)!
+      const extra = session.additionalPriceId ? this.prices.get(session.additionalPriceId) : undefined
       const subscriptionId = createId('sub')
       session.subscriptionId = subscriptionId
       this.subscriptions.set(subscriptionId, {
@@ -465,7 +526,13 @@ export class FakeStripe implements StripePort {
         cancel_at_period_end: false,
         current_period_end: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
         metadata: session.subscriptionMetadata,
-        items: { data: [{ price: { id: price.id, unit_amount: price.unitAmount, recurring: { interval: price.interval ?? 'month' } } }] },
+        billingThresholdMinor: session.billingThresholdMinor,
+        items: {
+          data: [
+            { price: { id: price.id, unit_amount: price.unitAmount, recurring: { interval: price.interval ?? 'month' } } },
+            ...(extra ? [{ price: { id: extra.id, unit_amount: extra.unitAmount, recurring: { interval: extra.interval ?? 'month' } } }] : []),
+          ],
+        },
       })
     }
     if (session.mode === 'payment' && !session.paymentIntentId) {

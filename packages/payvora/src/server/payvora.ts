@@ -3,8 +3,8 @@ import { discountMinor, disputeBlocksRefund, positive } from './modules/helpers.
 import { createAccounts, createPortal } from './modules/accounts.js'
 import { createAdmin } from './modules/admin.js'
 import { createCatalog } from './modules/catalog.js'
-import { createCheckout } from './modules/checkout.js'
-import { applyCreditMutation, applyClawback, createCredits } from './modules/credits.js'
+import { createCheckout, overageLine } from './modules/checkout.js'
+import { applyCreditMutation, applyClawback, createCredits, resetUnbilledMeter } from './modules/credits.js'
 import { createInvoices } from './modules/invoices.js'
 import { applyChargeRefund, applyDispute, clawbackMode, rememberedSourceIds } from './modules/money.js'
 import { createDiscounts } from './modules/discounts.js'
@@ -41,7 +41,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 10
+export const REQUIRED_SCHEMA_VERSION = 11
 
 
 export class Payvora {
@@ -352,6 +352,7 @@ export class Payvora {
       metadata,
       subscriptionMetadata: input.kind === 'subscription' ? { accountId: account.accountId, planId: priced.targetId, billingInterval: input.billingInterval ?? 'month' } : undefined,
       promotionCodeId: priced.discount?.stripePromotionCodeId ?? undefined,
+      ...(input.kind === 'subscription' ? await overageLine(await this.use(), account, (await (await this.use()).getPlan(priced.targetId))!, input.billingInterval ?? 'month', priced.currency) : {}),
       automaticTax: this.config.stripe.automaticTax,
       automaticTaxFallback: this.config.stripe.automaticTaxFallback,
       idempotencyKey: input.idempotencyKey,
@@ -782,6 +783,7 @@ export class Payvora {
         currentPeriodEnd: period ? new Date(period * 1000).toISOString() : null,
         stripeSubscriptionId: subscription.id,
         ...(resumePending ? { pausedAt: null, pauseStartsAt: null, pauseEndsAt: null } : {}),
+        ...(reason === 'subscription_cycle' ? { meteredOverageCredits: 0 } : {}),
       })
       if (credits > 0) {
         await this.credits.grant({ accountId, amount: credits, reason: lifecycle === 'subscription.upgraded' ? 'subscription_upgrade' : 'subscription_renewal', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { billingReason: reason } })
@@ -901,6 +903,7 @@ export class Payvora {
     if (!account) return
     if (account.stripeSubscriptionId && account.stripeSubscriptionId !== subscription.id) return
     if (account.status === 'canceled' && !account.stripeSubscriptionId) return
+    await resetUnbilledMeter(this as unknown as ModuleHost, account, `meter-reset:${subscription.id}:${account.meteredOverageCredits}`)
     await this.withEvents(() => store.transaction(async () => {
       if (account.creditsBalance > 0) {
         await this.mutateCredits({ accountId, amount: account.creditsBalance, reason: 'subscription_ended', idempotencyKey: `sub-end:${subscription.id}:${eventId}`, direction: 'debit', kind: 'expire' })
@@ -1342,7 +1345,7 @@ export const HTTP_ROUTES = [
   { method: 'GET', path: '/v1/credit-packages', auth: 'public', summary: 'Public credit packages' },
   { method: 'GET', path: '/v1/one-time-prices', auth: 'public', summary: 'Public one-time prices' },
   { method: 'GET', path: '/v1/accounts/{accountId}', auth: 'owner', summary: 'Account billing state' },
-  { method: 'PATCH', path: '/v1/accounts/{accountId}/settings', auth: 'owner', summary: 'Update auto top-up' },
+  { method: 'PATCH', path: '/v1/accounts/{accountId}/settings', auth: 'owner', summary: 'Update auto top-up and metered overage' },
   { method: 'PATCH', path: '/v1/accounts/{accountId}/customer', auth: 'owner', summary: 'Update the Stripe customer profile' },
   { method: 'POST', path: '/v1/accounts/{accountId}/transfer-ownership', auth: 'owner', summary: 'Transfer account ownership' },
   { method: 'POST', path: '/v1/checkout/subscription', auth: 'owner', summary: 'Start subscription Checkout' },
@@ -1401,6 +1404,7 @@ export const HTTP_ROUTES = [
   { method: 'DELETE', path: '/v1/accounts/{accountId}/tax-ids/{taxId}', auth: 'owner', summary: 'Delete a customer tax ID' },
   { method: 'POST', path: '/v1/admin/refunds', auth: 'admin', summary: 'Refund an order, purchase, invoice, or payment' },
   { method: 'POST', path: '/v1/admin/catalog/plans', auth: 'admin', summary: 'Create or update a plan' },
+  { method: 'POST', path: '/v1/admin/catalog/plans/{planId}/overage-prices', auth: 'admin', summary: 'Set a metered overage price' },
   { method: 'POST', path: '/v1/admin/catalog/plans/{planId}/prices', auth: 'admin', summary: 'Set a plan price' },
   { method: 'POST', path: '/v1/admin/catalog/plans/{planId}/sync', auth: 'admin', summary: 'Sync a plan to Stripe' },
   { method: 'POST', path: '/v1/admin/catalog/plans/{planId}/deactivate', auth: 'admin', summary: 'Deactivate a plan' },

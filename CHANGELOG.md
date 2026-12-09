@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Metered overage
+
+Schema 11 stores a plan overage mode, a Billing Meter, overage prices, and the account's unbilled metered credits. An opted-in active account can keep spending after its lots are empty. The overflow is an integer ledger row and one Stripe Billing Meter event. A renewal clears the local counter. A plan swap or immediate cancel sends a negative meter event for the unbilled amount. Auto top-up packs stay the default.
+
 ### Refunds, invoices, tax, and discounts
 
 Schema 10 stores refunded and disputed amounts, optional reporting-currency totals, and discount duration, plan limits, and one-time applicability. Admins can refund an order, a purchase, a payment log, a Stripe invoice, or a payment intent. A full refund can claw back unspent credits. Refunds and disputes that start in Stripe update the same records. Invoice list and retrieval, opt-in Automatic Tax, and customer tax IDs are available. Discounts can repeat, last forever, target several plans, apply to one-time prices, and resolve to a single best offer.

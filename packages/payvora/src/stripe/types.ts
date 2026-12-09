@@ -13,6 +13,7 @@ export interface StripeSubscription {
   metadata: Record<string, string>
   items: { data: Array<{ id?: string; price: { id: string; unit_amount: number; currency?: string; recurring?: { interval: string } }; current_period_end?: number }> }
   pause_collection?: { behavior: 'void'; resumes_at: number } | null
+  billingThresholdMinor?: number | null
 }
 
 export interface StripeInvoice {
@@ -55,6 +56,8 @@ export interface UpdateSubscriptionInput {
   paymentBehavior?: 'error_if_incomplete' | 'pending_if_incomplete'
   pauseCollection?: { behavior: 'void'; resumesAt: number } | null
   couponId?: string
+  meteredPriceId?: string
+  billingThresholdMinor?: number | null
 }
 
 export interface UpdateSubscriptionResult {
@@ -100,6 +103,16 @@ export interface StripePort {
     lookupKey: string
   }): Promise<CreatedPrice>
   ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string }): Promise<CreatedPrice>
+  ensureMeter(input: { displayName: string; eventName: string; existingId?: string | null }): Promise<{ id: string; eventName: string }>
+  ensureMeteredRecurringPrice(input: {
+    productId: string
+    unitAmount: number
+    currency: string
+    interval: 'month' | 'year'
+    meterId: string
+    lookupKey: string
+  }): Promise<CreatedPrice>
+  recordMeterEvent(input: { eventName: string; customerId: string; value: number; identifier: string; timestamp?: number }): Promise<{ identifier: string }>
   deactivatePrice(priceId: string): Promise<void>
   createCustomer(input: { accountId: string; email?: string; name?: string }): Promise<{ id: string }>
   updateCustomer(input: { customerId: string; email?: string; name?: string }): Promise<{ id: string }>
@@ -118,6 +131,8 @@ export interface StripePort {
     allowPromotionCodes?: boolean
     automaticTax?: boolean
     automaticTaxFallback?: boolean
+    additionalPriceId?: string
+    billingThresholdMinor?: number | null
     idempotencyKey: string
   }): Promise<CheckoutSessionResult>
   expireCheckoutSession(sessionId: string): Promise<void>

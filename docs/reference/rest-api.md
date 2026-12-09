@@ -76,6 +76,7 @@ Auth:
 | POST | `/v1/admin/refunds` | admin |
 | POST | `/v1/admin/catalog/plans` | admin |
 | POST | `/v1/admin/catalog/plans/{planId}/prices` | admin |
+| POST | `/v1/admin/catalog/plans/{planId}/overage-prices` | admin |
 | POST | `/v1/admin/catalog/plans/{planId}/sync` | admin |
 | POST | `/v1/admin/catalog/plans/{planId}/deactivate` | admin |
 | POST | `/v1/admin/catalog/packages` | admin |

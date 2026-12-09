@@ -1,16 +1,52 @@
 import { PayvoraError } from '../../errors.js'
+import { overageLine } from './checkout.js'
 import type { ModuleHost } from './host.js'
 
 export function createAccounts(host: ModuleHost) {
   return {
     ensure: async (accountId: string, userId?: string) => (await host.use()).ensureAccount(accountId, userId),
     get: async (accountId: string) => host.billingView(accountId),
-    updateSettings: async (input: { accountId: string; autoPurchaseExtraCredits: boolean }) => {
+    updateSettings: async (input: { accountId: string; autoPurchaseExtraCredits?: boolean; overageEnabled?: boolean }) => {
       const store = await host.use()
       const account = await store.getAccount(input.accountId)
       if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
-      if (input.autoPurchaseExtraCredits && account.cancelAtPeriodEnd) throw new PayvoraError('AUTO_TOP_UP_NOT_ALLOWED')
-      await store.updateAccount(account.accountId, { autoPurchaseExtraCredits: input.autoPurchaseExtraCredits })
+      const patch: { autoPurchaseExtraCredits?: boolean; overageEnabled?: boolean } = {}
+      if (input.autoPurchaseExtraCredits !== undefined) {
+        if (input.autoPurchaseExtraCredits && account.cancelAtPeriodEnd) throw new PayvoraError('AUTO_TOP_UP_NOT_ALLOWED')
+        patch.autoPurchaseExtraCredits = input.autoPurchaseExtraCredits
+      }
+      if (input.overageEnabled !== undefined) {
+        if (input.overageEnabled && account.planId) {
+          const plan = await store.getPlan(account.planId)
+          if (!plan || plan.overageMode !== 'metered') throw new PayvoraError('INVALID_INPUT', { field: 'overageEnabled' })
+          if (account.status === 'canceled' || account.status === 'paused') throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE')
+        }
+        patch.overageEnabled = input.overageEnabled
+      }
+      if (Object.keys(patch).length) await store.updateAccount(account.accountId, patch)
+      if (input.overageEnabled && account.stripeSubscriptionId && account.planId && account.billingInterval) {
+        const plan = await store.getPlan(account.planId)
+        const fresh = await store.getAccount(account.accountId)
+        if (plan && fresh) {
+          const stripe = host.requireStripe()
+          let currency = plan.currency
+          try {
+            const sub = await stripe.retrieveSubscription(account.stripeSubscriptionId)
+            const firstPriceId = sub.items.data[0]?.price.id
+            if (firstPriceId) currency = (await store.findPlanPriceByStripePriceId(firstPriceId))?.currency ?? currency
+          } catch {
+            // Fall back to the plan currency when the subscription cannot be read.
+          }
+          const overage = await overageLine(store, fresh, plan, account.billingInterval, currency)
+          if (overage.meteredPriceId) {
+            await stripe.updateSubscription({
+              subscriptionId: account.stripeSubscriptionId,
+              meteredPriceId: overage.meteredPriceId,
+              billingThresholdMinor: overage.billingThresholdMinor,
+            })
+          }
+        }
+      }
       return store.getAccount(account.accountId)
     },
     updateCustomer: async (input: { accountId: string; email?: string; name?: string; metadata?: Record<string, string> }) => host.syncCustomer(input, false),

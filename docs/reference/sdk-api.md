@@ -13,7 +13,7 @@ import { createPayvoraHandler } from 'payvora/http'
 
 ## Catalog
 
-`upsertPlan`, `upsertPlanPrice`, `listPlanPrices`, `upsertPlanTopUp`, `syncPlan`, `deactivatePlan`, `listPlans`, `getPlan`, `listPublicPlans`.
+`upsertPlan`, `upsertPlanPrice`, `upsertPlanOveragePrice`, `listPlanPrices`, `upsertPlanTopUp`, `syncPlan`, `deactivatePlan`, `listPlans`, `getPlan`, `listPublicPlans`. A plan can set `overageMode` to `metered` and a billing threshold. `accounts.updateSettings` can set `overageEnabled`.
 
 `upsertCreditPackage`, `upsertCreditPackagePrice`, `listCreditPackagePrices`, `syncCreditPackage`, `deactivateCreditPackage`, `listCreditPackages`.
 

@@ -39,6 +39,10 @@ export function createCredits(host: ModuleHost) {
         const live = await balanceView(store, account.accountId, nowIsoValue)
         const available = live.lots.length ? live.available : account.creditsBalance
         if (available >= input.amount) return host.mutateCredits({ ...input, direction: 'debit', kind: 'debit' })
+        const planForOverage = account.planId ? await store.getPlan(account.planId) : null
+        if (planForOverage?.overageMode === 'metered' && account.overageEnabled && account.status === 'active' && !accountPaused(account, now)) {
+          return host.mutateCredits({ ...input, direction: 'debit', kind: 'debit' })
+        }
         if (!account.autoPurchaseExtraCredits) throw new PayvoraError('INSUFFICIENT_CREDITS_RECOVERABLE', { reasonCode: 'TOP_UP_DISABLED' })
         if (account.cancelAtPeriodEnd) throw new PayvoraError('INSUFFICIENT_CREDITS_RECOVERABLE', { reasonCode: 'AUTO_TOP_UP_NOT_ALLOWED' })
         if (!account.planId) throw new PayvoraError('INSUFFICIENT_CREDITS_RECOVERABLE', { reasonCode: 'TOP_UP_NOT_CONFIGURED' })
@@ -84,7 +88,7 @@ export function createCredits(host: ModuleHost) {
 export async function applyCreditMutation(host: ModuleHost, input: { accountId: string; amount: number; reason: string; idempotencyKey: string; direction: 'credit' | 'debit'; kind: string; metadata?: Record<string, unknown>; originalDebitKey?: string }): Promise<{ balanceAfter: number; amount: number; idempotencyKey: string; replayed: boolean; kind: string }> {
   positive(input.amount)
   const store = await host.use()
-  return host.withEvents(() => store.transaction(async () => {
+  const result = await host.withEvents(() => store.transaction(async () => {
     const existing = await store.getLedger(input.idempotencyKey)
     if (existing) return ledgerResult(existing, true)
     const ensured = input.direction === 'credit' ? await store.ensureAccount(input.accountId) : await store.getAccount(input.accountId)
@@ -102,6 +106,7 @@ export async function applyCreditMutation(host: ModuleHost, input: { accountId: 
     }
     if (input.direction === 'debit' && input.kind === 'debit') await assertSpendingLimit(store, account, input.amount, now)
     const metadata: Record<string, unknown> = { ...(input.metadata ?? {}) }
+    let ledgerKind = input.kind
     if (input.direction === 'credit' && input.kind === 'refund' && input.originalDebitKey) {
       await restoreDebit(store, account.accountId, input.originalDebitKey, input.amount)
       metadata.originalDebitKey = input.originalDebitKey
@@ -137,13 +142,29 @@ export async function applyCreditMutation(host: ModuleHost, input: { accountId: 
       })
       return ledgerResult(row, false)
     } else {
-      const allocations = await allocateDebit(store, account.accountId, input.amount, nowValue)
-      metadata.allocations = allocations
-      metadata.buckets = [...new Set(allocations.map((item) => item.bucket))].join(',')
-      metadata.bucket = allocations.length === 1 ? allocations[0]?.bucket : 'mixed'
+      const plan = account.planId ? await store.getPlan(account.planId) : null
+      const meteredAllowed = plan?.overageMode === 'metered' && account.overageEnabled && account.status === 'active' && !accountPaused(account, now)
+      const available = (await store.listCreditLots(account.accountId)).filter((lot) => spendable(lot, nowValue)).reduce((sum, lot) => sum + lot.remainingAmount, 0)
+      if (meteredAllowed && available < input.amount) {
+        const overflow = input.amount - available
+        if (available > 0) {
+          const allocations = await allocateDebit(store, account.accountId, available, nowValue)
+          metadata.allocations = allocations
+          metadata.buckets = [...new Set(allocations.map((item) => item.bucket))].join(',')
+        }
+        await store.addMeteredOverage(account.accountId, overflow)
+        metadata.meteredAmount = overflow
+        metadata.bucket = available > 0 ? 'mixed' : 'metered'
+        ledgerKind = 'metered_debit'
+      } else {
+        const allocations = await allocateDebit(store, account.accountId, input.amount, nowValue)
+        metadata.allocations = allocations
+        metadata.buckets = [...new Set(allocations.map((item) => item.bucket))].join(',')
+        metadata.bucket = allocations.length === 1 ? allocations[0]?.bucket : 'mixed'
+      }
     }
     const balanceAfter = await store.refreshCreditBalance(account.accountId, nowValue)
-    const row = await store.insertLedger({ accountId: account.accountId, kind: input.kind, amount: input.amount, balanceAfter, idempotencyKey: input.idempotencyKey, reason: input.reason, metadata })
+    const row = await store.insertLedger({ accountId: account.accountId, kind: ledgerKind, amount: input.amount, balanceAfter, idempotencyKey: input.idempotencyKey, reason: input.reason, metadata })
     await host.recordEvent({
       type: creditEventType(input.kind),
       accountId: account.accountId,
@@ -153,6 +174,8 @@ export async function applyCreditMutation(host: ModuleHost, input: { accountId: 
     if (input.kind === 'debit') await recordMilestones(host, store, account, balanceAfter, now)
     return ledgerResult(row, false)
   }))
+  if (result.kind === 'metered_debit') await publishMeteredUsage(host, input.accountId, result.idempotencyKey)
+  return result
 }
 
 export async function balanceView(store: PayvoraStore, accountId: string, nowIsoValue: string) {
@@ -410,8 +433,43 @@ function accountPaused(account: { pauseStartsAt: string | null; pauseEndsAt: str
   return time >= Date.parse(account.pauseStartsAt) && time < Date.parse(account.pauseEndsAt)
 }
 
+export async function resetUnbilledMeter(host: ModuleHost, account: AccountRow, identifier: string): Promise<void> {
+  if (account.meteredOverageCredits <= 0 || !account.planId || !account.stripeCustomerId) return
+  const store = await host.use()
+  const plan = await store.getPlan(account.planId)
+  if (plan?.stripeMeterEventName && host.stripe) {
+    await host.stripe.recordMeterEvent({
+      eventName: plan.stripeMeterEventName,
+      customerId: account.stripeCustomerId,
+      value: -account.meteredOverageCredits,
+      identifier,
+      timestamp: Math.floor(host.config.now().getTime() / 1000),
+    })
+  }
+  await store.updateAccount(account.accountId, { meteredOverageCredits: 0 })
+}
+
+async function publishMeteredUsage(host: ModuleHost, accountId: string, idempotencyKey: string): Promise<void> {
+  if (!host.stripe) return
+  const store = await host.use()
+  const row = await store.getLedger(idempotencyKey)
+  const amount = Number(row?.metadata?.meteredAmount ?? 0)
+  if (!Number.isSafeInteger(amount) || amount <= 0) return
+  const account = await store.getAccount(accountId)
+  if (!account?.planId || !account.stripeCustomerId) return
+  const plan = await store.getPlan(account.planId)
+  if (!plan?.stripeMeterEventName) return
+  await host.stripe.recordMeterEvent({
+    eventName: plan.stripeMeterEventName,
+    customerId: account.stripeCustomerId,
+    value: amount,
+    identifier: `meter:${idempotencyKey}`,
+    timestamp: Math.floor(host.config.now().getTime() / 1000),
+  })
+}
+
 function creditEventType(kind: string): 'credit.granted' | 'credit.debited' | 'credit.refunded' | 'credit.expired' | 'credit.auto_top_up' {
-  if (kind === 'debit') return 'credit.debited'
+  if (kind === 'debit' || kind === 'metered_debit') return 'credit.debited'
   if (kind === 'refund') return 'credit.refunded'
   if (kind === 'expire') return 'credit.expired'
   if (kind === 'topup') return 'credit.auto_top_up'
