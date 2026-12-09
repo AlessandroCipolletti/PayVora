@@ -1,12 +1,13 @@
 import { createId, nowIso } from '../ids.js'
 import { pruneBatch } from './sql.js'
 import { runMigrations } from './migrations.js'
+import { listCreditLots, insertCreditLot, updateCreditLot, unfreezeCreditLots, refreshCreditBalance, sumDebitsSince, insertCreditMilestone, listDueCreditLots, listLedger, getLedger, insertLedger, addMeteredOverage, insertCreditReservation, getCreditReservation, getCreditReservationByKey, listDueCreditReservations, sumHeldReservations, updateCreditReservation, insertCreditDrip, getCreditDrip, getActiveCreditDrip, listDueCreditDrips, updateCreditDrip, cancelAccountCreditDrips } from './repositories/credits.js'
 import { findAccountByScheduleId, insertUpgradeAttempt, resolveUpgradeAttempts, listUpgradeAttempts, ensureAccount, getAccount, updateAccount, listAccounts, listAccountsDueDowngrade, lockAccount, listExpiredManualPlans, insertCustomContract, updateCustomContract, getCustomContract, findCustomProductId, upsertAccountAddon, getAccountAddon, listAccountAddons, removeAccountAddons } from './repositories/accounts.js'
 import { nextCatalogVersion, insertCatalog, getCatalog, updateCatalog, archiveOtherDefaults, publishedDefault, activeOverlay, insertCatalogEntry, updateCatalogEntry, getCatalogEntry, listCatalogEntries, deleteCatalog } from './repositories/catalogs.js'
 import { upsertPlan, upsertPriceRow, getPlanBySlug, getPlan, listPlans, markPlanStripe, findPlanPriceByStripePriceId, listPrices, markPriceSynced, upsertPackage, getPackage, getPackageBySlug, listPackages, markPackageStripe, upsertOneTime, getOneTime, getOneTimeBySlug, listOneTime, markOneTimeStripe, upsertPackagePrice, listPackagePrices, markPackagePriceSynced, upsertOneTimeAmount, listOneTimeAmounts, markOneTimeAmountSynced, upsertPlanTopUp, listPlanTopUps, markPlanTopUpSynced, markPlanMeter, upsertPlanOveragePrice, listPlanOveragePrices, markPlanOverageSynced, setPlanActive, setPackageActive, setOneTimeActive, upsertAddon, getAddon, getAddonBySlug, findAddonByStripePriceId, listAddons, markAddonStripe } from './repositories/catalog.js'
 import type { SqlDriver } from './driver.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow } from './rows.js'
-import { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm, mapCreditDrip, mapPurchase, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
+import { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm, mapPurchase, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow }
 export { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAccount, mapCatalog, mapCatalogEntry, parseJson, parseRollover, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, parseMetadata, clampLimit, decodeCursor, encodeCursor, likeTerm, mapAddon, mapAccountAddon, mapCreditDrip, mapPurchase, parsePlanIds, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 // Compatibility surface. Callers keep using these methods; each one delegates to a repository.
@@ -87,112 +88,39 @@ export class PayvoraStore {
   }
 
   async listCreditLots(accountId: string): Promise<CreditLotRow[]> {
-    const rows = await this.db.all<any>('SELECT * FROM payvora_credit_lots WHERE account_id=? ORDER BY created_at, id', [accountId])
-    return rows.map(mapLot)
+    return listCreditLots(this, accountId)
   }
 
   async insertCreditLot(input: { accountId: string; bucket: CreditBucket; amount: number; expiresAt?: string | null; frozen?: boolean; sourceType?: string | null; sourceId?: string | null }): Promise<CreditLotRow> {
-    const id = createId('lot')
-    const ts = this.iso()
-    await this.db.run(
-      `INSERT INTO payvora_credit_lots (id, account_id, bucket, initial_amount, remaining_amount, expires_at, frozen, source_type, source_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, input.accountId, input.bucket, input.amount, input.amount, input.expiresAt ?? null, input.frozen ? 1 : 0, input.sourceType ?? null, input.sourceId ?? null, ts, ts],
-    )
-    return (await this.listCreditLots(input.accountId)).find((lot) => lot.id === id)!
+    return insertCreditLot(this, input)
   }
 
   async updateCreditLot(id: string, patch: { remainingAmount?: number; frozen?: boolean; expiresAt?: string | null; initialAmount?: number }): Promise<void> {
-    const ts = this.iso()
-    if (patch.remainingAmount !== undefined) await this.db.run('UPDATE payvora_credit_lots SET remaining_amount=?, updated_at=? WHERE id=?', [patch.remainingAmount, ts, id])
-    if (patch.frozen !== undefined) await this.db.run('UPDATE payvora_credit_lots SET frozen=?, updated_at=? WHERE id=?', [patch.frozen ? 1 : 0, ts, id])
-    if (patch.initialAmount !== undefined) await this.db.run('UPDATE payvora_credit_lots SET initial_amount=?, updated_at=? WHERE id=?', [patch.initialAmount, ts, id])
-    if (patch.expiresAt !== undefined) await this.db.run('UPDATE payvora_credit_lots SET expires_at=?, updated_at=? WHERE id=?', [patch.expiresAt, ts, id])
+    return updateCreditLot(this, id, patch)
   }
 
   async unfreezeCreditLots(accountId: string): Promise<void> {
-    await this.db.run('UPDATE payvora_credit_lots SET frozen=0, updated_at=? WHERE account_id=? AND frozen=1', [this.iso(), accountId])
+    return unfreezeCreditLots(this, accountId)
   }
 
   async refreshCreditBalance(accountId: string, nowIsoValue: string): Promise<number> {
-    const lots = await this.listCreditLots(accountId)
-    const available = lots.reduce((sum, lot) => sum + (lot.frozen || lot.remainingAmount <= 0 || (lot.expiresAt && lot.expiresAt <= nowIsoValue) ? 0 : lot.remainingAmount), 0)
-    await this.updateAccount(accountId, { creditsBalance: available })
-    return available
+    return refreshCreditBalance(this, accountId, nowIsoValue)
   }
 
   async sumDebitsSince(accountId: string, fromIso: string): Promise<number> {
-    const row = await this.db.get<{ total: number | string | null }>("SELECT COALESCE(SUM(amount), 0) AS total FROM payvora_credit_ledger WHERE account_id=? AND kind IN ('debit', 'metered_debit', 'capture') AND created_at>=?", [accountId, fromIso])
-    return Number(row?.total ?? 0)
+    return sumDebitsSince(this, accountId, fromIso)
   }
 
   async insertCreditMilestone(accountId: string, periodEnd: string, thresholdPercent: number, crossedAt: string): Promise<boolean> {
-    try {
-      await this.db.run(
-        'INSERT INTO payvora_credit_milestones (account_id, period_end, threshold_percent, crossed_at) VALUES (?, ?, ?, ?)',
-        [accountId, periodEnd, thresholdPercent, crossedAt],
-      )
-      return true
-    } catch (error) {
-      const message = error instanceof Error ? error.message : ''
-      if (/unique|duplicate/i.test(message)) return false
-      throw error
-    }
+    return insertCreditMilestone(this, accountId, periodEnd, thresholdPercent, crossedAt)
   }
 
   async listDueCreditLots(nowIsoValue: string): Promise<CreditLotRow[]> {
-    const rows = await this.db.all<any>(
-      'SELECT * FROM payvora_credit_lots WHERE remaining_amount > 0 AND frozen = 0 AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, id',
-      [nowIsoValue],
-    )
-    return rows.map(mapLot)
+    return listDueCreditLots(this, nowIsoValue)
   }
 
   async listLedger(query: { accountId: string; kind?: string; bucket?: string; from?: string; to?: string; sourceType?: string; cursor?: string; limit?: number }): Promise<Page<LedgerRow>> {
-    const limit = clampLimit(query.limit)
-    const cursor = decodeCursor(query.cursor)
-    const bucket = query.bucket ? `"${query.bucket}"` : null
-    const source = query.sourceType ? `"sourceType":"${query.sourceType}"` : null
-    const rows = await this.db.all<any>(
-      `SELECT * FROM payvora_credit_ledger
-       WHERE account_id = ?
-         AND (? IS NULL OR kind = ?)
-         AND (? IS NULL OR instr(COALESCE(metadata_json, ''), ?) > 0)
-         AND (? IS NULL OR instr(COALESCE(metadata_json, ''), ?) > 0)
-         AND (? IS NULL OR created_at >= ?)
-         AND (? IS NULL OR created_at <= ?)
-         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
-       ORDER BY created_at DESC, id DESC
-       LIMIT ?`,
-      [
-        query.accountId,
-        query.kind ?? null,
-        query.kind ?? null,
-        bucket,
-        bucket,
-        source,
-        source,
-        query.from ?? null,
-        query.from ?? null,
-        query.to ?? null,
-        query.to ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.id ?? null,
-        limit + 1,
-      ],
-    )
-    return page(rows, limit, (row) => ({
-      id: row.id,
-      accountId: row.account_id,
-      kind: row.kind,
-      amount: Number(row.amount),
-      balanceAfter: Number(row.balance_after),
-      idempotencyKey: row.idempotency_key,
-      reason: row.reason,
-      metadata: row.metadata_json ? JSON.parse(row.metadata_json) : null,
-      createdAt: row.created_at,
-    }), (row) => row.id)
+    return listLedger(this, query)
   }
 
   async listPrices(planId: string): Promise<PriceRow[]> {
@@ -264,29 +192,11 @@ export class PayvoraStore {
   }
 
   async getLedger(idempotencyKey: string): Promise<LedgerRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_credit_ledger WHERE idempotency_key=?', [idempotencyKey])
-    if (!row) return null
-    return {
-      id: row.id,
-      accountId: row.account_id,
-      kind: row.kind,
-      amount: Number(row.amount),
-      balanceAfter: Number(row.balance_after),
-      idempotencyKey: row.idempotency_key,
-      reason: row.reason,
-      metadata: row.metadata_json ? JSON.parse(row.metadata_json) : null,
-      createdAt: row.created_at,
-    }
+    return getLedger(this, idempotencyKey)
   }
 
   async insertLedger(input: { accountId: string; kind: string; amount: number; balanceAfter: number; idempotencyKey: string; reason?: string; metadata?: Record<string, unknown> }): Promise<LedgerRow> {
-    const id = createId('led')
-    const createdAt = this.iso()
-    await this.db.run(
-      `INSERT INTO payvora_credit_ledger (id, account_id, kind, amount, balance_after, idempotency_key, reason, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, input.accountId, input.kind, input.amount, input.balanceAfter, input.idempotencyKey, input.reason ?? null, input.metadata ? JSON.stringify(input.metadata) : null, createdAt],
-    )
-    return (await this.getLedger(input.idempotencyKey))!
+    return insertLedger(this, input)
   }
 
   async lockAccount(accountId: string): Promise<void> {
@@ -1113,7 +1023,7 @@ export class PayvoraStore {
   }
 
   async addMeteredOverage(accountId: string, amount: number): Promise<void> {
-    await this.db.run('UPDATE payvora_accounts SET metered_overage_credits = metered_overage_credits + ?, updated_at=? WHERE account_id=?', [amount, this.iso(), accountId])
+    return addMeteredOverage(this, accountId, amount)
   }
 
   async setPlanActive(id: string, active: boolean): Promise<void> {
@@ -1314,114 +1224,51 @@ export class PayvoraStore {
   }
 
   async insertCreditReservation(input: { accountId: string; amount: number; reason?: string | null; idempotencyKey: string; allocations: CreditReservationAllocation[]; expiresAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<CreditReservationRow> {
-    const id = createId('rsv')
-    const ts = this.iso()
-    await this.db.run(
-      `INSERT INTO payvora_credit_reservations (id, account_id, amount, captured_amount, status, reason, idempotency_key, allocations_json, expires_at, metadata_json, created_at, updated_at) VALUES (?, ?, ?, 0, 'held', ?, ?, ?, ?, ?, ?, ?)`,
-      [id, input.accountId, input.amount, input.reason ?? null, input.idempotencyKey, JSON.stringify(input.allocations), input.expiresAt ?? null, input.metadata ? JSON.stringify(input.metadata) : null, ts, ts],
-    )
-    return (await this.getCreditReservation(id))!
+    return insertCreditReservation(this, input)
   }
 
   async getCreditReservation(id: string): Promise<CreditReservationRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_credit_reservations WHERE id=?', [id])
-    return row ? mapReservation(row) : null
+    return getCreditReservation(this, id)
   }
 
   async getCreditReservationByKey(idempotencyKey: string): Promise<CreditReservationRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_credit_reservations WHERE idempotency_key=?', [idempotencyKey])
-    return row ? mapReservation(row) : null
+    return getCreditReservationByKey(this, idempotencyKey)
   }
 
   async listDueCreditReservations(nowIsoValue: string): Promise<CreditReservationRow[]> {
-    const rows = await this.db.all<any>(
-      `SELECT * FROM payvora_credit_reservations WHERE status='held' AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, id`,
-      [nowIsoValue],
-    )
-    return rows.map(mapReservation)
+    return listDueCreditReservations(this, nowIsoValue)
   }
 
   async sumHeldReservations(accountId: string): Promise<number> {
-    const row = await this.db.get<{ total: number | string | null }>("SELECT COALESCE(SUM(amount), 0) AS total FROM payvora_credit_reservations WHERE account_id=? AND status='held'", [accountId])
-    return Number(row?.total ?? 0)
+    return sumHeldReservations(this, accountId)
   }
 
   async updateCreditReservation(id: string, patch: { status?: CreditReservationStatus; capturedAmount?: number; settledAt?: string | null; allocations?: CreditReservationAllocation[] }): Promise<void> {
-    const current = await this.getCreditReservation(id)
-    if (!current) return
-    await this.db.run(
-      `UPDATE payvora_credit_reservations SET status=?, captured_amount=?, settled_at=?, allocations_json=?, updated_at=? WHERE id=?`,
-      [
-        patch.status ?? current.status,
-        patch.capturedAmount ?? current.capturedAmount,
-        patch.settledAt !== undefined ? patch.settledAt : current.settledAt,
-        JSON.stringify(patch.allocations ?? current.allocations),
-        this.iso(),
-        id,
-      ],
-    )
+    return updateCreditReservation(this, id, patch)
   }
 
   async insertCreditDrip(input: Omit<CreditDripRow, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }): Promise<CreditDripRow> {
-    const id = input.id ?? createId('drip')
-    const now = this.iso()
-    await this.db.run(
-      `INSERT INTO payvora_credit_drips (
-        id, account_id, stripe_subscription_id, plan_id, catalog_entry_id, credits_per_drip, total_drips, drips_issued, period_start, period_end, next_drip_at, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        id,
-        input.accountId,
-        input.stripeSubscriptionId,
-        input.planId,
-        input.catalogEntryId,
-        input.creditsPerDrip,
-        input.totalDrips,
-        input.dripsIssued,
-        input.periodStart,
-        input.periodEnd,
-        input.nextDripAt,
-        input.status,
-        now,
-        now,
-      ],
-    )
-    return (await this.getCreditDrip(id))!
+    return insertCreditDrip(this, input)
   }
 
   async getCreditDrip(id: string): Promise<CreditDripRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_credit_drips WHERE id=?', [id])
-    return row ? mapCreditDrip(row) : null
+    return getCreditDrip(this, id)
   }
 
   async getActiveCreditDrip(accountId: string): Promise<CreditDripRow | null> {
-    const row = await this.db.get<any>("SELECT * FROM payvora_credit_drips WHERE account_id=? AND status='active' ORDER BY created_at DESC LIMIT 1", [accountId])
-    return row ? mapCreditDrip(row) : null
+    return getActiveCreditDrip(this, accountId)
   }
 
   async listDueCreditDrips(nowIsoValue: string): Promise<CreditDripRow[]> {
-    const rows = await this.db.all<any>(
-      `SELECT * FROM payvora_credit_drips WHERE status='active' AND drips_issued < total_drips AND next_drip_at <= ? ORDER BY next_drip_at, id`,
-      [nowIsoValue],
-    )
-    return rows.map(mapCreditDrip)
+    return listDueCreditDrips(this, nowIsoValue)
   }
 
   async updateCreditDrip(id: string, patch: Partial<Pick<CreditDripRow, 'dripsIssued' | 'nextDripAt' | 'status' | 'periodEnd' | 'creditsPerDrip'>>): Promise<CreditDripRow | null> {
-    const current = await this.getCreditDrip(id)
-    if (!current) return null
-    await this.db.run(
-      `UPDATE payvora_credit_drips SET drips_issued=?, next_drip_at=?, status=?, period_end=?, credits_per_drip=?, updated_at=? WHERE id=?`,
-      [patch.dripsIssued ?? current.dripsIssued, patch.nextDripAt ?? current.nextDripAt, patch.status ?? current.status, patch.periodEnd !== undefined ? patch.periodEnd : current.periodEnd, patch.creditsPerDrip ?? current.creditsPerDrip, this.iso(), id],
-    )
-    return this.getCreditDrip(id)
+    return updateCreditDrip(this, id, patch)
   }
 
   async cancelAccountCreditDrips(accountId: string): Promise<number> {
-    const rows = await this.db.all<{ id: string }>("SELECT id FROM payvora_credit_drips WHERE account_id=? AND status='active'", [accountId])
-    if (!rows.length) return 0
-    await this.db.run("UPDATE payvora_credit_drips SET status='canceled', updated_at=? WHERE account_id=? AND status='active'", [this.iso(), accountId])
-    return rows.length
+    return cancelAccountCreditDrips(this, accountId)
   }
 
   async upsertAddon(input: { id?: string; slug: string; name: string; description?: string | null; creditsPerPeriod: number; currency: string; amountCents: number; interval: string; intervalCount?: number; visibility?: 'public' | 'private'; isActive?: boolean }): Promise<AddonRow> {
