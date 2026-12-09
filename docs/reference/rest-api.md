@@ -68,6 +68,13 @@ Auth:
 | GET | `/v1/admin/outbox/dead-letters` | admin |
 | POST | `/v1/admin/outbox/{id}/replay` | admin |
 | POST | `/v1/admin/credits/grant` | admin |
+| POST | `/v1/admin/accounts/{accountId}/custom-contract` | admin |
+| POST | `/v1/admin/accounts/{accountId}/manual-plan` | admin |
+| POST | `/v1/admin/accounts/{accountId}/change-plan` | admin |
+| POST | `/v1/admin/accounts/{accountId}/credits/adjust` | admin |
+| POST | `/v1/admin/accounts/{accountId}/clear-past-due` | admin |
+| POST | `/v1/admin/accounts/{accountId}/block` | admin |
+| POST | `/v1/admin/accounts/{accountId}/unblock` | admin |
 | GET | `/v1/accounts/{accountId}/invoices` | owner |
 | GET | `/v1/accounts/{accountId}/invoices/{invoiceId}` | owner |
 | GET | `/v1/accounts/{accountId}/tax-ids` | owner |

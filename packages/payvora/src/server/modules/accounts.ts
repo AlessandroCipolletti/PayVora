@@ -1,6 +1,7 @@
 import { PayvoraError } from '../../errors.js'
-import { overageLine } from './checkout.js'
 import type { ModuleHost } from './host.js'
+import { overageLine } from './checkout.js'
+import { closePlanCredits } from './credits.js'
 
 export function createAccounts(host: ModuleHost) {
   return {
@@ -65,6 +66,21 @@ export function createAccounts(host: ModuleHost) {
       return spendingUsage(host, account.accountId)
     },
     getSpendingLimitUsage: async (accountId: string) => spendingUsage(host, accountId),
+    expireDueManualPlans: async () => {
+      const store = await host.use()
+      const due = await store.listExpiredManualPlans(host.config.now().toISOString())
+      const expired: string[] = []
+      for (const account of due) {
+        await closePlanCredits(host, account.accountId, `manual-expire:${account.accountId}:${account.manualPlanExpiresAt}`)
+        await store.updateAccount(account.accountId, {
+          manualPlanLabel: null,
+          manualPlanExpiresAt: null,
+          ...(account.stripeSubscriptionId ? {} : { status: 'none', planId: null }),
+        })
+        expired.push(account.accountId)
+      }
+      return { expired }
+    },
     listTaxIds: async (accountId: string) => {
       const customerId = await taxCustomer(host, accountId)
       return host.requireStripe().listTaxIds(customerId)

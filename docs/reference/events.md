@@ -7,7 +7,8 @@ Payvora does not grant credits from the browser return URL. The signed webhook i
 | Event | Effect |
 | --- | --- |
 | `checkout.session.completed` | Marks the Checkout paid and grants the plan, package, one-time credits, or guest fulfillment |
-| `invoice.paid` | Grants credits on a renewal or a flagged upgrade. `subscription_create` is ignored here because Checkout already granted the first period |
+| `invoice.paid` | Grants credits on a renewal or a flagged upgrade. `subscription_create` is ignored here because Checkout already granted the first period. A send-invoice custom contract is the exception: that first invoice activates the account |
+| `contract.invoice_created` | A custom contract checkout URL or hosted invoice URL is ready for the host to deliver |
 | `invoice.payment_failed` | Writes an audit row for the invoice |
 | `customer.subscription.updated` | Updates cancel-at-period-end, status, period end, and whether auto top-up stays on |
 | `customer.subscription.deleted` | Clears the plan and expires the remaining credits |

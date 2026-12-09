@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Custom contracts
+
+Schema 12 adds private plans, flexible billing intervals, per-account custom contracts, manual off-Stripe plans, and account blocks. A private plan stays out of the public catalog and the merchant index. A custom contract can bill every few months, end on a fixed date, include metered overage, and collect by Checkout or by a bank-transfer invoice. Paying that invoice with a card can switch later renewals to automatic card charges. A manual plan expires back to no plan. Admins can change a plan, adjust credits, clear a past-due flag, and block or unblock an account. A blocked account cannot spend credits or start Checkout. An activated custom contract cancels the account's previous subscription, and a manual plan can be assigned to an account that does not exist yet.
+
 ### Metered overage
 
 Schema 11 stores a plan overage mode, a Billing Meter, overage prices, and the account's unbilled metered credits. An opted-in active account can keep spending after its lots are empty. The overflow is an integer ledger row and one Stripe Billing Meter event. A renewal clears the local counter. A plan swap or immediate cancel sends a negative meter event for the unbilled amount. Auto top-up packs stay the default.

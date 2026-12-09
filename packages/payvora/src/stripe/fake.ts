@@ -42,7 +42,8 @@ interface FakePrice {
   productId: string
   unitAmount: number
   currency: string
-  interval?: 'month' | 'year'
+  interval?: 'day' | 'week' | 'month' | 'year'
+  intervalCount?: number
   active: boolean
   lookupKey: string
   nickname?: string
@@ -70,6 +71,7 @@ export class FakeStripe implements StripePort {
   readonly voidedInvoiceIds: string[] = []
   readonly chargeTrialEnds: number[] = []
   readonly meterEvents: Array<{ eventName: string; customerId: string; value: number; identifier: string; timestamp: number }> = []
+  readonly contractInvoices = new Map<string, { subscriptionId: string; customFields: Array<{ name: string; value: string }>; sent: boolean }>()
   private readonly thresholdInvoiced = new Set<string>()
   readonly invoiceRecords = new Map<string, StripeInvoice>()
   readonly taxIds = new Map<string, StripeTaxId>()
@@ -96,8 +98,11 @@ export class FakeStripe implements StripePort {
     return { id }
   }
 
-  async ensureRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'month' | 'year'; lookupKey: string }): Promise<CreatedPrice> {
-    return this.ensurePrice({ ...input, interval: input.interval })
+  async ensureRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; lookupKey: string }): Promise<CreatedPrice> {
+    const created = this.ensurePrice({ ...input, interval: input.interval })
+    const price = this.prices.get(created.id)
+    if (price) price.intervalCount = input.intervalCount ?? 1
+    return created
   }
 
   async ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string }): Promise<CreatedPrice> {
@@ -109,12 +114,13 @@ export class FakeStripe implements StripePort {
     return { id: `mtr_${input.eventName}`, eventName: input.eventName }
   }
 
-  async ensureMeteredRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'month' | 'year'; meterId: string; lookupKey: string }): Promise<CreatedPrice> {
+  async ensureMeteredRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; meterId: string; lookupKey: string }): Promise<CreatedPrice> {
     const created = this.ensurePrice({ ...input, interval: input.interval })
     const price = this.prices.get(created.id)
     if (price) {
       price.metered = true
       price.meterId = input.meterId
+      price.intervalCount = input.intervalCount ?? 1
     }
     return created
   }
@@ -147,7 +153,91 @@ export class FakeStripe implements StripePort {
     return { identifier: input.identifier }
   }
 
-  private ensurePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; interval?: 'month' | 'year'; nickname?: string }): CreatedPrice {
+  async createSendInvoiceSubscription(input: {
+    customerId: string
+    priceId: string
+    meteredPriceId?: string
+    daysUntilDue: number
+    customFields?: Array<{ name: string; value: string }>
+    cancelAt?: number
+    metadata: Record<string, string>
+    billingThresholdMinor?: number | null
+    sendInvoiceEmail?: boolean
+  }): Promise<{ subscriptionId: string; invoiceId: string; hostedInvoiceUrl: string }> {
+    const price = this.prices.get(input.priceId)
+    if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
+    const metered = input.meteredPriceId ? this.prices.get(input.meteredPriceId) : undefined
+    if (input.meteredPriceId && !metered) throw new PayvoraError('PRICE_NOT_FOUND')
+    const id = createId('sub')
+    const invoiceId = createId('in')
+    const hostedInvoiceUrl = `https://invoice.stripe.test/${invoiceId}`
+    this.subscriptions.set(id, {
+      id,
+      customer: input.customerId,
+      status: 'active',
+      cancel_at_period_end: false,
+      current_period_end: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+      metadata: input.metadata,
+      billingThresholdMinor: input.billingThresholdMinor,
+      collection_method: 'send_invoice',
+      cancel_at: input.cancelAt ?? null,
+      items: {
+        data: [
+          { price: { id: price.id, unit_amount: price.unitAmount, currency: price.currency, recurring: { interval: price.interval ?? 'month' } } },
+          ...(metered ? [{ price: { id: metered.id, unit_amount: metered.unitAmount, currency: metered.currency, recurring: { interval: metered.interval ?? 'month' } } }] : []),
+        ],
+      },
+    })
+    this.invoiceRecords.set(invoiceId, {
+      id: invoiceId,
+      customerId: input.customerId,
+      status: 'open',
+      amountPaid: 0,
+      currency: price.currency,
+      hostedInvoiceUrl,
+      invoicePdf: null,
+      periodStart: null,
+      periodEnd: null,
+      paymentIntentId: null,
+      chargeId: null,
+    })
+    this.contractInvoices.set(invoiceId, { subscriptionId: id, customFields: input.customFields ?? [], sent: Boolean(input.sendInvoiceEmail) })
+    return { subscriptionId: id, invoiceId, hostedInvoiceUrl }
+  }
+
+  async chargeSubscriptionAutomatically(input: { subscriptionId: string; paymentMethodId: string }): Promise<void> {
+    const subscription = this.subscriptions.get(input.subscriptionId)
+    if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId: input.subscriptionId }, 'Subscription not found')
+    subscription.collection_method = 'charge_automatically'
+    subscription.default_payment_method = input.paymentMethodId
+  }
+
+  payContractInvoice(invoiceId: string, payment: { type: 'card' | 'bank_transfer'; paymentMethodId?: string }): StripeEvent {
+    const open = this.contractInvoices.get(invoiceId)
+    if (!open) throw new PayvoraError('STRIPE_ERROR', { invoiceId }, 'Invoice not found')
+    const invoice = this.invoiceRecords.get(invoiceId)
+    if (invoice) invoice.status = 'paid'
+    const subscription = this.subscriptions.get(open.subscriptionId)
+    return {
+      id: createId('evt'),
+      type: 'invoice.paid',
+      data: {
+        object: {
+          id: invoiceId,
+          object: 'invoice',
+          billing_reason: 'subscription_create',
+          subscription: open.subscriptionId,
+          amount_paid: subscription?.items.data[0]?.price.unit_amount ?? 0,
+          currency: subscription?.items.data[0]?.price.currency ?? 'usd',
+          metadata: {},
+          payment_method_type: payment.type,
+          payment_method: payment.paymentMethodId ?? (payment.type === 'card' ? 'pm_card' : ''),
+        },
+      },
+    }
+  }
+
+  private ensurePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; interval?: 'day' | 'week' | 'month' | 'year'; nickname?: string }): CreatedPrice {
     for (const price of this.prices.values()) {
       if (price.lookupKey !== input.lookupKey || !price.active) continue
       if (price.unitAmount === input.unitAmount && price.currency === input.currency && price.productId === input.productId) {

@@ -12,6 +12,7 @@ export function createCheckout(host: ModuleHost) {
       if (!plan || !plan.isActive) throw new PayvoraError('PLAN_NOT_FOUND')
       const price = await host.requireSyncedPlanPrice(plan, input.billingInterval, input.currency)
       const account = await store.ensureAccount(input.accountId, input.userId)
+      if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
       const discount = input.promotionCode ? await host.discounts.validate({ code: input.promotionCode, context: 'subscription', planId: plan.id, userId: input.userId, accountId: account.accountId, currency: price.currency }) : null
       if (account.stripeSubscriptionId && account.status === 'active') {
         throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', {}, 'This account already has an active subscription')
@@ -48,6 +49,7 @@ export function createCheckout(host: ModuleHost) {
     createCreditPackage: async (input: { accountId: string; packageId: string; successUrl: string; cancelUrl: string; promotionCode?: string; allowPromotionCodes?: boolean; idempotencyKey?: string; currency?: string }) => {
       const store = await host.use()
       const account = await host.requirePackEligible(input.accountId)
+      if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
       const pack = (await store.getPackage(input.packageId)) ?? (await store.getPackageBySlug(input.packageId))
       if (!pack?.isActive) throw new PayvoraError('PACKAGE_NOT_FOUND')
       const price = await host.requireSyncedPackagePrice(pack, input.currency)
@@ -72,6 +74,7 @@ export function createCheckout(host: ModuleHost) {
       if (!offer?.isActive) throw new PayvoraError('PRICE_NOT_FOUND')
       const priced = await host.requireSyncedOneTimePrice(offer, input.currency)
       const account = await store.ensureAccount(input.accountId, input.userId)
+      if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
       const discount = input.promotionCode ? await host.discounts.validate({ code: input.promotionCode, context: 'one_time', userId: input.userId, accountId: account.accountId, currency: priced.currency }) : null
       const customerId = await host.ensureCustomer(account)
       const session = await host.requireStripe().createCheckoutSession({

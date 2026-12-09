@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS payvora_plans (
   stripe_meter_id TEXT,
   stripe_meter_event_name TEXT,
   billing_threshold_minor INTEGER,
+  visibility TEXT NOT NULL DEFAULT 'public',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS payvora_plan_prices (
   plan_id TEXT NOT NULL,
   currency TEXT NOT NULL,
   interval TEXT NOT NULL,
+  interval_count INTEGER NOT NULL DEFAULT 1,
   promotional_amount_cents INTEGER NOT NULL,
   list_amount_cents INTEGER NOT NULL,
   stripe_price_id TEXT,
@@ -55,6 +57,34 @@ CREATE TABLE IF NOT EXISTS payvora_plan_overage_prices (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(plan_id, currency, interval)
+);
+CREATE TABLE IF NOT EXISTS payvora_custom_contracts (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  plan_id TEXT,
+  name TEXT NOT NULL,
+  credits_per_period INTEGER NOT NULL,
+  unit_amount_minor INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  interval TEXT NOT NULL,
+  interval_count INTEGER NOT NULL DEFAULT 1,
+  fixed_end_date TEXT,
+  overage_unit_amount_minor INTEGER,
+  collection_method TEXT NOT NULL,
+  days_until_due INTEGER,
+  custom_fields_json TEXT,
+  send_invoice_email INTEGER NOT NULL DEFAULT 0,
+  auto_convert_to_card INTEGER NOT NULL DEFAULT 0,
+  stripe_product_id TEXT,
+  stripe_price_id TEXT,
+  stripe_metered_price_id TEXT,
+  stripe_subscription_id TEXT,
+  stripe_invoice_id TEXT,
+  checkout_url TEXT,
+  hosted_invoice_url TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payvora_credit_packages (
   id TEXT PRIMARY KEY,
@@ -115,6 +145,9 @@ CREATE TABLE IF NOT EXISTS payvora_accounts (
   spending_limit_period TEXT,
   overage_enabled INTEGER NOT NULL DEFAULT 0,
   metered_overage_credits INTEGER NOT NULL DEFAULT 0,
+  manual_plan_label TEXT,
+  manual_plan_expires_at TEXT,
+  blocked_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

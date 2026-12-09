@@ -41,7 +41,17 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 11
+export const REQUIRED_SCHEMA_VERSION = 12
+
+const CONTRACT_ACCOUNT_RESET: Partial<AccountRow> = {
+  cancelAtPeriodEnd: false,
+  pendingDowngradePlanId: null,
+  pendingDowngradeInterval: null,
+  stripeScheduleId: null,
+  pausedAt: null,
+  pauseStartsAt: null,
+  pauseEndsAt: null,
+}
 
 
 export class Payvora {
@@ -335,6 +345,7 @@ export class Payvora {
     if (!input.successUrl || !input.cancelUrl) throw new PayvoraError('INVALID_INPUT', { field: 'successUrl' })
     if (purchase.checkoutUrl) return { purchaseId: purchase.id, sessionId: purchase.checkoutSessionId, url: purchase.checkoutUrl }
     const account = await (await this.use()).ensureAccount(input.accountId!, input.userId)
+    if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
     const customerId = await this.ensureCustomer(account)
     const metadata: Record<string, string> = { kind: input.kind, accountId: account.accountId, purchaseId: purchase.id, userId: input.userId ?? '', discountCodeId: priced.discountId, promotionCode: purchase.promotionCode ?? '', channel: 'checkout' }
     if (input.kind === 'subscription') {
@@ -649,6 +660,7 @@ export class Payvora {
   private async onCheckoutCompleted(session: Record<string, any>): Promise<void> {
     const kind = session.metadata?.kind
     if (kind === 'subscription') await this.activateSubscription(session)
+    if (kind === 'custom_contract') await this.activateCustomCheckout(session)
     if (kind === 'credit_package') await this.grantPackage(session)
     if (kind === 'one_time') await this.grantOneTime(session)
     if (kind === 'order') await this.markOrderPaid(session)
@@ -696,14 +708,17 @@ export class Payvora {
       }
       await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription ?? session.payment_intent, planId: plan.id, channel: session.metadata.channel || 'checkout', metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, planId: plan.id, grantKey: `checkout:${session.id}` } })
     }))
-    if (previousSubscriptionId && session.subscription && previousSubscriptionId !== session.subscription && this.stripe) {
-      try {
-        await this.stripe.cancelSubscription({ subscriptionId: previousSubscriptionId })
-      } catch {
-        // The replaced subscription may already be canceled.
-      }
-    }
+    await this.cancelReplacedSubscription(previousSubscriptionId, session.subscription)
     await this.recordRedemption(session, 'subscription_initial')
+  }
+
+  private async cancelReplacedSubscription(previousSubscriptionId: string | null, currentSubscriptionId: string | null | undefined): Promise<void> {
+    if (!previousSubscriptionId || !currentSubscriptionId || previousSubscriptionId === currentSubscriptionId || !this.stripe) return
+    try {
+      await this.stripe.cancelSubscription({ subscriptionId: previousSubscriptionId })
+    } catch {
+      // The replaced subscription may already be canceled.
+    }
   }
 
   private async grantPackage(session: Record<string, any>): Promise<void> {
@@ -758,18 +773,96 @@ export class Payvora {
     }
   }
 
+  private async activateCustomCheckout(session: Record<string, any>): Promise<void> {
+    const store = await this.use()
+    const accountId = String(session.metadata.accountId)
+    const credits = Number(session.metadata.creditsPerPeriod)
+    const interval = String(session.metadata.billingInterval || 'month')
+    let periodEnd: string | null = null
+    if (session.subscription) {
+      const subscription = await this.requireStripe().retrieveSubscription(session.subscription)
+      const period = subscriptionPeriodEndUnix(subscription)
+      periodEnd = period ? new Date(period * 1000).toISOString() : null
+    }
+    const previousSubscriptionId = (await store.getAccount(accountId))?.stripeSubscriptionId ?? null
+    await this.withEvents(() => store.transaction(async () => {
+      await store.updateAccount(accountId, {
+        stripeCustomerId: session.customer,
+        stripeSubscriptionId: session.subscription,
+        planId: session.metadata.planId,
+        status: 'active',
+        billingInterval: interval,
+        currentPeriodEnd: periodEnd,
+        overageEnabled: session.metadata.overage === '1',
+        ...CONTRACT_ACCOUNT_RESET,
+      })
+      if (session.metadata.payvora_contract_id) await store.updateCustomContract(session.metadata.payvora_contract_id, { status: 'active', stripeSubscriptionId: session.subscription })
+      if (credits > 0) await this.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
+      await this.recordEvent({
+        type: 'subscription.created',
+        accountId,
+        correlationId: String(session.id),
+        data: { planId: session.metadata.planId, billingInterval: interval, stripeSubscriptionId: session.subscription ?? null },
+      })
+    }))
+    await this.cancelReplacedSubscription(previousSubscriptionId, session.subscription)
+  }
+
+  private async activateSendInvoiceContract(invoice: Record<string, any>, subscription: { id: string; customer: string; metadata: Record<string, string>; status: string }): Promise<void> {
+    const store = await this.use()
+    const accountId = subscription.metadata.accountId
+    const contractId = subscription.metadata.payvora_contract_id
+    if (!accountId || !contractId) return
+    const credits = Number(subscription.metadata.creditsPerPeriod)
+    const interval = subscription.metadata.billingInterval || 'month'
+    const period = subscriptionPeriodEndUnix(subscription as any)
+    const previousSubscriptionId = (await store.getAccount(accountId))?.stripeSubscriptionId ?? null
+    await this.withEvents(() => store.transaction(async () => {
+      await store.updateAccount(accountId, {
+        stripeCustomerId: subscription.customer,
+        stripeSubscriptionId: subscription.id,
+        planId: subscription.metadata.planId,
+        status: 'active',
+        billingInterval: interval,
+        currentPeriodEnd: period ? new Date(period * 1000).toISOString() : null,
+        overageEnabled: subscription.metadata.overage === '1',
+        ...CONTRACT_ACCOUNT_RESET,
+      })
+      await store.updateCustomContract(contractId, { status: 'active', stripeSubscriptionId: subscription.id, stripeInvoiceId: String(invoice.id) })
+      if (credits > 0) await this.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
+      await store.insertPayment({ accountId, type: 'initial', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? 'usd', providerObjectId: String(invoice.id), planId: subscription.metadata.planId, channel: 'invoice', metadata: { contractId, grantKey: `invoice:${invoice.id}` } })
+      await this.recordEvent({
+        type: 'subscription.created',
+        accountId,
+        correlationId: String(invoice.id),
+        data: { planId: subscription.metadata.planId, billingInterval: interval, stripeSubscriptionId: subscription.id },
+      })
+    }))
+    await this.cancelReplacedSubscription(previousSubscriptionId, subscription.id)
+    if (subscription.metadata.autoConvert === '1' && invoice.payment_method_type === 'card' && invoice.payment_method) {
+      await this.requireStripe().chargeSubscriptionAutomatically({ subscriptionId: subscription.id, paymentMethodId: String(invoice.payment_method) })
+    }
+  }
+
   private async onInvoicePaid(invoice: Record<string, any>): Promise<void> {
     const reason = invoice.billing_reason
     const grantFlag = invoice.metadata?.payvora_credit_grant
-    if (reason === 'subscription_create') return
+    if (reason === 'subscription_create') {
+      if (invoice.subscription) {
+        const created = await this.requireStripe().retrieveSubscription(invoice.subscription)
+        if (created.metadata.payvora_contract_id && created.metadata.collectionMethod === 'send_invoice') await this.activateSendInvoiceContract(invoice, created)
+      }
+      return
+    }
     if (reason === 'subscription_update' && grantFlag !== 'full') return
     if (reason !== 'subscription_cycle' && grantFlag !== 'full') return
     const subscription = await this.requireStripe().retrieveSubscription(invoice.subscription)
     const accountId = subscription.metadata.accountId
     const plan = await (await this.use()).getPlan(subscription.metadata.planId)
     if (!accountId || !plan) return
-    const interval = subscription.metadata.billingInterval === 'year' ? 'year' : 'month'
-    const credits = interval === 'year' ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
+    const interval = subscription.metadata.payvora_contract_id ? subscription.metadata.billingInterval : subscription.metadata.billingInterval === 'year' ? 'year' : 'month'
+    const contractCredits = Number(subscription.metadata.creditsPerPeriod)
+    const credits = subscription.metadata.payvora_contract_id && Number.isFinite(contractCredits) ? contractCredits : interval === 'year' ? plan.creditsPerPeriod * 12 : plan.creditsPerPeriod
     const period = subscriptionPeriodEndUnix(subscription)
     const store = await this.use()
     const resumePending = subscription.metadata.payvora_resume === 'pending'
@@ -1375,6 +1468,13 @@ export const HTTP_ROUTES = [
   { method: 'GET', path: '/v1/admin/outbox/dead-letters', auth: 'admin', summary: 'List dead-letter outbox events' },
   { method: 'POST', path: '/v1/admin/outbox/{id}/replay', auth: 'admin', summary: 'Replay a dead-letter outbox event' },
   { method: 'POST', path: '/v1/admin/credits/grant', auth: 'admin', summary: 'Grant credits' },
+  { method: 'POST', path: '/v1/admin/accounts/{accountId}/custom-contract', auth: 'admin', summary: 'Create a custom contract' },
+  { method: 'POST', path: '/v1/admin/accounts/{accountId}/manual-plan', auth: 'admin', summary: 'Assign or extend a manual plan' },
+  { method: 'POST', path: '/v1/admin/accounts/{accountId}/change-plan', auth: 'admin', summary: 'Change an account plan' },
+  { method: 'POST', path: '/v1/admin/accounts/{accountId}/credits/adjust', auth: 'admin', summary: 'Adjust account credits' },
+  { method: 'POST', path: '/v1/admin/accounts/{accountId}/clear-past-due', auth: 'admin', summary: 'Clear a past-due account' },
+  { method: 'POST', path: '/v1/admin/accounts/{accountId}/block', auth: 'admin', summary: 'Block an account' },
+  { method: 'POST', path: '/v1/admin/accounts/{accountId}/unblock', auth: 'admin', summary: 'Unblock an account' },
   { method: 'POST', path: '/internal/webhooks/stripe', auth: 'webhook', summary: 'Stripe webhooks' },
   { method: 'GET', path: '/v1/services', auth: 'public', summary: 'Paid service catalog' },
   { method: 'GET', path: '/v1/services/{serviceId}', auth: 'public', summary: 'Service description' },

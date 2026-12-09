@@ -245,9 +245,9 @@ test('phase 2 discounts, schedules, and admin http', async () => {
   const openapiBody = await openapi.json()
   assert.ok(openapiBody.paths['/v1/admin/discounts'].get)
   assert.ok(openapiBody.paths['/v1/admin/discounts'].post)
-  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 11/11')
+  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 12/12')
   assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'outbox')?.detail, 'pending 0, dead 0')
-  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 11)
+  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 12)
   void expired
   void capped
   await payvora.close()

@@ -53,6 +53,9 @@ export async function runReconcile(host: ModuleHost, input: { dryRun: boolean } 
   const appliedDowngrades = !input.dryRun && due.length ? (await host.subscriptions.applyDueDowngrades()).applied : []
   const dueLots = await store.listDueCreditLots(host.config.now().toISOString())
   if (dueLots.length) findings.push({ code: 'DUE_CREDIT_EXPIRY', detail: `${dueLots.length} credit lots` })
+  const dueManual = await store.listExpiredManualPlans(nowIso(host.config.now()))
+  if (dueManual.length) findings.push({ code: 'DUE_MANUAL_PLAN', detail: `${dueManual.length} manual plans` })
   const expiredLots = input.dryRun ? 0 : (await host.credits.expireDueLots()).expired
-  return { dryRun: input.dryRun, findings, appliedDowngrades, expiredAttempts, recoveredAttempts: recovered.recoveredAttempts, recoveredPurchases: purchases.recoveredPurchases, expiredLots }
+  const expiredManualPlans = input.dryRun ? [] : (await host.accounts.expireDueManualPlans()).expired
+  return { dryRun: input.dryRun, findings, appliedDowngrades, expiredAttempts, recoveredAttempts: recovered.recoveredAttempts, recoveredPurchases: purchases.recoveredPurchases, expiredLots, expiredManualPlans }
 }

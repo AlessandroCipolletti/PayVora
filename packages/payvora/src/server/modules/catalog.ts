@@ -20,6 +20,7 @@ export function createCatalog(host: ModuleHost) {
       rolloverPolicy?: { enabled: boolean; maxRolloverCredits?: number | null; expiresAfterPeriods?: number | null } | null
       overageMode?: 'none' | 'auto_top_up' | 'metered'
       billingThresholdMinor?: number | null
+      visibility?: 'public' | 'private'
     }): Promise<PlanRow> => {
       const store = await host.use()
       nonNegative(input.creditsPerPeriod)
@@ -42,6 +43,7 @@ export function createCatalog(host: ModuleHost) {
         rolloverPolicy: input.rolloverPolicy,
         overageMode: input.overageMode,
         billingThresholdMinor: input.billingThresholdMinor,
+        visibility: input.visibility,
       })
     },
     listPlans: async () => (await host.use()).listPlans(),
@@ -54,7 +56,7 @@ export function createCatalog(host: ModuleHost) {
       const plans = await store.listPlans()
       const visible = []
       for (const plan of plans) {
-        if (!plan.isActive) continue
+        if (!plan.isActive || plan.visibility !== 'public') continue
         const prices = await store.listPrices(plan.id)
         const synced = prices.filter((price) => price.stripePriceId)
         const month = synced.find((price) => price.interval === 'month' && price.currency === plan.currency) ?? synced.find((price) => price.interval === 'month')
@@ -79,13 +81,14 @@ export function createCatalog(host: ModuleHost) {
       for (const price of prices) {
         if (price.stripePriceId && price.syncedAmountCents === price.promotionalAmountCents) continue
         if (price.stripePriceId) await stripe.deactivatePrice(price.stripePriceId)
-        const interval = price.interval === 'year' ? 'year' : 'month'
+        const interval = price.interval === 'year' || price.interval === 'week' || price.interval === 'day' ? price.interval : 'month'
         const created = await stripe.ensureRecurringPrice({
           productId: product.id,
           unitAmount: price.promotionalAmountCents,
           currency: price.currency,
           interval,
-          lookupKey: `${plan.id}:${price.currency}:${interval}:${price.promotionalAmountCents}`,
+          intervalCount: price.intervalCount,
+          lookupKey: `${plan.id}:${price.currency}:${interval}:${price.intervalCount}:${price.promotionalAmountCents}`,
         })
         await store.markPriceSynced(price.id, created.id, price.promotionalAmountCents)
       }
@@ -223,13 +226,15 @@ export function createCatalog(host: ModuleHost) {
       }
       return store.getOneTime(offer.id)
     },
-    upsertPlanPrice: async (input: { planId: string; currency: string; interval: 'month' | 'year'; promotionalAmountCents: number; listAmountCents: number }) => {
+    upsertPlanPrice: async (input: { planId: string; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; promotionalAmountCents: number; listAmountCents: number }) => {
       const store = await host.use()
       const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
       if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
       nonNegative(input.promotionalAmountCents)
       nonNegative(input.listAmountCents)
-      await store.upsertPriceRow(plan.id, input.currency.toLowerCase(), input.interval, input.promotionalAmountCents, input.listAmountCents)
+      const count = input.intervalCount ?? 1
+      if (!Number.isInteger(count) || count < 1 || count > 365) throw new PayvoraError('INVALID_INPUT', { field: 'intervalCount' })
+      await store.upsertPriceRow(plan.id, input.currency.toLowerCase(), input.interval, input.promotionalAmountCents, input.listAmountCents, count)
       return (await store.listPrices(plan.id)).find((price) => price.currency === input.currency.toLowerCase() && price.interval === input.interval)
     },
     upsertPlanOveragePrice: async (input: { planId: string; currency: string; interval: 'month' | 'year'; unitAmountMinor: number }) => {

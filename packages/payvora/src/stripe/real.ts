@@ -49,7 +49,7 @@ export class RealStripe implements StripePort {
     return { id: product.id }
   }
 
-  private async reusablePrice(lookupKey: string, productId: string, unitAmount: number, currency: string, interval?: 'month' | 'year'): Promise<CreatedPrice | null> {
+  private async reusablePrice(lookupKey: string, productId: string, unitAmount: number, currency: string, interval?: 'day' | 'week' | 'month' | 'year'): Promise<CreatedPrice | null> {
     const query = new URLSearchParams({ active: 'true', limit: '1' })
     query.append('lookup_keys[]', lookupKey)
     const listed = await this.request('GET', `/prices?${query.toString()}`)
@@ -63,7 +63,7 @@ export class RealStripe implements StripePort {
     return null
   }
 
-  async ensureRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'month' | 'year'; lookupKey: string }): Promise<CreatedPrice> {
+  async ensureRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; lookupKey: string }): Promise<CreatedPrice> {
     const existing = await this.reusablePrice(input.lookupKey, input.productId, input.unitAmount, input.currency, input.interval)
     if (existing) return existing
     const price = await this.request('POST', '/prices', {
@@ -72,7 +72,7 @@ export class RealStripe implements StripePort {
       currency: input.currency,
       lookup_key: input.lookupKey,
       transfer_lookup_key: true,
-      recurring: { interval: input.interval },
+      recurring: { interval: input.interval, interval_count: input.intervalCount ?? 1 },
     })
     return { id: price.id, unitAmount: input.unitAmount }
   }
@@ -107,7 +107,7 @@ export class RealStripe implements StripePort {
     return { id: created.id, eventName: input.eventName }
   }
 
-  async ensureMeteredRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'month' | 'year'; meterId: string; lookupKey: string }): Promise<CreatedPrice> {
+  async ensureMeteredRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; meterId: string; lookupKey: string }): Promise<CreatedPrice> {
     const existing = await this.reusablePrice(input.lookupKey, input.productId, input.unitAmount, input.currency, input.interval)
     if (existing) return existing
     const price = await this.request('POST', '/prices', {
@@ -116,9 +116,44 @@ export class RealStripe implements StripePort {
       currency: input.currency,
       lookup_key: input.lookupKey,
       transfer_lookup_key: true,
-      recurring: { interval: input.interval, usage_type: 'metered', meter: input.meterId },
+      recurring: { interval: input.interval, interval_count: input.intervalCount ?? 1, usage_type: 'metered', meter: input.meterId },
     })
     return { id: price.id, unitAmount: input.unitAmount }
+  }
+
+  async createSendInvoiceSubscription(input: {
+    customerId: string
+    priceId: string
+    meteredPriceId?: string
+    daysUntilDue: number
+    customFields?: Array<{ name: string; value: string }>
+    cancelAt?: number
+    metadata: Record<string, string>
+    billingThresholdMinor?: number | null
+    sendInvoiceEmail?: boolean
+  }): Promise<{ subscriptionId: string; invoiceId: string; hostedInvoiceUrl: string }> {
+    const items = input.meteredPriceId ? [{ price: input.priceId }, { price: input.meteredPriceId }] : [{ price: input.priceId }]
+    const subscriptionData: Record<string, unknown> = {
+      customer: input.customerId,
+      items,
+      collection_method: 'send_invoice',
+      days_until_due: input.daysUntilDue,
+      cancel_at: input.cancelAt,
+      metadata: input.metadata,
+      expand: ['latest_invoice'],
+    }
+    if (input.billingThresholdMinor && input.billingThresholdMinor > 0) subscriptionData.billing_thresholds = { amount_gte: input.billingThresholdMinor }
+    const subscription = await this.request('POST', '/subscriptions', subscriptionData)
+    const invoice = subscription.latest_invoice
+    const invoiceId = typeof invoice === 'string' ? invoice : invoice?.id
+    if (input.customFields?.length && invoiceId) await this.request('POST', `/invoices/${invoiceId}`, { custom_fields: input.customFields })
+    if (input.sendInvoiceEmail && invoiceId) await this.request('POST', `/invoices/${invoiceId}/send`)
+    const fresh = invoiceId ? await this.request('GET', `/invoices/${invoiceId}`) : {}
+    return { subscriptionId: subscription.id, invoiceId: invoiceId ?? '', hostedInvoiceUrl: fresh.hosted_invoice_url ?? '' }
+  }
+
+  async chargeSubscriptionAutomatically(input: { subscriptionId: string; paymentMethodId: string }): Promise<void> {
+    await this.request('POST', `/subscriptions/${input.subscriptionId}`, { collection_method: 'charge_automatically', default_payment_method: input.paymentMethodId })
   }
 
   async recordMeterEvent(input: { eventName: string; customerId: string; value: number; identifier: string; timestamp?: number }): Promise<{ identifier: string }> {

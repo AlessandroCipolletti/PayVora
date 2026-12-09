@@ -409,6 +409,13 @@
         }
       }
     },
+    "/v1/admin/accounts/{accountId}/custom-contract": { "post": { "summary": "Create a custom contract", "operationId": "post_v1_admin_accounts_accountId_custom_contract", "tags": ["admin"], "responses": { "201": { "description": "Create a custom contract" } } } },
+    "/v1/admin/accounts/{accountId}/manual-plan": { "post": { "summary": "Assign or extend a manual plan", "operationId": "post_v1_admin_accounts_accountId_manual_plan", "tags": ["admin"], "responses": { "200": { "description": "Update a manual plan expiry" }, "201": { "description": "Assign or extend a manual plan" } } } },
+    "/v1/admin/accounts/{accountId}/change-plan": { "post": { "summary": "Change an account plan", "operationId": "post_v1_admin_accounts_accountId_change_plan", "tags": ["admin"], "responses": { "200": { "description": "Change an account plan" } } } },
+    "/v1/admin/accounts/{accountId}/credits/adjust": { "post": { "summary": "Adjust account credits", "operationId": "post_v1_admin_accounts_accountId_credits_adjust", "tags": ["admin"], "responses": { "200": { "description": "Adjust account credits" } } } },
+    "/v1/admin/accounts/{accountId}/clear-past-due": { "post": { "summary": "Clear a past-due account", "operationId": "post_v1_admin_accounts_accountId_clear_past_due", "tags": ["admin"], "responses": { "200": { "description": "Clear a past-due account" } } } },
+    "/v1/admin/accounts/{accountId}/block": { "post": { "summary": "Block an account", "operationId": "post_v1_admin_accounts_accountId_block", "tags": ["admin"], "responses": { "200": { "description": "Block an account" } } } },
+    "/v1/admin/accounts/{accountId}/unblock": { "post": { "summary": "Unblock an account", "operationId": "post_v1_admin_accounts_accountId_unblock", "tags": ["admin"], "responses": { "200": { "description": "Unblock an account" } } } },
     "/v1/admin/credits/grant": {
       "post": {
         "summary": "Grant credits",

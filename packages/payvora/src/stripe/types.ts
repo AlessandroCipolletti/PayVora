@@ -14,6 +14,9 @@ export interface StripeSubscription {
   items: { data: Array<{ id?: string; price: { id: string; unit_amount: number; currency?: string; recurring?: { interval: string } }; current_period_end?: number }> }
   pause_collection?: { behavior: 'void'; resumes_at: number } | null
   billingThresholdMinor?: number | null
+  collection_method?: string
+  default_payment_method?: string | null
+  cancel_at?: number | null
 }
 
 export interface StripeInvoice {
@@ -99,7 +102,8 @@ export interface StripePort {
     productId: string
     unitAmount: number
     currency: string
-    interval: 'month' | 'year'
+    interval: 'day' | 'week' | 'month' | 'year'
+    intervalCount?: number
     lookupKey: string
   }): Promise<CreatedPrice>
   ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string }): Promise<CreatedPrice>
@@ -108,11 +112,24 @@ export interface StripePort {
     productId: string
     unitAmount: number
     currency: string
-    interval: 'month' | 'year'
+    interval: 'day' | 'week' | 'month' | 'year'
+    intervalCount?: number
     meterId: string
     lookupKey: string
   }): Promise<CreatedPrice>
   recordMeterEvent(input: { eventName: string; customerId: string; value: number; identifier: string; timestamp?: number }): Promise<{ identifier: string }>
+  createSendInvoiceSubscription(input: {
+    customerId: string
+    priceId: string
+    meteredPriceId?: string
+    daysUntilDue: number
+    customFields?: Array<{ name: string; value: string }>
+    cancelAt?: number
+    metadata: Record<string, string>
+    billingThresholdMinor?: number | null
+    sendInvoiceEmail?: boolean
+  }): Promise<{ subscriptionId: string; invoiceId: string; hostedInvoiceUrl: string }>
+  chargeSubscriptionAutomatically(input: { subscriptionId: string; paymentMethodId: string }): Promise<void>
   deactivatePrice(priceId: string): Promise<void>
   createCustomer(input: { accountId: string; email?: string; name?: string }): Promise<{ id: string }>
   updateCustomer(input: { customerId: string; email?: string; name?: string }): Promise<{ id: string }>

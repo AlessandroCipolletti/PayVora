@@ -26,6 +26,7 @@ export const ERRORS = {
   PRICE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Price not found.' },
   PACKAGE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Credit package not found.' },
   ACCOUNT_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Billing account not found.' },
+  ACCOUNT_BLOCKED: { httpStatus: 403, retryable: false, message: 'Billing account is blocked.' },
   STRIPE_NOT_CONFIGURED: { httpStatus: 503, retryable: false, message: 'Stripe is not configured.' },
   STRIPE_ERROR: { httpStatus: 502, retryable: true, message: 'Stripe request failed.' },
   INSUFFICIENT_CREDITS: { httpStatus: 402, retryable: false, message: 'Not enough credits.' },

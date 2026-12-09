@@ -23,6 +23,7 @@ export interface PlanRow {
   stripeMeterId: string | null
   stripeMeterEventName: string | null
   billingThresholdMinor: number | null
+  visibility: 'public' | 'private'
   createdAt: string
   updatedAt: string
 }
@@ -43,6 +44,7 @@ export interface PriceRow {
   planId: string
   currency: string
   interval: string
+  intervalCount: number
   promotionalAmountCents: number
   listAmountCents: number
   stripePriceId: string | null
@@ -107,6 +109,9 @@ export interface AccountRow {
   spendingLimitPeriod: string | null
   overageEnabled: boolean
   meteredOverageCredits: number
+  manualPlanLabel: string | null
+  manualPlanExpiresAt: string | null
+  blockedAt: string | null
 }
 
 export type CreditBucket = 'rollover' | 'plan' | 'promo' | 'topup' | 'trial'
@@ -270,6 +275,7 @@ function mapPlan(row: any): PlanRow {
     stripeMeterId: row.stripe_meter_id ?? null,
     stripeMeterEventName: row.stripe_meter_event_name ?? null,
     billingThresholdMinor: row.billing_threshold_minor == null ? null : Number(row.billing_threshold_minor),
+    visibility: row.visibility === 'private' ? 'private' : 'public',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -281,6 +287,7 @@ function mapPrice(row: any): PriceRow {
     planId: row.plan_id,
     currency: row.currency,
     interval: row.interval,
+    intervalCount: Number(row.interval_count ?? 1),
     promotionalAmountCents: Number(row.promotional_amount_cents),
     listAmountCents: Number(row.list_amount_cents),
     stripePriceId: row.stripe_price_id,
@@ -351,6 +358,9 @@ function mapAccount(row: any): AccountRow {
     spendingLimitPeriod: row.spending_limit_period ?? null,
     overageEnabled: bit(row.overage_enabled),
     meteredOverageCredits: Number(row.metered_overage_credits ?? 0),
+    manualPlanLabel: row.manual_plan_label ?? null,
+    manualPlanExpiresAt: row.manual_plan_expires_at ?? null,
+    blockedAt: row.blocked_at ?? null,
   }
 }
 
@@ -573,6 +583,15 @@ export class PayvoraStore {
       await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [11, this.iso()])
       version = 11
     }
+    if (version < 12) {
+      await this.addColumn('payvora_plans', 'visibility', "TEXT NOT NULL DEFAULT 'public'")
+      await this.addColumn('payvora_plan_prices', 'interval_count', 'INTEGER NOT NULL DEFAULT 1')
+      await this.addColumn('payvora_accounts', 'manual_plan_label', 'TEXT')
+      await this.addColumn('payvora_accounts', 'manual_plan_expires_at', 'TEXT')
+      await this.addColumn('payvora_accounts', 'blocked_at', 'TEXT')
+      await this.db.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [12, this.iso()])
+      version = 12
+    }
     await this.backfillPaymentLogKeys()
     await this.backfillCatalogPrices()
     this.migrated = true
@@ -619,7 +638,7 @@ export class PayvoraStore {
     }
   }
 
-  async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null }): Promise<PlanRow> {
+  async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility'] }): Promise<PlanRow> {
     const existing = await this.db.get<any>('SELECT * FROM payvora_plans WHERE slug = ?', [input.slug])
     const ts = this.iso()
     if (!existing) {
@@ -643,9 +662,9 @@ export class PayvoraStore {
     if (input.rolloverPolicy !== undefined) {
       await this.db.run('UPDATE payvora_plans SET rollover_policy_json=?, updated_at=? WHERE id=?', [input.rolloverPolicy ? JSON.stringify(input.rolloverPolicy) : null, this.iso(), (await this.getPlanBySlug(input.slug))!.id])
     }
-    if (input.overageMode !== undefined || input.billingThresholdMinor !== undefined) {
+    if (input.overageMode !== undefined || input.billingThresholdMinor !== undefined || input.visibility !== undefined) {
       const current = (await this.getPlanBySlug(input.slug))!
-      await this.db.run('UPDATE payvora_plans SET overage_mode=?, billing_threshold_minor=?, updated_at=? WHERE id=?', [input.overageMode ?? current.overageMode, input.billingThresholdMinor === undefined ? current.billingThresholdMinor : input.billingThresholdMinor, this.iso(), current.id])
+      await this.db.run('UPDATE payvora_plans SET overage_mode=?, billing_threshold_minor=?, visibility=?, updated_at=? WHERE id=?', [input.overageMode ?? current.overageMode, input.billingThresholdMinor === undefined ? current.billingThresholdMinor : input.billingThresholdMinor, input.visibility ?? current.visibility, this.iso(), current.id])
     }
     const plan = (await this.getPlanBySlug(input.slug))!
     await this.upsertPriceRow(plan.id, plan.currency, 'month', plan.discountedMonthlyAmountCents, plan.fullMonthlyListAmountCents)
@@ -656,21 +675,21 @@ export class PayvoraStore {
       return (await this.getPlanBySlug(input.slug))!
   }
 
-  async upsertPriceRow(planId: string, currency: string, interval: string, promotional: number, list: number): Promise<void> {
+  async upsertPriceRow(planId: string, currency: string, interval: string, promotional: number, list: number, intervalCount = 1): Promise<void> {
     const intervalCol = this.quoteIdent('interval')
     const existing = await this.db.get<any>(`SELECT * FROM payvora_plan_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
     const ts = this.iso()
     if (!existing) {
       await this.db.run(
-        `INSERT INTO payvora_plan_prices (id, plan_id, currency, ${intervalCol}, promotional_amount_cents, list_amount_cents, active, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-        [createId('prc'), planId, currency, interval, promotional, list, ts, ts],
+        `INSERT INTO payvora_plan_prices (id, plan_id, currency, ${intervalCol}, interval_count, promotional_amount_cents, list_amount_cents, active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        [createId('prc'), planId, currency, interval, intervalCount, promotional, list, ts, ts],
       )
       return
     }
     await this.db.run(
-      `UPDATE payvora_plan_prices SET promotional_amount_cents=?, list_amount_cents=?, updated_at=? WHERE id=?`,
-      [promotional, list, ts, existing.id],
+      `UPDATE payvora_plan_prices SET promotional_amount_cents=?, list_amount_cents=?, interval_count=?, updated_at=? WHERE id=?`,
+      [promotional, list, intervalCount, ts, existing.id],
     )
   }
 
@@ -975,6 +994,9 @@ export class PayvoraStore {
       spendingLimitPeriod: 'spending_limit_period',
       overageEnabled: 'overage_enabled',
       meteredOverageCredits: 'metered_overage_credits',
+      manualPlanLabel: 'manual_plan_label',
+      manualPlanExpiresAt: 'manual_plan_expires_at',
+      blockedAt: 'blocked_at',
     }
     const sets: string[] = []
     const values: unknown[] = []
@@ -1674,6 +1696,104 @@ export class PayvoraStore {
 
   async markPlanMeter(planId: string, stripeMeterId: string, eventName: string): Promise<void> {
     await this.db.run('UPDATE payvora_plans SET stripe_meter_id=?, stripe_meter_event_name=?, updated_at=? WHERE id=?', [stripeMeterId, eventName, this.iso(), planId])
+  }
+
+  async listExpiredManualPlans(nowIso: string): Promise<AccountRow[]> {
+    const rows = await this.db.all<any>('SELECT * FROM payvora_accounts WHERE manual_plan_expires_at IS NOT NULL AND manual_plan_expires_at <= ?', [nowIso])
+    return rows.map(mapAccount)
+  }
+
+  async insertCustomContract(input: {
+    accountId: string
+    planId: string | null
+    name: string
+    creditsPerPeriod: number
+    unitAmountMinor: number
+    currency: string
+    interval: string
+    intervalCount: number
+    fixedEndDate: string | null
+    overageUnitAmountMinor: number | null
+    collectionMethod: string
+    daysUntilDue: number | null
+    customFields: Array<{ name: string; value: string }> | null
+    sendInvoiceEmail: boolean
+    autoConvertToCard: boolean
+  }): Promise<string> {
+    const id = createId('ctr')
+    const ts = this.iso()
+    const intervalCol = this.quoteIdent('interval')
+    await this.db.run(
+      `INSERT INTO payvora_custom_contracts (
+        id, account_id, plan_id, name, credits_per_period, unit_amount_minor, currency, ${intervalCol}, interval_count,
+        fixed_end_date, overage_unit_amount_minor, collection_method, days_until_due, custom_fields_json,
+        send_invoice_email, auto_convert_to_card, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      [id, input.accountId, input.planId, input.name, input.creditsPerPeriod, input.unitAmountMinor, input.currency, input.interval, input.intervalCount, input.fixedEndDate, input.overageUnitAmountMinor, input.collectionMethod, input.daysUntilDue, input.customFields ? JSON.stringify(input.customFields) : null, input.sendInvoiceEmail ? 1 : 0, input.autoConvertToCard ? 1 : 0, ts, ts],
+    )
+    return id
+  }
+
+  async updateCustomContract(id: string, patch: Record<string, unknown>): Promise<void> {
+    const columns: Record<string, string> = {
+      planId: 'plan_id',
+      stripeProductId: 'stripe_product_id',
+      stripePriceId: 'stripe_price_id',
+      stripeMeteredPriceId: 'stripe_metered_price_id',
+      stripeSubscriptionId: 'stripe_subscription_id',
+      stripeInvoiceId: 'stripe_invoice_id',
+      checkoutUrl: 'checkout_url',
+      hostedInvoiceUrl: 'hosted_invoice_url',
+      status: 'status',
+    }
+    const sets: string[] = []
+    const values: unknown[] = []
+    for (const [key, column] of Object.entries(columns)) {
+      if (key in patch) {
+        sets.push(`${column}=?`)
+        values.push(patch[key])
+      }
+    }
+    if (!sets.length) return
+    sets.push('updated_at=?')
+    values.push(this.iso(), id)
+    await this.db.run(`UPDATE payvora_custom_contracts SET ${sets.join(', ')} WHERE id=?`, values)
+  }
+
+  async getCustomContract(id: string): Promise<Record<string, unknown> | null> {
+    const row = await this.db.get<any>('SELECT * FROM payvora_custom_contracts WHERE id=?', [id])
+    if (!row) return null
+    return {
+      id: row.id,
+      accountId: row.account_id,
+      planId: row.plan_id,
+      name: row.name,
+      creditsPerPeriod: Number(row.credits_per_period),
+      unitAmountMinor: Number(row.unit_amount_minor),
+      currency: row.currency,
+      interval: row.interval,
+      intervalCount: Number(row.interval_count),
+      fixedEndDate: row.fixed_end_date,
+      overageUnitAmountMinor: row.overage_unit_amount_minor == null ? null : Number(row.overage_unit_amount_minor),
+      collectionMethod: row.collection_method,
+      daysUntilDue: row.days_until_due == null ? null : Number(row.days_until_due),
+      customFields: row.custom_fields_json ? JSON.parse(row.custom_fields_json) : [],
+      sendInvoiceEmail: bit(row.send_invoice_email),
+      autoConvertToCard: bit(row.auto_convert_to_card),
+      stripeProductId: row.stripe_product_id,
+      stripePriceId: row.stripe_price_id,
+      stripeMeteredPriceId: row.stripe_metered_price_id,
+      stripeSubscriptionId: row.stripe_subscription_id,
+      stripeInvoiceId: row.stripe_invoice_id,
+      checkoutUrl: row.checkout_url,
+      hostedInvoiceUrl: row.hosted_invoice_url,
+      status: row.status,
+    }
+  }
+
+  async findCustomProductId(): Promise<string | null> {
+    const row = await this.db.get<any>('SELECT stripe_product_id FROM payvora_custom_contracts WHERE stripe_product_id IS NOT NULL LIMIT 1')
+    return row?.stripe_product_id ?? null
   }
 
   async upsertPlanOveragePrice(planId: string, currency: string, interval: string, unitAmountMinor: number): Promise<OveragePriceRow> {

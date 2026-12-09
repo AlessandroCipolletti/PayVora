@@ -40,6 +40,7 @@ export type PayvoraDomainEvent =
   | EventEnvelope<'dispute.created', { orderId: string | null; purchaseId: string | null; paymentLogId: string | null; status: string; amountMinor: number; disputeType: string }>
   | EventEnvelope<'dispute.updated', { orderId: string | null; purchaseId: string | null; paymentLogId: string | null; status: string; amountMinor: number; disputeType: string }>
   | EventEnvelope<'dispute.closed', { orderId: string | null; purchaseId: string | null; paymentLogId: string | null; status: string; amountMinor: number; disputeType: string }>
+  | EventEnvelope<'contract.invoice_created', { contractId: string; url: string; collectionMethod: string }>
   | EventEnvelope<'trial.started', { planId: string | null; endsAt: string | null }>
   | EventEnvelope<'trial.converted', { planId: string | null; endsAt: string | null }>
   | EventEnvelope<'trial.canceled', { planId: string | null; endsAt: string | null }>

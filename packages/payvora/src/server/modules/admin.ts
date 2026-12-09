@@ -1,5 +1,6 @@
 import { PayvoraError } from '../../errors.js'
 import type { ModuleHost } from './host.js'
+import { createCustomContract } from './contracts.js'
 
 export function createAdmin(host: ModuleHost) {
   return {
@@ -24,6 +25,70 @@ export function createAdmin(host: ModuleHost) {
         await (await host.use()).audit({ accountId: input.accountId, actorType: 'admin', action: 'admin_credit_grant', payload: { amount: input.amount, reason: input.reason, idempotencyKey: input.idempotencyKey } })
       }
       return result
+    },
+    createCustomContract: async (input: Parameters<typeof createCustomContract>[1]) => createCustomContract(host, input),
+    assignManualPlan: async (input: { accountId: string; label: string; credits: number; expiresAt: string; idempotencyKey: string }) => {
+      const store = await host.use()
+      const account = await store.ensureAccount(input.accountId)
+      if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
+      if (account.stripeSubscriptionId && account.status !== 'canceled' && account.status !== 'none') throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', {}, 'Manual plans are for accounts without a Stripe subscription')
+      if (!input.label) throw new PayvoraError('INVALID_INPUT', { field: 'label' })
+      if (!Number.isSafeInteger(input.credits) || input.credits <= 0) throw new PayvoraError('INVALID_AMOUNT', { amount: input.credits })
+      if (!Number.isFinite(Date.parse(input.expiresAt))) throw new PayvoraError('INVALID_INPUT', { field: 'expiresAt' })
+      const granted = await host.credits.grant({ accountId: input.accountId, amount: input.credits, reason: 'manual_plan', idempotencyKey: input.idempotencyKey, kind: 'grant', metadata: { bucket: 'plan' } })
+      await store.updateAccount(input.accountId, { manualPlanLabel: input.label, manualPlanExpiresAt: input.expiresAt, status: 'active', planId: null })
+      await store.audit({ accountId: input.accountId, actorType: 'admin', action: 'manual_plan_assigned', payload: { label: input.label, credits: input.credits, expiresAt: input.expiresAt } })
+      return { account: await host.billingView(input.accountId), granted }
+    },
+    updateManualPlanExpiry: async (input: { accountId: string; expiresAt: string }) => {
+      const store = await host.use()
+      const account = await store.getAccount(input.accountId)
+      if (!account?.manualPlanLabel) throw new PayvoraError('INVALID_INPUT', { field: 'manualPlan' })
+      if (!Number.isFinite(Date.parse(input.expiresAt))) throw new PayvoraError('INVALID_INPUT', { field: 'expiresAt' })
+      await store.updateAccount(input.accountId, { manualPlanExpiresAt: input.expiresAt })
+      return host.billingView(input.accountId)
+    },
+    changePlan: async (input: { accountId: string; planId: string; interval: 'month' | 'year'; currency?: string; prorationMode?: 'none' | 'stripe_proration' | 'unspent_credit_coupon'; promotionCode?: string }) => {
+      if (input.promotionCode) {
+        await host.discounts.validate({ code: input.promotionCode, context: 'subscription', planId: input.planId, accountId: input.accountId })
+      }
+      return host.subscriptions.change({ accountId: input.accountId, planId: input.planId, billingInterval: input.interval, intent: 'upgrade', currency: input.currency, prorationMode: input.prorationMode, force: true })
+    },
+    adjustCredits: async (input: { accountId: string; amount: number; mode: 'add' | 'remove' | 'spend' | 'refund'; reason: string; idempotencyKey: string }) => {
+      if (input.mode === 'add') return host.credits.grant({ accountId: input.accountId, amount: input.amount, reason: input.reason, idempotencyKey: input.idempotencyKey, kind: 'admin_grant' })
+      if (input.mode === 'refund') return host.credits.grant({ accountId: input.accountId, amount: input.amount, reason: input.reason, idempotencyKey: input.idempotencyKey, kind: 'refund' })
+      if (input.mode === 'spend') return host.credits.tryDebit({ accountId: input.accountId, amount: input.amount, reason: input.reason, idempotencyKey: input.idempotencyKey })
+      if (input.mode === 'remove') return host.mutateCredits({ accountId: input.accountId, amount: input.amount, reason: input.reason, idempotencyKey: input.idempotencyKey, direction: 'debit', kind: 'admin_remove' })
+      throw new PayvoraError('INVALID_INPUT', { field: 'mode' })
+    },
+    clearPastDue: async (input: { accountId: string; reason: string }) => {
+      const store = await host.use()
+      const account = await store.getAccount(input.accountId)
+      if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
+      if (account.status !== 'past_due') throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', {}, 'Account is not past due')
+      await store.updateAccount(input.accountId, { status: 'active' })
+      await store.audit({ accountId: input.accountId, actorType: 'admin', action: 'past_due_cleared', payload: { reason: input.reason } })
+      return host.billingView(input.accountId)
+    },
+    blockAccount: async (input: { accountId: string; reason: string; cancelSubscriptionImmediately?: boolean; invoicePendingUsage?: boolean }) => {
+      const store = await host.use()
+      const account = await store.getAccount(input.accountId)
+      if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
+      await store.updateAccount(input.accountId, { blockedAt: host.config.now().toISOString() })
+      if (input.cancelSubscriptionImmediately && account.stripeSubscriptionId) {
+        if (input.invoicePendingUsage) await store.updateAccount(input.accountId, { meteredOverageCredits: 0 })
+        await host.subscriptions.cancel({ accountId: input.accountId, mode: 'immediate', invoiceNow: Boolean(input.invoicePendingUsage), reasonCode: input.reason })
+      }
+      await store.audit({ accountId: input.accountId, actorType: 'admin', action: 'account_blocked', payload: { reason: input.reason } })
+      return host.billingView(input.accountId)
+    },
+    unblockAccount: async (input: { accountId: string; reason: string }) => {
+      const store = await host.use()
+      const account = await store.getAccount(input.accountId)
+      if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
+      await store.updateAccount(input.accountId, { blockedAt: null })
+      await store.audit({ accountId: input.accountId, actorType: 'admin', action: 'account_unblocked', payload: { reason: input.reason } })
+      return host.billingView(input.accountId)
     },
   }
 }

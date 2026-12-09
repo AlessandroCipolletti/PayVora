@@ -12,7 +12,7 @@ type ProrationMode = 'none' | 'stripe_proration' | 'unspent_credit_coupon'
 
 export function createSubscriptions(host: ModuleHost) {
   return {
-    change: async (input: { accountId: string; planId: string; billingInterval: Interval; intent: 'upgrade' | 'downgrade'; successUrl?: string; cancelUrl?: string; userId?: string; currency?: string; prorationMode?: ProrationMode }) => {
+    change: async (input: { accountId: string; planId: string; billingInterval: Interval; intent: 'upgrade' | 'downgrade'; successUrl?: string; cancelUrl?: string; userId?: string; currency?: string; prorationMode?: ProrationMode; force?: boolean }) => {
       const store = await host.use()
       const account = await store.getAccount(input.accountId)
       const plan = await store.getPlan(input.planId)
@@ -34,7 +34,7 @@ export function createSubscriptions(host: ModuleHost) {
       const intervalChange = (account.billingInterval ?? input.billingInterval) !== input.billingInterval
       const samePlan = current?.id === plan.id
       if (current && samePlan && !intervalChange) throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', { displayOrder: plan.displayOrder, current: current.displayOrder })
-      if (current && !samePlan) {
+      if (!input.force && current && !samePlan) {
         const higher = plan.displayOrder > current.displayOrder
         const lower = plan.displayOrder < current.displayOrder
         if (input.intent === 'upgrade' && !higher) throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', { displayOrder: plan.displayOrder, current: current.displayOrder })
@@ -43,7 +43,7 @@ export function createSubscriptions(host: ModuleHost) {
       const stripe = host.requireStripe()
       const subscription = await stripe.retrieveSubscription(account.stripeSubscriptionId)
       const currency = await resolveCurrency(store, plan.currency, input.currency, subscription)
-      if (input.intent === 'downgrade') {
+      if (input.intent === 'downgrade' && !input.force) {
         const currentPrice = await currentPriceFor(store, current?.id, account.billingInterval ?? input.billingInterval, currency, subscription)
         const nextPrice = await syncedPrice(store, plan.id, input.billingInterval, currency)
         if (!currentPrice?.stripePriceId || !nextPrice.stripePriceId) throw new PayvoraError('PRICE_NOT_FOUND')

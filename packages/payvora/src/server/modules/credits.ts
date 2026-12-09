@@ -34,6 +34,7 @@ export function createCredits(host: ModuleHost) {
         const now = host.config.now()
         const nowIsoValue = now.toISOString()
         if (host.config.blockDebitWhenPastDue && account.status === 'past_due') throw new PayvoraError('SUBSCRIPTION_PAST_DUE')
+        if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
         if (host.config.blockDebitWhenPaused && accountPaused(account, now)) throw new PayvoraError('SUBSCRIPTION_PAUSED')
         await assertSpendingLimit(store, account, input.amount, now)
         const live = await balanceView(store, account.accountId, nowIsoValue)
@@ -98,6 +99,7 @@ export async function applyCreditMutation(host: ModuleHost, input: { accountId: 
     const now = host.config.now()
     const nowValue = now.toISOString()
     await ensureOpeningLot(store, account, nowValue)
+    if (input.direction === 'debit' && account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
     if (input.direction === 'debit' && input.kind === 'debit' && host.config.blockDebitWhenPastDue && account.status === 'past_due') {
       throw new PayvoraError('SUBSCRIPTION_PAST_DUE')
     }
@@ -143,7 +145,7 @@ export async function applyCreditMutation(host: ModuleHost, input: { accountId: 
       return ledgerResult(row, false)
     } else {
       const plan = account.planId ? await store.getPlan(account.planId) : null
-      const meteredAllowed = plan?.overageMode === 'metered' && account.overageEnabled && account.status === 'active' && !accountPaused(account, now)
+      const meteredAllowed = input.kind === 'debit' && plan?.overageMode === 'metered' && account.overageEnabled && account.status === 'active' && !accountPaused(account, now)
       const available = (await store.listCreditLots(account.accountId)).filter((lot) => spendable(lot, nowValue)).reduce((sum, lot) => sum + lot.remainingAmount, 0)
       if (meteredAllowed && available < input.amount) {
         const overflow = input.amount - available
@@ -253,6 +255,23 @@ async function rollPlanLots(store: PayvoraStore, account: AccountRow, now: Date)
   const length = (account.billingInterval === 'year' ? 365 : 30) * 24 * 60 * 60 * 1000
   const expiresAt = periods == null ? null : new Date(now.getTime() + periods * length).toISOString()
   await store.insertCreditLot({ accountId: account.accountId, bucket: 'rollover', amount: keep, expiresAt, sourceType: 'rollover', sourceId: account.planId })
+}
+
+export async function closePlanCredits(host: ModuleHost, accountId: string, idempotencyKey: string): Promise<void> {
+  const store = await host.use()
+  await host.withEvents(() => store.transaction(async () => {
+    if (await store.getLedger(idempotencyKey)) return
+    const settled = await settleSubscriptionLots(store, accountId)
+    const balanceAfter = await store.refreshCreditBalance(accountId, host.config.now().toISOString())
+    if (settled.expired <= 0) return
+    await store.insertLedger({ accountId, kind: 'expire', amount: settled.expired, balanceAfter, idempotencyKey, reason: 'manual_plan_expired', metadata: { frozen: settled.frozen } })
+    await host.recordEvent({
+      type: 'credit.expired',
+      accountId,
+      correlationId: idempotencyKey,
+      data: { amount: settled.expired, balanceAfter, reason: 'manual_plan_expired', idempotencyKey },
+    })
+  }))
 }
 
 async function settleSubscriptionLots(store: PayvoraStore, accountId: string): Promise<{ expired: number; frozen: number }> {
