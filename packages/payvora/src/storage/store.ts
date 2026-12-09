@@ -1,6 +1,7 @@
 import { createId, nowIso } from '../ids.js'
 import { pruneBatch } from './sql.js'
 import { runMigrations } from './migrations.js'
+import { upsertDiscount, getDiscountByCode, getDiscount, listDiscounts, markDiscountStripe, clearDiscountStripe, deactivateDiscount, redemptionCount, insertRedemption, redemptionBySession, listRedemptions } from './repositories/discounts.js'
 import { insertPayment, getPayment, findPaymentByProvider, listPaymentsForOrder, setPaymentRefunded, setPaymentDispute, listPayments } from './repositories/payments.js'
 import { listCreditLots, insertCreditLot, updateCreditLot, unfreezeCreditLots, refreshCreditBalance, sumDebitsSince, insertCreditMilestone, listDueCreditLots, listLedger, getLedger, insertLedger, addMeteredOverage, insertCreditReservation, getCreditReservation, getCreditReservationByKey, listDueCreditReservations, sumHeldReservations, updateCreditReservation, insertCreditDrip, getCreditDrip, getActiveCreditDrip, listDueCreditDrips, updateCreditDrip, cancelAccountCreditDrips } from './repositories/credits.js'
 import { findAccountByScheduleId, insertUpgradeAttempt, resolveUpgradeAttempts, listUpgradeAttempts, ensureAccount, getAccount, updateAccount, listAccounts, listAccountsDueDowngrade, lockAccount, listExpiredManualPlans, insertCustomContract, updateCustomContract, getCustomContract, findCustomProductId, upsertAccountAddon, getAccountAddon, listAccountAddons, removeAccountAddons } from './repositories/accounts.js'
@@ -8,7 +9,7 @@ import { nextCatalogVersion, insertCatalog, getCatalog, updateCatalog, archiveOt
 import { upsertPlan, upsertPriceRow, getPlanBySlug, getPlan, listPlans, markPlanStripe, findPlanPriceByStripePriceId, listPrices, markPriceSynced, upsertPackage, getPackage, getPackageBySlug, listPackages, markPackageStripe, upsertOneTime, getOneTime, getOneTimeBySlug, listOneTime, markOneTimeStripe, upsertPackagePrice, listPackagePrices, markPackagePriceSynced, upsertOneTimeAmount, listOneTimeAmounts, markOneTimeAmountSynced, upsertPlanTopUp, listPlanTopUps, markPlanTopUpSynced, markPlanMeter, upsertPlanOveragePrice, listPlanOveragePrices, markPlanOverageSynced, setPlanActive, setPackageActive, setOneTimeActive, upsertAddon, getAddon, getAddonBySlug, findAddonByStripePriceId, listAddons, markAddonStripe } from './repositories/catalog.js'
 import type { SqlDriver } from './driver.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow } from './rows.js'
-import { readAggregate, mapOutboxSummary, page, mapRedemption, mapAudit, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm, mapPurchase, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
+import { readAggregate, mapOutboxSummary, page, mapAudit, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, clampLimit, decodeCursor, likeTerm, mapPurchase, mapService, mapOrder, mapAttempt } from './mappers.js'
 export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow }
 export { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAccount, mapCatalog, mapCatalogEntry, parseJson, parseRollover, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, parseMetadata, clampLimit, decodeCursor, encodeCursor, likeTerm, mapAddon, mapAccountAddon, mapCreditDrip, mapPurchase, parsePlanIds, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 // Compatibility surface. Callers keep using these methods; each one delegates to a repository.
@@ -287,85 +288,47 @@ export class PayvoraStore {
   }
 
   async upsertDiscount(input: any): Promise<any> {
-    const existing = await this.getDiscountByCode(input.code)
-    const ts = this.iso()
-    if (!existing) {
-      const id = createId('dsc')
-      await this.db.run(
-        `INSERT INTO payvora_discount_codes (id, code, kind, usage_mode, percent_off, amount_off_cents, currency, is_active, expires_at, max_redemptions, applies_to_subscription, applies_to_credit_package, restricted_plan_id, duration, duration_in_months, restricted_plan_ids_json, policy, applies_to_one_time, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, input.code, input.kind, input.usageMode, input.percentOff ?? null, input.amountOffCents ?? null, input.currency ?? null, input.isActive === false ? 0 : 1, input.expiresAt ?? null, input.maxRedemptions ?? null, input.appliesToSubscription === false ? 0 : 1, input.appliesToCreditPackage === false ? 0 : 1, input.restrictedPlanId ?? null, input.duration ?? 'once', input.durationInMonths ?? null, input.restrictedPlanIds ? JSON.stringify(input.restrictedPlanIds) : null, input.policy ?? 'always', input.appliesToOneTime ? 1 : 0, ts, ts],
-      )
-    } else {
-      await this.db.run(
-        `UPDATE payvora_discount_codes SET kind=?, usage_mode=?, percent_off=?, amount_off_cents=?, currency=?, is_active=?, expires_at=?, max_redemptions=?, applies_to_subscription=?, applies_to_credit_package=?, restricted_plan_id=?, duration=?, duration_in_months=?, restricted_plan_ids_json=?, policy=?, applies_to_one_time=?, updated_at=? WHERE id=?`,
-        [input.kind, input.usageMode, input.percentOff ?? null, input.amountOffCents ?? null, input.currency ?? null, input.isActive === false ? 0 : 1, input.expiresAt ?? null, input.maxRedemptions ?? null, input.appliesToSubscription === false ? 0 : 1, input.appliesToCreditPackage === false ? 0 : 1, input.restrictedPlanId ?? null, input.duration ?? existing.duration ?? 'once', input.durationInMonths ?? null, input.restrictedPlanIds ? JSON.stringify(input.restrictedPlanIds) : null, input.policy ?? existing.policy ?? 'always', input.appliesToOneTime ? 1 : 0, ts, existing.id],
-      )
-    }
-    return this.getDiscountByCode(input.code)
+    return upsertDiscount(this, input)
   }
 
   async getDiscountByCode(code: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_discount_codes WHERE code=?', [code])
-    return row ? mapDiscount(row) : null
+    return getDiscountByCode(this, code)
   }
 
   async getDiscount(id: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_discount_codes WHERE id=?', [id])
-    return row ? mapDiscount(row) : null
+    return getDiscount(this, id)
   }
 
   async listDiscounts(): Promise<any[]> {
-    const rows = await this.db.all<any>('SELECT * FROM payvora_discount_codes ORDER BY created_at DESC')
-    return rows.map(mapDiscount)
+    return listDiscounts(this)
   }
 
   async markDiscountStripe(id: string, couponId: string, promotionCodeId: string): Promise<void> {
-    await this.db.run('UPDATE payvora_discount_codes SET stripe_coupon_id=?, stripe_promotion_code_id=?, updated_at=? WHERE id=?', [couponId, promotionCodeId, this.iso(), id])
+    return markDiscountStripe(this, id, couponId, promotionCodeId)
   }
 
   async clearDiscountStripe(id: string): Promise<void> {
-    await this.db.run('UPDATE payvora_discount_codes SET stripe_coupon_id=NULL, stripe_promotion_code_id=NULL, updated_at=? WHERE id=?', [this.iso(), id])
+    return clearDiscountStripe(this, id)
   }
 
   async deactivateDiscount(id: string): Promise<void> {
-    await this.db.run('UPDATE payvora_discount_codes SET is_active=0, updated_at=? WHERE id=?', [this.iso(), id])
+    return deactivateDiscount(this, id)
   }
 
   async redemptionCount(discountId: string, userId?: string): Promise<number> {
-    const row = userId
-      ? await this.db.get<any>('SELECT COUNT(*) AS count FROM payvora_discount_redemptions WHERE discount_code_id=? AND user_id=?', [discountId, userId])
-      : await this.db.get<any>('SELECT COUNT(*) AS count FROM payvora_discount_redemptions WHERE discount_code_id=?', [discountId])
-    return Number(row?.count ?? 0)
+    return redemptionCount(this, discountId, userId)
   }
 
   async insertRedemption(input: any): Promise<void> {
-    await this.db.run(
-      `INSERT INTO payvora_discount_redemptions (id, discount_code_id, account_id, user_id, context, stripe_checkout_session_id, subtotal_cents, discount_amount_cents, amount_paid_cents, currency, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [createId('red'), input.discountCodeId, input.accountId, input.userId ?? null, input.context, input.sessionId, input.subtotalCents, input.discountAmountCents, input.amountPaidCents, input.currency, this.iso()],
-    )
+    return insertRedemption(this, input)
   }
 
   async redemptionBySession(sessionId: string): Promise<boolean> {
-    const row = await this.db.get('SELECT id FROM payvora_discount_redemptions WHERE stripe_checkout_session_id=?', [sessionId])
-    return Boolean(row)
+    return redemptionBySession(this, sessionId)
   }
 
   async listRedemptions(discountId: string, query: ListQuery = {}): Promise<Page<any>> {
-    const limit = clampLimit(query.limit)
-    const cursor = decodeCursor(query.cursor)
-    const q = likeTerm(query.q)
-    const rows = await this.db.all<any>(
-      `SELECT * FROM payvora_discount_redemptions
-       WHERE discount_code_id=?
-         AND (? IS NULL OR account_id LIKE ? OR COALESCE(user_id, '') LIKE ? OR context LIKE ?)
-         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
-       ORDER BY created_at DESC, id DESC
-       LIMIT ?`,
-      [discountId, q, q, q, q, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
-    )
-    return page(rows, limit, mapRedemption, (row) => row.id)
+    return listRedemptions(this, discountId, query)
   }
 
   async getIdempotency(scope: string, key: string): Promise<any | null> {
