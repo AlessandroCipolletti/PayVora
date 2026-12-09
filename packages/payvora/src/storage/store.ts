@@ -1,6 +1,7 @@
 import { createId, nowIso } from '../ids.js'
 import { pruneBatch } from './sql.js'
 import { runMigrations } from './migrations.js'
+import { insertVoucherBatch, getVoucherBatch, updateVoucherBatch, insertVoucher, getVoucher, getVoucherByCode, listVouchers, updateVoucher, claimVoucherSlot, voucherBatchUsage, insertVoucherRedemption, getVoucherRedemption, getVoucherRedemptionForAccount, listVoucherRedemptions, listVoucherRedemptionsForCode, listDueVoucherRedemptions, updateVoucherRedemption } from './repositories/vouchers.js'
 import { insertTrial, updateTrial, getTrial, getTrialBySetupIntent, findOpenTrial, listTrialsNeedingReminder, listTrialsDueForCharge, insertTrialSignal, countTrialSignals } from './repositories/trials.js'
 import { insertOutbox, insertDomainEvent, listPendingOutbox, outboxCounts, claimOutbox, claimOutboxById, markOutboxPublished, failOutbox, resetOutbox, listDeadLetters, publishOutbox, insertJob, claimJob, updateJob, outboxStatus } from './repositories/outbox.js'
 import { upsertService, listServices, getService, insertQuote, getQuote, consumeQuote, insertOrder, getOrder, updateOrder, insertAttempt, listAttempts, updateAttempt, insertChallenge, getChallenge, latestChallenge, findOpenChallenge, updateChallenge, countStaleAttempts, findAttemptByPaymentIntent, listAttemptsWithIntent, expireStaleAttempts, insertPurchase, getPurchase, findOpenPurchase, findPurchaseByOrder, findPurchaseByIdempotency, findPurchaseByPaymentIntent, updatePurchase, listPurchasesWithIntent } from './repositories/orders.js'
@@ -12,7 +13,7 @@ import { nextCatalogVersion, insertCatalog, getCatalog, updateCatalog, archiveOt
 import { upsertPlan, upsertPriceRow, getPlanBySlug, getPlan, listPlans, markPlanStripe, findPlanPriceByStripePriceId, listPrices, markPriceSynced, upsertPackage, getPackage, getPackageBySlug, listPackages, markPackageStripe, upsertOneTime, getOneTime, getOneTimeBySlug, listOneTime, markOneTimeStripe, upsertPackagePrice, listPackagePrices, markPackagePriceSynced, upsertOneTimeAmount, listOneTimeAmounts, markOneTimeAmountSynced, upsertPlanTopUp, listPlanTopUps, markPlanTopUpSynced, markPlanMeter, upsertPlanOveragePrice, listPlanOveragePrices, markPlanOverageSynced, setPlanActive, setPackageActive, setOneTimeActive, upsertAddon, getAddon, getAddonBySlug, findAddonByStripePriceId, listAddons, markAddonStripe } from './repositories/catalog.js'
 import type { SqlDriver } from './driver.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow } from './rows.js'
-import { page, mapAudit, mapVoucherBatch, mapVoucher, mapVoucherRedemption, clampLimit, decodeCursor, likeTerm } from './mappers.js'
+import { page, mapAudit, clampLimit, decodeCursor, likeTerm } from './mappers.js'
 export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow }
 export { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAccount, mapCatalog, mapCatalogEntry, parseJson, parseRollover, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, parseMetadata, clampLimit, decodeCursor, encodeCursor, likeTerm, mapAddon, mapAccountAddon, mapCreditDrip, mapPurchase, parsePlanIds, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 // Compatibility surface. Callers keep using these methods; each one delegates to a repository.
@@ -712,128 +713,71 @@ export class PayvoraStore {
   }
 
   async insertVoucherBatch(input: { name: string; kind: VoucherKind; creditsAmount: number; grantMode: VoucherGrantMode; expiresAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<VoucherBatchRow> {
-    const id = createId('vba')
-    const ts = this.iso()
-    await this.db.run(
-      `INSERT INTO payvora_voucher_batches (id, name, kind, credits_amount, grant_mode, expires_at, metadata_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, input.name, input.kind, input.creditsAmount, input.grantMode, input.expiresAt ?? null, input.metadata ? JSON.stringify(input.metadata) : null, ts, ts],
-    )
-    return (await this.getVoucherBatch(id))!
+    return insertVoucherBatch(this, input)
   }
 
   async getVoucherBatch(id: string): Promise<VoucherBatchRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_voucher_batches WHERE id=?', [id])
-    return row ? mapVoucherBatch(row) : null
+    return getVoucherBatch(this, id)
   }
 
   async updateVoucherBatch(id: string, patch: { creditsAmount?: number; expiresAt?: string | null; disabledAt?: string | null; revokedAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<VoucherBatchRow | null> {
-    const current = await this.getVoucherBatch(id)
-    if (!current) return null
-    const ts = this.iso()
-    await this.db.run(
-      `UPDATE payvora_voucher_batches SET credits_amount=?, expires_at=?, disabled_at=?, revoked_at=?, metadata_json=?, updated_at=? WHERE id=?`,
-      [
-        patch.creditsAmount ?? current.creditsAmount,
-        patch.expiresAt !== undefined ? patch.expiresAt : current.expiresAt,
-        patch.disabledAt !== undefined ? patch.disabledAt : current.disabledAt,
-        patch.revokedAt !== undefined ? patch.revokedAt : current.revokedAt,
-        patch.metadata !== undefined ? (patch.metadata ? JSON.stringify(patch.metadata) : null) : (current.metadata ? JSON.stringify(current.metadata) : null),
-        ts,
-        id,
-      ],
-    )
-    return this.getVoucherBatch(id)
+    return updateVoucherBatch(this, id, patch)
   }
 
   async insertVoucher(input: { batchId: string; code: string; maxRedemptions: number; recipientHint?: string | null }): Promise<VoucherRow> {
-    const id = createId('vch')
-    await this.db.run(
-      `INSERT INTO payvora_vouchers (id, batch_id, code, max_redemptions, redemption_count, recipient_hint, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)`,
-      [id, input.batchId, input.code, input.maxRedemptions, input.recipientHint ?? null, this.iso()],
-    )
-    return (await this.getVoucher(id))!
+    return insertVoucher(this, input)
   }
 
   async getVoucher(id: string): Promise<VoucherRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_vouchers WHERE id=?', [id])
-    return row ? mapVoucher(row) : null
+    return getVoucher(this, id)
   }
 
   async getVoucherByCode(code: string): Promise<VoucherRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_vouchers WHERE code=?', [code])
-    return row ? mapVoucher(row) : null
+    return getVoucherByCode(this, code)
   }
 
   async listVouchers(batchId: string): Promise<VoucherRow[]> {
-    const rows = await this.db.all<any>('SELECT * FROM payvora_vouchers WHERE batch_id=? ORDER BY created_at, id', [batchId])
-    return rows.map(mapVoucher)
+    return listVouchers(this, batchId)
   }
 
   async updateVoucher(id: string, patch: { disabledAt?: string | null; revokedAt?: string | null }): Promise<void> {
-    if (patch.disabledAt !== undefined) await this.db.run('UPDATE payvora_vouchers SET disabled_at=? WHERE id=?', [patch.disabledAt, id])
-    if (patch.revokedAt !== undefined) await this.db.run('UPDATE payvora_vouchers SET revoked_at=? WHERE id=?', [patch.revokedAt, id])
+    return updateVoucher(this, id, patch)
   }
 
   async claimVoucherSlot(voucherId: string): Promise<boolean> {
-    const result = await this.db.run(
-      `UPDATE payvora_vouchers SET redemption_count = redemption_count + 1 WHERE id=? AND redemption_count < max_redemptions AND disabled_at IS NULL AND revoked_at IS NULL`,
-      [voucherId],
-    )
-    return result.changes === 1
+    return claimVoucherSlot(this, voucherId)
   }
 
   async voucherBatchUsage(batchId: string): Promise<{ capacity: number; redeemed: number }> {
-    const row = await this.db.get<{ capacity: number | string | null; redeemed: number | string | null }>(
-      'SELECT COALESCE(SUM(max_redemptions), 0) AS capacity, COALESCE(SUM(redemption_count), 0) AS redeemed FROM payvora_vouchers WHERE batch_id=?',
-      [batchId],
-    )
-    return { capacity: Number(row?.capacity ?? 0), redeemed: Number(row?.redeemed ?? 0) }
+    return voucherBatchUsage(this, batchId)
   }
 
   async insertVoucherRedemption(input: { id: string; voucherId: string; batchId: string; accountId: string; lotId: string | null; creditsGranted: number }): Promise<VoucherRedemptionRow> {
-    await this.db.run(
-      `INSERT INTO payvora_voucher_redemptions (id, voucher_id, batch_id, account_id, lot_id, credits_granted, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [input.id, input.voucherId, input.batchId, input.accountId, input.lotId, input.creditsGranted, this.iso()],
-    )
-    return (await this.getVoucherRedemption(input.id))!
+    return insertVoucherRedemption(this, input)
   }
 
   async getVoucherRedemption(id: string): Promise<VoucherRedemptionRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_voucher_redemptions WHERE id=?', [id])
-    return row ? mapVoucherRedemption(row) : null
+    return getVoucherRedemption(this, id)
   }
 
   async getVoucherRedemptionForAccount(batchId: string, accountId: string): Promise<VoucherRedemptionRow | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_voucher_redemptions WHERE batch_id=? AND account_id=?', [batchId, accountId])
-    return row ? mapVoucherRedemption(row) : null
+    return getVoucherRedemptionForAccount(this, batchId, accountId)
   }
 
   async listVoucherRedemptions(batchId: string): Promise<VoucherRedemptionRow[]> {
-    const rows = await this.db.all<any>('SELECT * FROM payvora_voucher_redemptions WHERE batch_id=? ORDER BY created_at, id', [batchId])
-    return rows.map(mapVoucherRedemption)
+    return listVoucherRedemptions(this, batchId)
   }
 
   async listVoucherRedemptionsForCode(voucherId: string): Promise<VoucherRedemptionRow[]> {
-    const rows = await this.db.all<any>('SELECT * FROM payvora_voucher_redemptions WHERE voucher_id=? ORDER BY created_at, id', [voucherId])
-    return rows.map(mapVoucherRedemption)
+    return listVoucherRedemptionsForCode(this, voucherId)
   }
 
   async listDueVoucherRedemptions(nowIsoValue: string): Promise<VoucherRedemptionRow[]> {
-    const rows = await this.db.all<any>(
-      `SELECT r.* FROM payvora_voucher_redemptions r
-       JOIN payvora_voucher_batches b ON b.id = r.batch_id
-       WHERE r.ended_at IS NULL AND r.revoked_at IS NULL AND b.revoked_at IS NULL
-         AND b.expires_at IS NOT NULL AND b.expires_at <= ?
-       ORDER BY r.created_at, r.id`,
-      [nowIsoValue],
-    )
-    return rows.map(mapVoucherRedemption)
+    return listDueVoucherRedemptions(this, nowIsoValue)
   }
 
   async updateVoucherRedemption(id: string, patch: { endedAt?: string | null; revokedAt?: string | null; creditsGranted?: number }): Promise<void> {
-    if (patch.endedAt !== undefined) await this.db.run('UPDATE payvora_voucher_redemptions SET ended_at=? WHERE id=?', [patch.endedAt, id])
-    if (patch.revokedAt !== undefined) await this.db.run('UPDATE payvora_voucher_redemptions SET revoked_at=? WHERE id=?', [patch.revokedAt, id])
-    if (patch.creditsGranted !== undefined) await this.db.run('UPDATE payvora_voucher_redemptions SET credits_granted=? WHERE id=?', [patch.creditsGranted, id])
+    return updateVoucherRedemption(this, id, patch)
   }
 
   async insertCreditReservation(input: { accountId: string; amount: number; reason?: string | null; idempotencyKey: string; allocations: CreditReservationAllocation[]; expiresAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<CreditReservationRow> {
