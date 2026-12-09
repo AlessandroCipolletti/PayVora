@@ -13,8 +13,14 @@ Pass options to `createPayvora` or use environment variables via `configFromEnv`
 | `PAYVORA_VERIFIED_CHANNELS` | Channels this merchant has verified. Discovery only. |
 | `PAYVORA_CURRENCY` | Default currency, lowercase. Default `usd` |
 | `PAYVORA_LIVE_AUTHORIZED` | Must be `true` before live mode will charge or sync |
+| `PAYVORA_RETENTION_AUTO_PRUNE` | `true` or `false`. The worker prunes operational rows only when this is `true` |
+| `PAYVORA_RETENTION_WEBHOOK_INBOX_DAYS` | Handled webhook inbox retention. Default 30 |
+| `PAYVORA_RETENTION_PUBLISHED_OUTBOX_DAYS` | Published outbox retention. Default 30 |
+| `PAYVORA_RETENTION_EXPIRED_CHALLENGES_DAYS` | Expired challenge retention. Default 7 |
+| `PAYVORA_RETENTION_SETTLED_RESERVATIONS_DAYS` | Settled reservation retention. Default 90 |
+| `PAYVORA_RETENTION_BATCH_SIZE` | Rows deleted per batch. Default 1000 |
 
-`redactConfig` / `payvora.redactedConfig()` omit secret values.
+`redactConfig` / `payvora.redactedConfig()` omit secret values. `allowNegativeCreditBalance` defaults to false. `blockDebitWhenInDebt` defaults to true. `retention.autoPruneInWorker` defaults to false. `payvora prune` deletes only handled webhooks, published outbox rows, expired challenges, and settled reservations. Ledger, payment, order, purchase, and audit rows stay.
 
 Postgres needs the optional dependency `pg`. MySQL/MariaDB needs `mysql2`. If the matching driver is missing, opening that URL throws `STORAGE_DRIVER_MISSING`.
 

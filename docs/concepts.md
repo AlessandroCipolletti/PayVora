@@ -34,7 +34,7 @@ Cancel is allowed when the order is unpaid or failed and no payment is processin
 
 Amounts are minor units. A missing currency on an offer returns `CURRENCY_NOT_AVAILABLE`. A row that exists but has no Stripe price returns `PRICE_NOT_FOUND` when a charge needs that price. A one-time Checkout grants the `creditsGranted` value on the charged currency row, and only when the quote has an `accountId`.
 
-Included plan credits land from the paid invoice webhook. `credits.tryDebit` spends them. Auto top-up uses the plan's primary-currency top-up price.
+Included plan credits land from the paid invoice webhook. `credits.tryDebit` spends them. A host can reserve credits before a long job, capture the actual cost, or release the hold. Annual plans can release that allowance month by month. Credit debt is recorded only when `allowNegativeCreditBalance` is on. Auto top-up uses the plan's primary-currency top-up price. Seat counts and recurring add-ons stay at one seat and no add-ons unless the host sets them. The host owns who occupies a seat.
 
 ## Fulfillment and webhooks
 
