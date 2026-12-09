@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { RealStripe } from '../dist/stripe/real.js'
+import { RealStripe, STRIPE_API_VERSION } from '../dist/stripe/real.js'
 import { createPayvoraHandler } from '../dist/http/index.js'
 import { createBuyer } from '../dist/buyer/index.js'
 import { createMcpServer } from '../dist/mcp/index.js'
@@ -1229,12 +1229,13 @@ test('reliability webhooks, spt verify, leases, and disputes', async () => {
       const url = String(input)
       const method = init?.method ?? 'GET'
       calls.push(`${method} ${url}`)
+      assert.equal(new Headers(init?.headers).get('Stripe-Version'), STRIPE_API_VERSION)
       const token = url.split('/').pop()
-      if (url.includes('/shared_payment_granted_tokens/')) {
-        if (token === 'tok_low') return new Response(JSON.stringify({ amount: 100, currency: 'usd', business_profile: 'profile_test', used: false }), { status: 200 })
-        if (token === 'tok_used') return new Response(JSON.stringify({ amount: 500, currency: 'usd', business_profile: 'profile_test', used: true }), { status: 200 })
-        if (token === 'tok_exp') return new Response(JSON.stringify({ amount: 500, currency: 'usd', business_profile: 'profile_test', expires_at: 1 }), { status: 200 })
-        if (token === 'tok_ok') return new Response(JSON.stringify({ amount: 500, currency: 'usd', business_profile: 'profile_test', used: false }), { status: 200 })
+      if (url.includes('/shared_payment/granted_tokens/')) {
+        if (token === 'tok_low') return new Response(JSON.stringify({ usage_limits: { max_amount: 100, currency: 'usd' }, agent_details: { network_business_profile: 'profile_test' } }), { status: 200 })
+        if (token === 'tok_used') return new Response(JSON.stringify({ usage_limits: { max_amount: 500, currency: 'usd' }, agent_details: { network_business_profile: 'profile_test' }, deactivated_reason: 'consumed' }), { status: 200 })
+        if (token === 'tok_exp') return new Response(JSON.stringify({ usage_limits: { max_amount: 500, currency: 'usd', expires_at: 1 }, agent_details: { network_business_profile: 'profile_test' } }), { status: 200 })
+        if (token === 'tok_ok') return new Response(JSON.stringify({ usage_limits: { max_amount: 500, currency: 'usd' }, agent_details: { network_business_profile: 'profile_test' } }), { status: 200 })
       }
       if (url.includes('/payment_intents')) return new Response(JSON.stringify({ id: 'pi_real', status: 'succeeded', amount: 500, currency: 'usd' }), { status: 200 })
       return new Response(JSON.stringify({ error: { message: 'missing' } }), { status: 404 })
@@ -1247,7 +1248,7 @@ test('reliability webhooks, spt verify, leases, and disputes', async () => {
   const confirmed = await real.confirmSptPayment({ token: 'tok_ok', amount: 500, currency: 'usd', idempotencyKey: 'ok', metadata: { profileId: 'profile_test' } })
   assert.equal(confirmed.id, 'pi_real')
   assert.equal(confirmed.status, 'succeeded')
-  assert.ok(calls.some((call) => call.startsWith('GET') && call.includes('/shared_payment_granted_tokens/tok_ok')))
+  assert.ok(calls.some((call) => call.startsWith('GET') && call.includes('/shared_payment/granted_tokens/tok_ok')))
 
   const legacyId = 'pay_legacy_backfill'
   await payvora.store.db.run(

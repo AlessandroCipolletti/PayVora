@@ -1,5 +1,7 @@
 import { redactConfig, type ResolvedConfig } from '../../config.js'
 import { nowIso } from '../../ids.js'
+import { STRIPE_API_VERSION } from '../../stripe/version.js'
+import type { SqlDriver } from '../../storage/driver.js'
 import type { ModuleHost } from './host.js'
 
 export async function runDoctor(host: ModuleHost, requiredVersion: number) {
@@ -37,7 +39,28 @@ export async function runDoctor(host: ModuleHost, requiredVersion: number) {
     code: mppWithoutProfile ? 'BUSINESS_PROFILE_MISSING' : undefined,
     detail: host.config.stripe.businessProfileId ? 'present' : 'absent',
   })
+  const pinned = host.config.stripe.apiVersion || STRIPE_API_VERSION
+  checks.push({ id: 'stripe_api_version', ok: true, level: 'pass', detail: pinned })
+  const storedVersions = version >= requiredVersion ? await webhookApiVersions(host.store.db) : []
+  const mismatched = storedVersions.filter((item) => item !== pinned)
+  checks.push({
+    id: 'webhook_api_version',
+    ok: true,
+    level: mismatched.length ? 'warn' : 'pass',
+    code: mismatched.length ? 'STRIPE_WEBHOOK_VERSION_MISMATCH' : undefined,
+    detail: mismatched.length ? mismatched.join(',') : pinned,
+  })
   return { ok: checks.every((check) => check.ok), checks, config: redactConfig(host.config as unknown as ResolvedConfig) }
+}
+
+async function webhookApiVersions(db: SqlDriver): Promise<string[]> {
+  const versionSql = db.dialect === 'postgres'
+    ? "payload_json::json->>'api_version'"
+    : db.dialect === 'mysql'
+      ? "JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.api_version'))"
+      : "json_extract(payload_json, '$.api_version')"
+  const rows = await db.all<{ version: string | null }>(`SELECT DISTINCT ${versionSql} AS version FROM payvora_webhook_inbox`)
+  return rows.flatMap((row) => (row.version ? [String(row.version)] : []))
 }
 
 export async function runReconcile(host: ModuleHost, input: { dryRun: boolean } = { dryRun: true }) {

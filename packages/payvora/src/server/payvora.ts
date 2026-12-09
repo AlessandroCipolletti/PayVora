@@ -229,7 +229,7 @@ export class Payvora {
   private createStripe(): StripePort | null {
     if (this.config.stripe.mode === 'fake') return new FakeStripe()
     if (!this.config.stripe.secretKey) return null
-    return new RealStripe({ secretKey: this.config.stripe.secretKey, fetchImpl: this.config.stripe.fetchImpl, requestMetadataTag: this.config.stripe.requestMetadataTag })
+    return new RealStripe({ secretKey: this.config.stripe.secretKey, fetchImpl: this.config.stripe.fetchImpl, requestMetadataTag: this.config.stripe.requestMetadataTag, apiVersion: this.config.stripe.apiVersion })
   }
 
   private async open(): Promise<void> {

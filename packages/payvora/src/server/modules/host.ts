@@ -27,7 +27,7 @@ export interface ModuleHost {
       batchSize: number
       autoPruneInWorker: boolean
     }
-    stripe: { secretKey?: string; webhookSecret?: string; businessProfileId?: string; mode: string; channels: string[]; automaticTax?: boolean; automaticTaxFallback?: boolean }
+    stripe: { secretKey?: string; webhookSecret?: string; businessProfileId?: string; mode: string; channels: string[]; automaticTax?: boolean; automaticTaxFallback?: boolean; apiVersion?: string }
   }
   stripe: StripePort | null
   catalog: { syncPlan(id: string): Promise<{ id?: string } | null | undefined>; upsertPlan(input: any): Promise<any>; syncCreditPackage(id: string): Promise<{ id?: string } | null | undefined>; syncOneTimePrice(id: string): Promise<{ id?: string } | null | undefined>; syncAddon(id: string): Promise<{ id?: string; stripePriceId?: string | null } | null | undefined>; listPublicPlans(): Promise<any[]>; listCreditPackages(publicOnly?: boolean): Promise<any[]>; listOneTimePrices(publicOnly?: boolean): Promise<any[]> }

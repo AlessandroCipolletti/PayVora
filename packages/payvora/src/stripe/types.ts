@@ -1,6 +1,7 @@
 export interface StripeEvent {
   id: string
   type: string
+  api_version?: string
   data: { object: Record<string, any> }
 }
 

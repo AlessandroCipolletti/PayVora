@@ -1,4 +1,5 @@
 import { PayvoraError } from './errors.js'
+import { isStripeApiVersion, STRIPE_API_VERSION } from './stripe/version.js'
 
 export type PaymentChannel = 'checkout' | 'spt' | 'mpp'
 export type StripeMode = 'fake' | 'test' | 'live'
@@ -49,6 +50,7 @@ export interface PayvoraConfigInput {
     automaticTaxFallback?: boolean
     fetchImpl?: typeof fetch
     requestMetadataTag?: RequestMetadataTag
+    apiVersion?: string
   }
 }
 
@@ -91,6 +93,7 @@ export interface ResolvedConfig {
     automaticTaxFallback: boolean
     fetchImpl: typeof fetch
     requestMetadataTag?: RequestMetadataTag
+    apiVersion: string
   }
 }
 
@@ -137,6 +140,10 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
     throw new PayvoraError('INVALID_INPUT', { field: 'storage.sqlite' })
   }
   const mode = input.stripe?.mode ?? (input.stripe?.secretKey?.startsWith('sk_live') ? 'live' : input.stripe?.secretKey ? 'test' : 'fake')
+  const apiVersion = input.stripe?.apiVersion ?? STRIPE_API_VERSION
+  if (!isStripeApiVersion(apiVersion)) {
+    throw new PayvoraError('INVALID_INPUT', { field: 'stripe.apiVersion' })
+  }
   return {
     databaseUrl: input.storage.databaseUrl,
     sqliteDriver,
@@ -176,6 +183,7 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
       automaticTaxFallback: input.stripe?.automaticTaxFallback === true,
       fetchImpl: input.stripe?.fetchImpl ?? fetch,
       requestMetadataTag: input.stripe?.requestMetadataTag,
+      apiVersion,
     },
   }
 }
@@ -215,6 +223,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): PayvoraConf
       businessProfileId: env.PAYVORA_STRIPE_BUSINESS_PROFILE_ID,
       mode,
       channels,
+      ...(env.PAYVORA_STRIPE_API_VERSION !== undefined ? { apiVersion: env.PAYVORA_STRIPE_API_VERSION } : {}),
     },
   }
 }
@@ -229,6 +238,7 @@ export function validateConfigEnv(env: NodeJS.ProcessEnv = process.env): { ok: b
   if (!env.PAYVORA_DATABASE_URL) issues.push('PAYVORA_DATABASE_URL is required')
   if (env.PAYVORA_CURRENCY && !/^[A-Za-z]{3}$/.test(env.PAYVORA_CURRENCY)) issues.push('PAYVORA_CURRENCY must be a 3-letter code')
   if (env.PAYVORA_STRIPE_MODE && !['fake', 'test', 'live'].includes(env.PAYVORA_STRIPE_MODE)) issues.push('PAYVORA_STRIPE_MODE must be fake, test, or live')
+  if (env.PAYVORA_STRIPE_API_VERSION !== undefined && !isStripeApiVersion(env.PAYVORA_STRIPE_API_VERSION)) issues.push('PAYVORA_STRIPE_API_VERSION must be YYYY-MM-DD.lettername and must not be a preview')
   if (env.PAYVORA_LIVE_AUTHORIZED && !['true', 'false'].includes(env.PAYVORA_LIVE_AUTHORIZED)) issues.push('PAYVORA_LIVE_AUTHORIZED must be true or false')
   if (env.PAYVORA_RETENTION_AUTO_PRUNE && !['true', 'false'].includes(env.PAYVORA_RETENTION_AUTO_PRUNE)) issues.push('PAYVORA_RETENTION_AUTO_PRUNE must be true or false')
   const channels = (env.PAYVORA_CHANNELS ?? 'checkout').split(',').map((part) => part.trim()).filter(Boolean)
@@ -267,6 +277,7 @@ export function redactConfig(config: ResolvedConfig): Record<string, unknown> {
       hasWebhookSecret: Boolean(config.stripe.webhookSecret),
       hasRequestMetadataTag: Boolean(config.stripe.requestMetadataTag),
       businessProfileId: config.stripe.businessProfileId ?? null,
+      apiVersion: config.stripe.apiVersion,
     },
   }
 }

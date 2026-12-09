@@ -2,6 +2,8 @@
 
 Register `POST /internal/webhooks/stripe` on the raw request body. The adapter reads `stripe-signature` and rejects a bad signature before it grants credits or fulfills an order.
 
+Create the Stripe webhook endpoint at API version `2026-11-18.endive`, the version Payvora sends on every request. Stripe renders each event with the endpoint's version. Payvora still handles an event whose `api_version` differs and keeps the raw payload. `payvora doctor` warns when a stored event was rendered with another version.
+
 Handled events:
 
 - `checkout.session.completed` activates a subscription, grants a credit pack, grants a one-time price, or marks a guest order paid

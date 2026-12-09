@@ -8,6 +8,7 @@ Pass options to `createPayvora` or use environment variables via `configFromEnv`
 | `PAYVORA_STRIPE_SECRET_KEY` | Merchant Stripe secret |
 | `PAYVORA_STRIPE_WEBHOOK_SECRET` | Signing secret for `stripe-signature` |
 | `PAYVORA_STRIPE_MODE` | `fake`, `test`, or `live` |
+| `PAYVORA_STRIPE_API_VERSION` | Optional `YYYY-MM-DD.lettername` override. Default `2026-11-18.endive`. Empty and preview versions are rejected |
 | `PAYVORA_STRIPE_BUSINESS_PROFILE_ID` | `profile_...` required for MPP |
 | `PAYVORA_CHANNELS` | Comma-separated `checkout`, `spt`, `mpp` |
 | `PAYVORA_VERIFIED_CHANNELS` | Channels this merchant has verified. Discovery only. |

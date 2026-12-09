@@ -2,16 +2,23 @@ import { isPayvoraError, PayvoraError } from '../errors.js'
 import type { RequestMetadataTag } from '../config.js'
 import { subscriptionPeriodEndUnix } from '../server/modules/period.js'
 import type { CreatedPrice, PaymentIntentResult, PortalFeatures, SptRecord, StripeInvoice, StripePort, StripeSubscription, StripeTaxId, UpdateSubscriptionInput, UpdateSubscriptionResult } from './types.js'
+import { isStripeApiVersion, STRIPE_API_VERSION } from './version.js'
+
+export { STRIPE_API_VERSION } from './version.js'
 
 /**
- * Stripe REST adapter. SPT confirmation uses payment_method_data[shared_payment_granted_token].
- * Revalidate that field against the current Stripe API before a live release.
+ * Stripe REST adapter. Every request sends Stripe-Version.
+ * SPT reads GET /v1/shared_payment/granted_tokens/:id and confirms with payment_method_data[shared_payment_granted_token].
  */
 export class RealStripe implements StripePort {
-  private readonly options: { secretKey: string; fetchImpl?: typeof fetch; requestMetadataTag?: RequestMetadataTag }
+  private readonly options: { secretKey: string; fetchImpl?: typeof fetch; requestMetadataTag?: RequestMetadataTag; apiVersion: string }
 
-  constructor(options: { secretKey: string; fetchImpl?: typeof fetch; requestMetadataTag?: RequestMetadataTag }) {
-    this.options = options
+  constructor(options: { secretKey: string; fetchImpl?: typeof fetch; requestMetadataTag?: RequestMetadataTag; apiVersion?: string }) {
+    const apiVersion = options.apiVersion ?? STRIPE_API_VERSION
+    if (!isStripeApiVersion(apiVersion)) {
+      throw new PayvoraError('INVALID_INPUT', { field: 'stripe.apiVersion' })
+    }
+    this.options = { ...options, apiVersion }
   }
 
   private tag(body?: Record<string, unknown>): Record<string, unknown> | undefined {
@@ -23,7 +30,10 @@ export class RealStripe implements StripePort {
 
   private async request(method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<any> {
     const tagged = method === 'GET' ? body : this.tag(body)
-    const headers: Record<string, string> = { Authorization: `Bearer ${this.options.secretKey}` }
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.options.secretKey}`,
+      'Stripe-Version': this.options.apiVersion,
+    }
     let payload: string | undefined
     if (tagged) {
       headers['Content-Type'] = 'application/x-www-form-urlencoded'
@@ -313,14 +323,14 @@ export class RealStripe implements StripePort {
       subscription = await this.request('POST', `/subscriptions/${input.subscriptionId}`, { ...body, expand: ['latest_invoice'] })
     } catch (error) {
       if ((input.priceId || input.billingCycleAnchor === 'now') && input.paymentBehavior !== 'pending_if_incomplete' && isAuthenticationRequired(error)) {
-        subscription = await this.request('POST', `/subscriptions/${input.subscriptionId}`, { ...body, payment_behavior: 'pending_if_incomplete', expand: ['latest_invoice.payment_intent'] })
+        subscription = await this.request('POST', `/subscriptions/${input.subscriptionId}`, { ...body, payment_behavior: 'pending_if_incomplete', expand: ['latest_invoice.confirmation_secret', 'latest_invoice.payments'] })
         const invoice = typeof subscription.latest_invoice === 'string' ? await this.request('GET', `/invoices/${subscription.latest_invoice}`) : subscription.latest_invoice
-        const intent = invoice?.payment_intent
+        const intent = paymentIntentFromInvoice(invoice)
         return {
           subscription: mapSubscription(subscription, ''),
           requiresAction: {
-            clientSecret: typeof intent === 'object' ? intent?.client_secret ?? '' : '',
-            paymentIntentId: typeof intent === 'string' ? intent : intent?.id ?? '',
+            clientSecret: intent?.clientSecret ?? '',
+            paymentIntentId: intent?.id ?? '',
             invoiceId: invoice?.id ?? '',
           },
         }
@@ -498,21 +508,29 @@ export class RealStripe implements StripePort {
     await this.request('POST', `/subscription_schedules/${scheduleId}/release`, {})
   }
 
-  /**
-   * Reads a Shared Payment Granted Token before confirm.
-   * Path pinned to GET /v1/shared_payment_granted_tokens/:id. Revalidate before a live release.
-   */
   async verifySpt(token: string): Promise<SptRecord> {
-    const body = await this.request('GET', `/shared_payment_granted_tokens/${encodeURIComponent(token)}`)
-    const amountCap = Number(body.amount ?? body.max_amount)
-    const currency = typeof body.currency === 'string' ? body.currency.toLowerCase() : ''
-    if (!Number.isFinite(amountCap) || amountCap < 0 || !currency) throw new PayvoraError('TOKEN_INVALID')
-    const expiresAt = body.expires_at == null ? null : new Date(Number(body.expires_at) * 1000).toISOString()
-    if (expiresAt && Date.parse(expiresAt) <= Date.now()) throw new PayvoraError('TOKEN_EXPIRED')
-    const used = Boolean(body.used) || body.status === 'used' || body.status === 'consumed'
-    if (used) throw new PayvoraError('TOKEN_INVALID', { reason: 'used' })
-    const profileId = String(body.business_profile ?? body.profile ?? '')
-    if (!profileId) throw new PayvoraError('TOKEN_INVALID', { reason: 'profile' })
+    const body = await this.request('GET', `/shared_payment/granted_tokens/${encodeURIComponent(token)}`)
+    const limits = body.usage_limits ?? {}
+    const amountCap = Number(limits.max_amount ?? body.max_amount ?? body.amount)
+    const currencyValue = limits.currency ?? body.currency
+    const currency = typeof currencyValue === 'string' ? currencyValue.toLowerCase() : ''
+    if (!Number.isFinite(amountCap) || amountCap < 0 || !currency) {
+      throw new PayvoraError('TOKEN_INVALID')
+    }
+    const expiresAtRaw = limits.expires_at ?? body.expires_at
+    const expiresAt = expiresAtRaw == null ? null : new Date(Number(expiresAtRaw) * 1000).toISOString()
+    const reason = typeof body.deactivated_reason === 'string' ? body.deactivated_reason : ''
+    if (reason === 'expired' || (expiresAt && Date.parse(expiresAt) <= Date.now())) {
+      throw new PayvoraError('TOKEN_EXPIRED')
+    }
+    const used = body.deactivated_at != null || reason === 'consumed' || reason === 'resolved' || reason === 'revoked' || Boolean(body.used) || body.status === 'used' || body.status === 'consumed'
+    if (used) {
+      throw new PayvoraError('TOKEN_INVALID', { reason: 'used' })
+    }
+    const profileId = String(body.agent_details?.network_business_profile ?? body.business_profile ?? body.profile ?? '')
+    if (!profileId) {
+      throw new PayvoraError('TOKEN_INVALID', { reason: 'profile' })
+    }
     return { token, amountCap, currency, profileId, expiresAt, used: false }
   }
 
@@ -531,7 +549,7 @@ export class RealStripe implements StripePort {
       currency: input.currency,
       confirm: true,
       metadata: input.metadata,
-      payment_method_data: { type: 'card', shared_payment_granted_token: input.token },
+      payment_method_data: { shared_payment_granted_token: input.token },
     }, input.idempotencyKey)
     return { id: intent.id, status: mapIntentStatus(intent.status), amount: intent.amount, currency: intent.currency }
   }
@@ -615,15 +633,15 @@ export class RealStripe implements StripePort {
       default_payment_method: input.paymentMethodId,
       metadata: input.metadata,
       payment_behavior: input.offSession ? 'error_if_incomplete' : 'allow_incomplete',
-      expand: ['latest_invoice.payment_intent'],
+      expand: ['latest_invoice.confirmation_secret', 'latest_invoice.payments'],
     }
     if (input.offSession) body.off_session = true
     if (input.promotionCodeId) body.discounts = [{ promotion_code: input.promotionCodeId }]
     try {
       const subscription = await this.request('POST', '/subscriptions', body, input.idempotencyKey)
-      const intent = subscription.latest_invoice?.payment_intent
-      const intentStatus = typeof intent === 'object' ? intent?.status : undefined
-      const clientSecret = typeof intent === 'object' ? intent?.client_secret ?? null : null
+      const intent = paymentIntentFromInvoice(subscription.latest_invoice)
+      const intentStatus = intent?.status
+      const clientSecret = intent?.clientSecret ?? null
       if (subscription.status === 'incomplete' || intentStatus === 'requires_action') {
         return { status: 'requires_action' as const, subscriptionId: subscription.id as string, clientSecret }
       }
@@ -635,6 +653,23 @@ export class RealStripe implements StripePort {
       throw error
     }
   }
+}
+
+function paymentIntentFromInvoice(invoice: Record<string, any> | null | undefined): { id: string; status?: string; clientSecret?: string | null } | null {
+  if (!invoice || typeof invoice !== 'object') return null
+  const legacy = invoice.payment_intent
+  if (typeof legacy === 'string') return { id: legacy }
+  if (legacy && typeof legacy === 'object' && legacy.id) {
+    return { id: String(legacy.id), status: legacy.status, clientSecret: legacy.client_secret ?? null }
+  }
+  const secret = invoice.confirmation_secret?.client_secret ?? null
+  for (const row of invoice.payments?.data ?? []) {
+    const intent = row?.payment?.payment_intent
+    if (typeof intent === 'string') return { id: intent, clientSecret: secret }
+    if (intent?.id) return { id: String(intent.id), status: intent.status, clientSecret: intent.client_secret ?? secret }
+  }
+  if (secret) return { id: '', clientSecret: secret }
+  return null
 }
 
 function mapSetupIntent(intent: Record<string, any>) {
@@ -662,7 +697,7 @@ function mapInvoice(invoice: Record<string, any>): StripeInvoice {
     invoicePdf: invoice.invoice_pdf ?? null,
     periodStart: start,
     periodEnd: end,
-    paymentIntentId: typeof invoice.payment_intent === 'string' ? invoice.payment_intent : invoice.payment_intent?.id ?? null,
+    paymentIntentId: paymentIntentFromInvoice(invoice)?.id || null,
     chargeId: typeof invoice.charge === 'string' ? invoice.charge : invoice.charge?.id ?? null,
   }
 }
