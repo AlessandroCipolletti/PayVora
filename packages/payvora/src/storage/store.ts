@@ -1,6 +1,6 @@
-import { createId, nowIso } from '../ids.js'
-import { pruneBatch } from './sql.js'
+import { nowIso } from '../ids.js'
 import { runMigrations } from './migrations.js'
+import { audit, listAudit, beginWebhook, finishWebhook, failWebhook, getIdempotency, putIdempotency, webhookInboxStatus, pruneWebhookInbox, prunePublishedOutbox, pruneExpiredChallenges, pruneSettledReservations } from './repositories/ops.js'
 import { insertVoucherBatch, getVoucherBatch, updateVoucherBatch, insertVoucher, getVoucher, getVoucherByCode, listVouchers, updateVoucher, claimVoucherSlot, voucherBatchUsage, insertVoucherRedemption, getVoucherRedemption, getVoucherRedemptionForAccount, listVoucherRedemptions, listVoucherRedemptionsForCode, listDueVoucherRedemptions, updateVoucherRedemption } from './repositories/vouchers.js'
 import { insertTrial, updateTrial, getTrial, getTrialBySetupIntent, findOpenTrial, listTrialsNeedingReminder, listTrialsDueForCharge, insertTrialSignal, countTrialSignals } from './repositories/trials.js'
 import { insertOutbox, insertDomainEvent, listPendingOutbox, outboxCounts, claimOutbox, claimOutboxById, markOutboxPublished, failOutbox, resetOutbox, listDeadLetters, publishOutbox, insertJob, claimJob, updateJob, outboxStatus } from './repositories/outbox.js'
@@ -13,7 +13,6 @@ import { nextCatalogVersion, insertCatalog, getCatalog, updateCatalog, archiveOt
 import { upsertPlan, upsertPriceRow, getPlanBySlug, getPlan, listPlans, markPlanStripe, findPlanPriceByStripePriceId, listPrices, markPriceSynced, upsertPackage, getPackage, getPackageBySlug, listPackages, markPackageStripe, upsertOneTime, getOneTime, getOneTimeBySlug, listOneTime, markOneTimeStripe, upsertPackagePrice, listPackagePrices, markPackagePriceSynced, upsertOneTimeAmount, listOneTimeAmounts, markOneTimeAmountSynced, upsertPlanTopUp, listPlanTopUps, markPlanTopUpSynced, markPlanMeter, upsertPlanOveragePrice, listPlanOveragePrices, markPlanOverageSynced, setPlanActive, setPackageActive, setOneTimeActive, upsertAddon, getAddon, getAddonBySlug, findAddonByStripePriceId, listAddons, markAddonStripe } from './repositories/catalog.js'
 import type { SqlDriver } from './driver.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow } from './rows.js'
-import { page, mapAudit, clampLimit, decodeCursor, likeTerm } from './mappers.js'
 export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow }
 export { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAccount, mapCatalog, mapCatalogEntry, parseJson, parseRollover, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, parseMetadata, clampLimit, decodeCursor, encodeCursor, likeTerm, mapAddon, mapAccountAddon, mapCreditDrip, mapPurchase, parsePlanIds, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 // Compatibility surface. Callers keep using these methods; each one delegates to a repository.
@@ -238,57 +237,23 @@ export class PayvoraStore {
   }
 
   async audit(input: { accountId?: string | null; actorType?: string; action: string; payload?: Record<string, unknown> }): Promise<void> {
-    await this.db.run(
-      `INSERT INTO payvora_audit_logs (id, account_id, actor_type, action, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-      [createId('aud'), input.accountId ?? null, input.actorType ?? 'system', input.action, JSON.stringify(input.payload ?? {}), this.iso()],
-    )
+    return audit(this, input)
   }
 
   async listAudit(query: ListQuery = {}): Promise<Page<any>> {
-    const limit = clampLimit(query.limit)
-    const cursor = decodeCursor(query.cursor)
-    const q = likeTerm(query.q)
-    const rows = await this.db.all<any>(
-      `SELECT * FROM payvora_audit_logs
-       WHERE (? IS NULL OR account_id = ?)
-         AND (? IS NULL OR action LIKE ? OR COALESCE(account_id, '') LIKE ?)
-         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
-       ORDER BY created_at DESC, id DESC
-       LIMIT ?`,
-      [
-        query.accountId ?? null,
-        query.accountId ?? null,
-        q,
-        q,
-        q,
-        cursor?.createdAt ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.id ?? null,
-        limit + 1,
-      ],
-    )
-    return page(rows, limit, mapAudit, (row) => row.id)
+    return listAudit(this, query)
   }
 
   async beginWebhook(eventId: string, eventType: string, payload: unknown): Promise<boolean> {
-    const existing = await this.db.get<{ status?: string | null; handled_at?: string | null }>('SELECT status, handled_at FROM payvora_webhook_inbox WHERE event_id=?', [eventId])
-    if (existing) {
-      const status = existing.status || (existing.handled_at ? 'handled' : 'received')
-      if (status === 'handled') return false
-      await this.db.run('UPDATE payvora_webhook_inbox SET status=?, error_message=NULL, event_type=?, payload_json=? WHERE event_id=?', ['received', eventType, JSON.stringify(payload), eventId])
-      return true
-    }
-    await this.db.run('INSERT INTO payvora_webhook_inbox (event_id, event_type, payload_json, received_at, status) VALUES (?, ?, ?, ?, ?)', [eventId, eventType, JSON.stringify(payload), this.iso(), 'received'])
-    return true
+    return beginWebhook(this, eventId, eventType, payload)
   }
 
   async finishWebhook(eventId: string): Promise<void> {
-    await this.db.run('UPDATE payvora_webhook_inbox SET handled_at=?, status=? WHERE event_id=?', [this.iso(), 'handled', eventId])
+    return finishWebhook(this, eventId)
   }
 
   async failWebhook(eventId: string, message: string): Promise<void> {
-    await this.db.run('UPDATE payvora_webhook_inbox SET status=?, error_message=? WHERE event_id=?', ['failed', message.slice(0, 500), eventId])
+    return failWebhook(this, eventId, message)
   }
 
   async upsertDiscount(input: any): Promise<any> {
@@ -336,16 +301,11 @@ export class PayvoraStore {
   }
 
   async getIdempotency(scope: string, key: string): Promise<any | null> {
-    const row = await this.db.get<any>('SELECT * FROM payvora_idempotency WHERE scope=? AND key=?', [scope, key])
-    if (!row) return null
-    return { digest: row.request_digest, status: Number(row.status), response: JSON.parse(row.response_json) }
+    return getIdempotency(this, scope, key)
   }
 
   async putIdempotency(scope: string, key: string, digest: string, status: number, response: unknown): Promise<void> {
-    await this.db.run(
-      'INSERT INTO payvora_idempotency (scope, key, request_digest, response_json, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      [scope, key, digest, JSON.stringify(response), status, this.iso()],
-    )
+    return putIdempotency(this, scope, key, digest, status, response)
   }
 
   async upsertService(input: { id: string; version: string; description: string; inputSchema: unknown; pricing: unknown; fulfillmentMode: string }): Promise<void> {
@@ -865,8 +825,7 @@ export class PayvoraStore {
   }
 
   async webhookInboxStatus(eventId: string): Promise<string | null> {
-    const row = await this.db.get<{ status: string | null }>('SELECT status FROM payvora_webhook_inbox WHERE event_id=?', [eventId])
-    return row?.status ?? null
+    return webhookInboxStatus(this, eventId)
   }
 
   async outboxStatus(id: string): Promise<string | null> {
@@ -874,47 +833,19 @@ export class PayvoraStore {
   }
 
   async pruneWebhookInbox(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
-    return pruneBatch(this.db, 
-      `SELECT COUNT(*) AS total FROM payvora_webhook_inbox WHERE status='handled' AND handled_at IS NOT NULL AND handled_at <= ?`,
-      [cutoffIso],
-      `DELETE FROM payvora_webhook_inbox WHERE event_id IN (SELECT event_id FROM (SELECT event_id FROM payvora_webhook_inbox WHERE status='handled' AND handled_at IS NOT NULL AND handled_at <= ? LIMIT ?) AS payvora_prune_batch)`,
-      [cutoffIso],
-      batchSize,
-      dryRun,
-    )
+    return pruneWebhookInbox(this, cutoffIso, batchSize, dryRun)
   }
 
   async prunePublishedOutbox(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
-    return pruneBatch(this.db, 
-      `SELECT COUNT(*) AS total FROM payvora_outbox WHERE status='published' AND published_at IS NOT NULL AND published_at <= ?`,
-      [cutoffIso],
-      `DELETE FROM payvora_outbox WHERE id IN (SELECT id FROM (SELECT id FROM payvora_outbox WHERE status='published' AND published_at IS NOT NULL AND published_at <= ? LIMIT ?) AS payvora_prune_batch)`,
-      [cutoffIso],
-      batchSize,
-      dryRun,
-    )
+    return prunePublishedOutbox(this, cutoffIso, batchSize, dryRun)
   }
 
   async pruneExpiredChallenges(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
-    return pruneBatch(this.db, 
-      `SELECT COUNT(*) AS total FROM payvora_challenges WHERE expires_at <= ?`,
-      [cutoffIso],
-      `DELETE FROM payvora_challenges WHERE id IN (SELECT id FROM (SELECT id FROM payvora_challenges WHERE expires_at <= ? LIMIT ?) AS payvora_prune_batch)`,
-      [cutoffIso],
-      batchSize,
-      dryRun,
-    )
+    return pruneExpiredChallenges(this, cutoffIso, batchSize, dryRun)
   }
 
   async pruneSettledReservations(cutoffIso: string, batchSize: number, dryRun: boolean): Promise<number> {
-    return pruneBatch(this.db, 
-      `SELECT COUNT(*) AS total FROM payvora_credit_reservations WHERE status IN ('captured', 'released', 'expired') AND settled_at IS NOT NULL AND settled_at <= ?`,
-      [cutoffIso],
-      `DELETE FROM payvora_credit_reservations WHERE id IN (SELECT id FROM (SELECT id FROM payvora_credit_reservations WHERE status IN ('captured', 'released', 'expired') AND settled_at IS NOT NULL AND settled_at <= ? LIMIT ?) AS payvora_prune_batch)`,
-      [cutoffIso],
-      batchSize,
-      dryRun,
-    )
+    return pruneSettledReservations(this, cutoffIso, batchSize, dryRun)
   }
 
   async removeAccountAddons(accountId: string): Promise<void> {
