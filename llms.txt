@@ -1,6 +1,6 @@
 # Payvora
 
-Navigation index for coding agents. This is not a capability claim. Trust `docs/agents/capabilities.json` and `packages/payvora/test/payvora.test.ts`.
+Navigation index for coding agents. This is not a capability claim. Trust `docs/agents/capabilities.json`. Coverage lives in `packages/payvora/test/*.test.ts`.
 
 - [README](README.md)
 - [Install](docs/agents/install.md)
@@ -32,7 +32,27 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Adapter contracts](docs/reference/adapter-contracts.md)
 - Catalog prices are per currency. `payvora catalog seed --starter` creates a placeholder plan, credit package, one-time price, and example service. The host stores those Payvora ids on its own products.
 - [Guest orders](docs/guides/guest-orders.md)
-- [Credits](docs/guides/credits.md)
+- [Credits](docs/guides/credits.md) — lots, rollover, spending limits, reservations, and debt.
+- [Vouchers](docs/guides/vouchers.md)
+- [Trials](docs/guides/trials.md)
+- [Metered overage](docs/guides/metered-overage.md)
+- [Private plans and contracts](docs/guides/private-plans-and-contracts.md)
+- [Versioned catalogs](docs/guides/versioned-catalogs.md)
+- [Refunds and tax IDs](docs/guides/refunds-and-tax-ids.md) — refunds, disputes, invoices, and tax IDs.
+- [Subscription lifecycle](docs/guides/subscription-lifecycle.md)
+- [Discounts and portal](docs/guides/discounts-portal.md)
+- [Webhooks](docs/guides/webhooks.md)
+- [Storage and migrations](docs/guides/storage-and-migrations.md)
+- [Worker and reconciliation](docs/guides/worker-and-reconciliation.md)
+- [Express and Nest](docs/guides/express-nest.md)
+- [Next.js](docs/guides/next-app-router.md)
+- [Existing application](docs/guides/existing-application.md)
+- [Paid API](docs/recipes/paid-api.md)
+- [Buyer HTTP](docs/recipes/buyer-http.md)
+- [MCP checkout](docs/recipes/mcp-checkout.md)
+- [Nest recipe](docs/recipes/nestjs.md)
+- [Next recipe](docs/recipes/next-app-router.md)
+- [Node SQLite](docs/recipes/node-sqlite.md)
 - [Machine payments](docs/guides/mpp.md)
 - [Shared payment tokens](docs/guides/direct-spt.md)
 - [Recipes](docs/recipes/owner-billing.md)
@@ -42,6 +62,6 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Security](SECURITY.md)
 - [Agents working on this repo](AGENTS.md)
 
-Payvora is appropriate for Stripe plans, credit balances, one-time Checkout, and agent-payable fiat orders. It is not a crypto processor, a marketplace, or a hosted billing SaaS. It does not depend on Filevora. A host may install both.
+Payvora is appropriate for Stripe plans, credit balances, one-time Checkout, and agent-payable fiat orders. Credit features cover lots, rollover, spending limits, reservations, debt, and vouchers. Billing features cover trials, metered overage, private plans and contracts, versioned catalogs, refunds, disputes, invoices, tax IDs, and the subscription lifecycle. It is not a crypto processor, a marketplace, or a hosted billing SaaS. It does not depend on Filevora. A host may install both.
 
 The merchant HTTP API (`GET /llms.txt` on a deployed app) describes that merchant's paid services. This file describes the SDK.

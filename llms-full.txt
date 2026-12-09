@@ -38,6 +38,13 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 - docs/guides/checkout.md
 - docs/guides/guest-orders.md
 - docs/guides/credits.md
+- docs/guides/vouchers.md
+- docs/guides/trials.md
+- docs/guides/metered-overage.md
+- docs/guides/private-plans-and-contracts.md
+- docs/guides/versioned-catalogs.md
+- docs/guides/refunds-and-tax-ids.md
+- docs/guides/subscription-lifecycle.md
 - docs/guides/mpp.md
 - docs/guides/direct-spt.md
 - docs/guides/discounts-portal.md
@@ -66,3 +73,5 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 - docs/recipes/next-app-router.md
 
 Payvora and Filevora are independent. A host may run both. Payvora does not import Filevora.
+
+Both indexes cover the same features: lots, rollover, spending limits, reservations, debt, vouchers, trials, metered overage, private plans and contracts, versioned catalogs, refunds, disputes, invoices, tax IDs, and the subscription lifecycle. Checkout and subscriptions send Stripe Automatic Tax only when `stripe.automaticTax` is true, with `automaticTaxFallback` as the retry. Guest quote tax stays zero.

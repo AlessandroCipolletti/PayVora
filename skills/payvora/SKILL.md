@@ -16,6 +16,45 @@ description: Integrate payvora for Stripe plans, credits, Checkout, or agent-pay
 9. Run `payvora worker run --register <module>` for async fulfillment. Without `--register` the worker does not claim jobs.
 10. Report human steps that remain: Stripe account, webhook endpoint, replacing starter amounts, and `PAYVORA_LIVE_AUTHORIZED` for production.
 
+## Which feature for which need
+
+| Need | Use | Opt-in |
+| --- | --- | --- |
+| Spend included credits | `credits.tryDebit` | On by default |
+| Carry unused plan credits | Plan `rolloverPolicy` | Set the policy on the plan or catalog entry |
+| Cap spend per day, week, or month | `accounts.setSpendingLimit` | Set a limit on the account |
+| Hold credits for a job | `credits.reserve`, then `capture` or `release` | On by default |
+| Allow a shortfall after a clawback | `allowNegativeCreditBalance` and `blockDebitWhenInDebt` | Both stay off until the host sets them |
+| Release an annual grant monthly | `annualCreditReleaseMode: monthly_drip` | Set it on the plan or catalog entry |
+| Scale grants with seats | `creditsScaleWithSeats` | Set it on the plan |
+| Prepaid codes | `admin.vouchers.createBatch` and `vouchers.redeem` | Create a batch |
+| Card-required trial | `trials.createSetupIntent` and `trials.start` | Call those methods |
+| Bill usage above the included credits | Metered overage price and `overageEnabled` | Sync the overage price, then enable it on the account |
+| Hide a plan from the public catalog | `visibility: 'private'` | Set it on the plan or add-on |
+| Negotiated or comped access | `createCustomContract` or `assignManualPlan` | Admin call |
+| Freeze prices for a cohort | `catalogs.createDraft` and `publish` | Publish a catalog |
+| Refund a charge or store a tax ID | `admin.refund`, `orders.requestRefund`, `accounts.addTaxId` | Checkout and subscriptions send Stripe Automatic Tax only when `stripe.automaticTax` is true, with `automaticTaxFallback` as the retry. Guest quote tax stays zero |
+| Change, pause, or cancel a subscription | `subscriptions.change`, `pause`, `resume`, `cancel` | On by default for an active subscription |
+| Delete old inbox and outbox rows | `maintenance.prune` | The worker prunes only when `retention.autoPruneInWorker` is true |
+| Live charges | `PAYVORA_LIVE_AUTHORIZED=true` plus live mode | Stays off until that flag is set |
+| Agent Checkout or a shared payment token | `channels` includes `checkout`, `spt`, or `mpp` | MPP also needs a business profile |
+
+Stop and tell the user when the request needs any of these:
+
+- A Payvora-hosted account, cloud, or control plane
+- Crypto, stablecoin, or a payer wallet
+- Marketplace Connect payouts
+- Checkout and subscriptions send Stripe Automatic Tax only when `stripe.automaticTax` is true, with `automaticTaxFallback` as the retry. Guest quote tax stays zero. Payvora is not a tax product
+- A claim that live Stripe or live MPP was tested. `liveStripeNetwork` is `unsupported`
+- Publishing `payvora`. That is a maintainer action
+- Importing Filevora from Payvora, or adding a Filevora dependency to this package
+- A Nest or Next npm subpath
+- Putting a card number, shared payment token, or Payment credential in MCP arguments
+- Enabling live Checkout, SPT, or MPP while `PAYVORA_LIVE_AUTHORIZED` is unset
+- Advertising SPT or MPP as live when the channel or business profile is missing
+
+Guest cancel of an unpaid order is supported. A processing payment cannot be canceled. Do not migrate on import. Do not seed the starter catalog on migrate. The same list is in [Stop conditions](references/stop-conditions.md).
+
 ## References
 
 - [Guest vs account](references/guest-vs-account.md)

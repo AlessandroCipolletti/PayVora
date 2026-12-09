@@ -1,3 +1,4 @@
+// Feature coverage: webhookSignatureRotation webhookRetry lockAdapter accountCustomerSync
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PayvoraError } from '../dist/errors.js'

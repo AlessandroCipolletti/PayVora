@@ -10,10 +10,19 @@
 | `INVALID_AMOUNT` | 422 | no | Amount is not a positive safe integer |
 | `INVALID_INPUT` | 422 | no | Validation failed |
 | `PLAN_NOT_FOUND` | 404 | no | Plan id or slug is missing |
+| `CATALOG_NOT_FOUND` | 404 | no | Catalog id is missing |
+| `VOUCHER_NOT_FOUND` | 404 | no | Voucher code or batch is missing |
+| `VOUCHER_EXPIRED` | 422 | no | Voucher expiry has passed |
+| `VOUCHER_DISABLED` | 422 | no | Voucher is disabled |
+| `VOUCHER_REVOKED` | 422 | no | Voucher was revoked |
+| `VOUCHER_EXHAUSTED` | 422 | no | Voucher has no redemptions left |
+| `VOUCHER_RECIPIENT_MISMATCH` | 403 | no | Voucher recipient does not match |
+| `VOUCHER_ALREADY_REDEEMED` | 409 | no | This account already redeemed that batch |
 | `ADDON_NOT_FOUND` | 404 | no | Add-on id or slug is missing |
 | `PRICE_NOT_FOUND` | 404 | no | Price is missing or not synced |
 | `PACKAGE_NOT_FOUND` | 404 | no | Credit package is missing |
 | `ACCOUNT_NOT_FOUND` | 404 | no | No billing account for that `accountId` |
+| `ACCOUNT_BLOCKED` | 403 | no | Billing account is blocked |
 | `ACCOUNT_REQUIRED` | 401 | no | Plans and credit packages need an account |
 | `GUEST_NOT_ALLOWED` | 403 | no | A guest cannot buy this product |
 | `PURCHASE_KIND_INVALID` | 422 | no | Purchase kind is not one Payvora accepts |
@@ -22,6 +31,7 @@
 | `STRIPE_ERROR` | 502 | yes | The Stripe port failed |
 | `LIVE_MODE_NOT_AUTHORIZED` | 403 | no | Live mode needs `PAYVORA_LIVE_AUTHORIZED=true` |
 | `INSUFFICIENT_CREDITS` | 402 | no | Balance is too low |
+| `SPENDING_LIMIT_REACHED` | 403 | no | The account spending limit has been reached |
 | `CREDIT_DEBT_OUTSTANDING` | 402 | no | The account owes credits and cannot spend |
 | `RESERVATION_NOT_FOUND` | 404 | no | Credit reservation id is missing |
 | `RESERVATION_SETTLED` | 409 | no | Credit reservation is already captured, released, or expired |
@@ -38,6 +48,13 @@
 | `DISCOUNT_ALREADY_USED` | 409 | no | Code was already redeemed |
 | `DISCOUNT_CODE_NOT_APPLICABLE` | 409 | no | Code does not apply to this purchase |
 | `INVALID_SUBSCRIPTION_CHANGE` | 409 | no | Upgrade or downgrade does not match plan order |
+| `SUBSCRIPTION_PAST_DUE` | 409 | no | Credits cannot be spent while the subscription is past due |
+| `SUBSCRIPTION_PAUSED` | 409 | no | Credits cannot be spent while the subscription is paused |
+| `PAUSE_NOT_ALLOWED` | 409 | no | A pause is not available for this subscription yet |
+| `SAVE_OFFER_COOLDOWN` | 409 | no | A save offer was already granted during the cooldown |
+| `CURRENCY_MISMATCH` | 409 | no | The discount currency does not match the charge |
+| `TRIAL_NOT_ALLOWED` | 403 | no | This card cannot start a trial |
+| `CARD_DECLINED` | 402 | no | The card was declined |
 | `NO_SCHEDULED_DOWNGRADE` | 409 | no | Nothing is scheduled |
 | `ADMIN_REQUIRED` | 403 | no | `isAdmin` is required |
 | `NOT_OWNER` | 403 | no | Caller is not the billing owner |

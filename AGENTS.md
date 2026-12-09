@@ -20,10 +20,10 @@ node packages/payvora/bin/payvora.js --help
 ## Layout
 
 - `packages/payvora` is the only package. Public imports are `payvora/server`, `payvora/http`, `payvora/stripe`, `payvora/types`, `payvora/testing`, `payvora/manifest`, `payvora/buyer`, and `payvora/mcp`.
-- Host metadata lives in the host database. `payvora migrate` creates `payvora_*` tables. Supported URLs: `sqlite:`, `postgres:`/`postgresql:` (optional `pg`), `mysql:`/`mariadb:` (optional `mysql2`). `payvora migrate status` reports the applied version against the required schema (currently 5). Do not migrate on import. `autoMigrate` defaults to false.
+- Host metadata lives in the host database. `payvora migrate` creates `payvora_*` tables. Supported URLs: `sqlite:`, `postgres:`/`postgresql:` (optional `pg`), `mysql:`/`mariadb:` (optional `mysql2`). `payvora migrate status` reports the applied version against the required schema. Do not migrate on import. `autoMigrate` defaults to false. SQLite prefers optional `better-sqlite3`, falls back to `node:sqlite` with a doctor warning, and uses WAL for file databases.
 - `accountId` is the host's billing subject. Payvora does not invent users. HTTP owner routes trust the host `authenticate` callback.
 - Server secrets stay out of `payvora/buyer` and MCP tool arguments. Do not put shared payment tokens in tool descriptions.
-- Do not claim a feature `tested` in `docs/agents/capabilities.json` unless `packages/payvora/test/payvora.test.ts` covers it. Keep `packages/payvora/capabilities.json` identical.
+- Do not claim a feature `tested` in `docs/agents/capabilities.json` unless a file in `packages/payvora/test/*.test.ts` covers it. Keep `packages/payvora/capabilities.json` identical.
 - Architecture choices live in `adr/`. Change a decision with a new ADR.
 
 ## Safety
@@ -33,6 +33,6 @@ node packages/payvora/bin/payvora.js --help
 - Do not enable MPP or SPT in discovery as live just because the SDK can speak the protocol. `enabledLive` requires live mode, the channel, a business profile where required, and live authorization.
 - Publishing is a maintainer action. Agents must not run a publish.
 
-## Milestones in this tree
+## Milestones
 
-Phase 1 catalog, credits, Checkout, and webhooks. Phase 2 discounts, portal, and subscription changes. Phase 3 guest quotes and orders. Phase 4 SPT and MPP. Phase 5 CLI, MCP, buyer client, recipes, and docs. Host recipes add Nest and Next examples, ops guides, `payvora worker run --register`, and `payvora init --recipe nest|next|node`. The docs gate adds the quickstart, concepts, compatibility, the decision tree, the reference set, and the skill. That completes the library for a host to integrate. `liveStripeNetwork` stays `unsupported`. Publishing is still a maintainer action. Do not depend on Filevora. A host may install both. Payvora does not publish framework packages.
+Shipped behavior is listed in [CHANGELOG.md](CHANGELOG.md). `liveStripeNetwork` stays `unsupported`. Publishing is still a maintainer action. Do not depend on Filevora. A host may install both. Payvora does not publish framework packages.

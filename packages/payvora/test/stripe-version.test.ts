@@ -1,3 +1,4 @@
+// Feature coverage: stripeHttpClient
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { configValidateCommand } from '../dist/cli/commands.js'

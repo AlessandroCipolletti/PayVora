@@ -7,14 +7,15 @@
 | SQLite | `sqlite:` via optional `better-sqlite3`. `node:sqlite` is the fallback, and doctor warns when it is in use. File databases use WAL |
 | Postgres | `postgres:` or `postgresql:` with optional `pg` |
 | MySQL / MariaDB | `mysql:` or `mariadb:` with optional `mysql2` |
-| Schema | Version 5. `payvora migrate` applies it. Import does not. `autoMigrate` defaults to false |
+| Schema | `payvora migrate status` reports the applied version against the required schema. Import does not migrate. `autoMigrate` defaults to false |
+| Stripe API | Every request sends `Stripe-Version: 2026-11-18.endive`. `stripe.apiVersion` or `PAYVORA_STRIPE_API_VERSION` can replace it. Create the webhook endpoint at that version |
 | Stripe modes | `fake` (tests and local), `test` (`sk_test_`), `live` |
 | Live charges | Refused until `PAYVORA_LIVE_AUTHORIZED=true` |
 | Channels | `checkout` by default. `spt` and `mpp` are opt-in. MPP needs a business profile id |
 | Filevora | Not a dependency. A host may install both. Table prefixes differ |
 | Hosted control plane | Unsupported |
 | Live Stripe network claim | Unsupported. Tests use FakeStripe and a mocked Stripe HTTP client |
-| Tax | Not calculated |
+| Tax | Checkout and subscriptions send Stripe Automatic Tax only when `stripe.automaticTax` is true, with `automaticTaxFallback` as the retry. Guest quote tax stays zero |
 
 Public imports: `payvora/server`, `payvora/http`, `payvora/stripe`, `payvora/types`, `payvora/testing`, `payvora/manifest`, `payvora/buyer`, `payvora/mcp`.
 

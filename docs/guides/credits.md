@@ -4,7 +4,11 @@
 
 When a plan sets `creditsScaleWithSeats`, those grants multiply by the seat count. Add-on credits are added at checkout and at each renewal. Raising the seat count grants only the extra credits. Lowering it does not take credits back.
 
-`tryDebit` decreases `creditsBalance` and writes `payvora_credit_ledger`. The same idempotency key returns the original result and does not debit twice. Insufficient balance throws `INSUFFICIENT_CREDITS`.
+`tryDebit` decreases the available balance and writes a ledger row. Credits live in lots. A debit spends rollover, then plan, promo, trial, and top-up. The same idempotency key returns the original result and does not debit twice. Insufficient balance throws `INSUFFICIENT_CREDITS`.
+
+A plan `rolloverPolicy` decides whether unused plan credits carry into the next renewal, upgrade, downgrade, early renewal, or monthly drip. `expireDueLots` closes lots whose expiry has passed.
+
+`accounts.setSpendingLimit` caps debits and new holds for a UTC day, week, or month. `getSpendingLimitUsage` reports what has already been used. Crossing the cap throws `SPENDING_LIMIT_REACHED`. Active reservations count toward the cap.
 
 `credits.reserve` holds an integer amount for a job. `capture` settles the actual cost, and `release` returns the hold. A hold past its time limit is returned by `expireDueReservations`, the worker, and `reconcile --apply`. The balance reports how many credits are still reserved. Active holds count toward the spending limit.
 

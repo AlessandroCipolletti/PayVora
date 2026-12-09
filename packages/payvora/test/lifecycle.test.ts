@@ -1,3 +1,4 @@
+// Feature coverage: directSubscriptionCancel subscriptionPause subscriptionProration inlineThreeDSecure billingPortalConfiguration saveOffer pastDueDunning
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createPayvoraHandler } from '../dist/http/index.js'

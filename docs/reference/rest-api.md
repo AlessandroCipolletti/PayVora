@@ -34,6 +34,8 @@ Auth:
 | POST | `/v1/orders/{orderId}/refund-request` | order |
 | POST | `/v1/orders/{orderId}/cancel` | order |
 | GET | `/v1/accounts/{accountId}` | owner |
+| PATCH | `/v1/accounts/{accountId}/customer` | owner |
+| POST | `/v1/accounts/{accountId}/transfer-ownership` | owner |
 | PATCH | `/v1/accounts/{accountId}/settings` | owner |
 | POST | `/v1/checkout/subscription` | owner |
 | POST | `/v1/trials/setup-intent` | owner |

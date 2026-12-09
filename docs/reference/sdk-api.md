@@ -60,3 +60,11 @@ import { createPayvoraHandler } from 'payvora/http'
 `events.on(type | '*', handler)` and `events.off` register post-commit listeners. `outbox.processBatch`, `outbox.listDeadLetters`, and `outbox.replay` deliver the durable outbox. See [Events](events.md).
 
 Buyer and MCP are separate entrypoints. See [Buyer](../agents/buyer.md) and [MCP](../agents/mcp.md).
+
+`catalog.listAddons`, `syncAddon`, and `upsertAddon` manage recurring add-ons. `accounts.updateCustomer` updates the Stripe customer. `accounts.transferOwnership` replaces that customer. `accounts.expireDueManualPlans` ends manual grants past their expiry. `credits.rollPlanLots` applies the rollover policy. `trials.completeFromSubscription`, `noteSetupFailed`, and `noteTrialEnding` record Stripe trial outcomes. `catalogs.termsFor`, `metadataFor`, and `perPeriodCredits` read a published catalog entry.
+
+`recordEvent` writes one domain event. `withEvents` runs a function and flushes the events it records. `readyPromise` resolves after open. `doctor` reports schema, driver, and Stripe version checks. `redactedConfig` returns the config without secrets. `Payvora.fromEnv` builds a client from `PAYVORA_*`.
+
+Public functions and classes: `createPayvora`, `defineService`, `seedStarterCatalog`, `inspectProject`, `planIntegration`, `validateIntegration`, `getDiagnostics`, `configFromEnv`, `createPayvoraHandler`, `createBuyer`, `createMcpServer`, `serveMcp`, `createTestPayvora`, `readManifest`, `FakeStripe`, `RealStripe`, `parseStripeEvent`, `signStripeHeader`, `verifyStripeSignature`. `STRIPE_API_VERSION` is `2026-11-18.endive`. `HTTP_ROUTES` lists the handler paths. `REQUIRED_SCHEMA_VERSION` is the schema `payvora migrate status` compares.
+
+`createBuyer` returns `listServices`, `getService`, `getResult`, `requestRefund`, `paymentCapabilities`, `quote`, `listPlans`, `listCreditPackages`, `listOneTimePrices`, `cancel`, `receipt`, `getAccount`, `payCreditPackage`, `paySubscription`, `createOrder`, `getOrder`, `payCheckout`, `paySpt`, and `payMpp`.

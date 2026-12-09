@@ -9,8 +9,8 @@ payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconc
 | Command | What it does |
 | --- | --- |
 | `info --json` | Package name and manifest version |
-| `doctor --json` | Schema, Stripe mode, pinned API version, and channel checks. Exit 1 when not ok |
-| `migrate` | Apply `payvora_*` tables through schema 20 |
+| `doctor --json` | Schema, Stripe mode, pinned API version, SQLite driver, and channel checks. `node:sqlite` warns. Exit 1 when not ok |
+| `migrate` | Apply `payvora_*` tables through the required schema |
 | `migrate status` | Applied version against the required version |
 | `migrate plan` | Whether apply is needed |
 | `inspect --json` | Package manager, framework, Payvora, Filevora, database URL presence. No secret values |
@@ -36,3 +36,5 @@ payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconc
 `worker run` without `--register` exits with `INVALID_INPUT` and does not claim jobs. The module default-exports `async function register(payvora)` or exports `registerServices`. Use a `.js` or `.mjs` file for the published `payvora` binary.
 
 `buy pack` and `buy plan` send the host account bearer with `--account-token`. The host maps that bearer to `accountId`. Those actions do not create a Payvora user.
+
+The capability manifest names these commands exactly: `init --json`, `catalog set-price`, `worker run --once --register <module>`, and `init --recipe nest|next|node`.

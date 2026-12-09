@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Documentation
+
+The README, compatibility page, and AGENTS.md point at `payvora migrate status` for the required schema. Checkout and subscriptions send Stripe Automatic Tax only when `stripe.automaticTax` is true, with `automaticTaxFallback` as the retry. Guest quote tax stays zero. Guides cover lots, rollover, spending limits, reservations, debt, vouchers, trials, metered overage, private plans and contracts, versioned catalogs, refunds, tax IDs, and the subscription lifecycle. Reference pages name the public SDK methods, HTTP routes, CLI commands, domain events, and error codes.
+
 ### Stripe API version
 
 Every Stripe request sends `Stripe-Version: 2026-11-18.endive`. `stripe.apiVersion` or `PAYVORA_STRIPE_API_VERSION` can replace it with another `YYYY-MM-DD.lettername` value. Empty and preview versions fail config validation. A webhook rendered with a different `api_version` is still handled. `payvora doctor` warns when a stored event differs, and the webhook endpoint should be created at the pinned version. Resetting a subscription billing cycle sends `billing_cycle_anchor[type]=now`.
