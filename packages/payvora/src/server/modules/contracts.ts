@@ -1,6 +1,7 @@
 import { effectiveTaxBehavior, effectiveTaxCode } from '../../config.js'
 import { PayvoraError } from '../../errors.js'
 import type { ModuleHost } from './host.js'
+import { taxedCheckout, taxedSendInvoice } from './tax-charge.js'
 
 type Interval = 'day' | 'week' | 'month' | 'year'
 
@@ -138,7 +139,7 @@ export async function createCustomContract(host: ModuleHost, input: CustomContra
   let stripeSubscriptionId: string | null = null
   if (input.collectionMethod === 'checkout') {
     if (!input.successUrl || !input.cancelUrl) throw new PayvoraError('INVALID_INPUT', { field: 'successUrl' })
-    const session = await stripe.createCheckoutSession({
+    const session = await taxedCheckout(host, {
       mode: 'subscription',
       customerId,
       priceId: price.id,
@@ -153,7 +154,7 @@ export async function createCustomContract(host: ModuleHost, input: CustomContra
     url = session.url
     await store.updateCustomContract(contractId, { planId: plan.id, stripeProductId: product.id, stripePriceId: price.id, stripeMeteredPriceId: meteredPriceId ?? null, checkoutUrl: url, taxBehavior: input.taxBehavior ?? null })
   } else {
-    const created = await stripe.createSendInvoiceSubscription({
+    const created = await taxedSendInvoice(host, {
       customerId,
       priceId: price.id,
       meteredPriceId,
@@ -162,6 +163,10 @@ export async function createCustomContract(host: ModuleHost, input: CustomContra
       cancelAt,
       metadata,
       sendInvoiceEmail: Boolean(input.sendInvoiceEmail),
+      accountId: account.accountId,
+      path: 'send_invoice',
+      amountMinor: input.unitAmountMinor,
+      idempotencyKey: `contract:${contractId}`,
     })
     url = created.hostedInvoiceUrl
     stripeInvoiceId = created.invoiceId

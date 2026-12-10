@@ -1,4 +1,5 @@
 import type { ModuleHost } from './modules/host.js'
+import { recordChargedUntaxed } from './modules/tax-charge.js'
 import { disputeBlocksRefund } from './modules/helpers.js'
 import { applyClawback, releaseSubscriptionCredits, resetUnbilledMeter } from './modules/credits.js'
 import { clawbackMode, rememberedSourceIds } from './modules/money.js'
@@ -7,6 +8,21 @@ import { PayvoraError } from '../errors.js'
 import { type AccountRow } from '../storage/store.js'
 import type { StripeSubscription } from '../stripe/types.js'
 import { subscriptionPeriodEndUnix } from './modules/period.js'
+
+function chargedUntaxedMetadata(code: unknown): { untaxedCode?: string } {
+  if (typeof code !== 'string' || code.length === 0) {
+    return {}
+  }
+  return { untaxedCode: code }
+}
+
+function checkoutDiscountCents(session: { total_details?: { amount_discount?: number | null } | null }): number {
+  const discount = session.total_details?.amount_discount
+  if (discount == null) {
+    return 0
+  }
+  return Math.max(0, Number(discount))
+}
 
 const CONTRACT_ACCOUNT_RESET: Partial<AccountRow> = {
   cancelAtPeriodEnd: false,
@@ -242,7 +258,7 @@ export async function activateSubscription(host: ModuleHost, session: Record<str
     if (subscriptionStatus === 'trialing') {
       await host.recordEvent({ type: 'trial.started', accountId, correlationId: String(session.id), data: { planId: plan.id, endsAt: periodEnd } })
     }
-    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription ?? session.payment_intent, planId: plan.id, channel: session.metadata.channel || 'checkout', metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, planId: plan.id, grantKey: `checkout:${session.id}` } })
+    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription ?? session.payment_intent, planId: plan.id, channel: session.metadata.channel || 'checkout', metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: checkoutDiscountCents(session), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, planId: plan.id, grantKey: `checkout:${session.id}`, ...chargedUntaxedMetadata(session.metadata.untaxedCode) } })
   }))
   await host.cancelReplacedSubscription(previousSubscriptionId, session.subscription)
   await host.recordRedemption(session, 'subscription_initial')
@@ -269,7 +285,7 @@ export async function grantPackage(host: ModuleHost, session: Record<string, any
     return
   }
   await host.credits.grant({ accountId: account.accountId, amount: pack.creditsAmount, reason: 'credit_package', idempotencyKey: `pack:${session.id}`, kind: 'grant' })
-  await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: Number(session.amount_total ?? pack.amountCents), currency: session.currency ?? pack.currency, providerObjectId: session.payment_intent, packageId: pack.id, channel: session.metadata.channel || 'checkout', metadata: { packageId: pack.id, discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)), grantKey: `pack:${session.id}` } })
+  await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: Number(session.amount_total ?? pack.amountCents), currency: session.currency ?? pack.currency, providerObjectId: session.payment_intent, packageId: pack.id, channel: session.metadata.channel || 'checkout', metadata: { packageId: pack.id, discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: checkoutDiscountCents(session), grantKey: `pack:${session.id}`, ...chargedUntaxedMetadata(session.metadata.untaxedCode) } })
   await store.audit({ accountId: account.accountId, action: 'credit_package_purchased', payload: { sessionId: session.id, packageId: pack.id } })
   await host.recordRedemption(session, 'credit_package')
 }
@@ -284,7 +300,7 @@ export async function grantOneTime(host: ModuleHost, session: Record<string, any
   if (credits > 0 && session.metadata.accountId) {
     await host.credits.grant({ accountId: session.metadata.accountId, amount: credits, reason: 'one_time_price', idempotencyKey: `once:${session.id}`, kind: 'grant' })
   }
-  await store.insertPayment({ accountId: session.metadata.accountId, type: 'one_time', amountCents: Number(session.amount_total ?? price.amountCents), currency: session.currency ?? price.currency, providerObjectId: session.payment_intent, oneTimePriceId: price.id, channel: 'checkout', metadata: { priceId: price.id, grantKey: `once:${session.id}` } })
+  await store.insertPayment({ accountId: session.metadata.accountId, type: 'one_time', amountCents: Number(session.amount_total ?? price.amountCents), currency: session.currency ?? price.currency, providerObjectId: session.payment_intent, oneTimePriceId: price.id, channel: 'checkout', metadata: { priceId: price.id, grantKey: `once:${session.id}`, ...chargedUntaxedMetadata(session.metadata.untaxedCode) } })
   await host.recordRedemption(session, 'one_time')
 }
 
@@ -300,7 +316,7 @@ export async function recordRedemption(host: ModuleHost, session: Record<string,
       context,
       sessionId: session.id,
       subtotalCents: Number(session.amount_subtotal ?? 0),
-      discountAmountCents: Math.max(0, Number(session.amount_subtotal ?? 0) - Number(session.amount_total ?? 0)),
+      discountAmountCents: checkoutDiscountCents(session),
       amountPaidCents: Number(session.amount_total ?? 0),
       currency: session.currency ?? host.config.currency,
     })
@@ -372,7 +388,7 @@ export async function activateSendInvoiceContract(host: ModuleHost, invoice: Rec
       await store.cancelAccountCreditDrips(accountId)
       if (credits > 0) await host.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
     }
-    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? 'usd', providerObjectId: String(invoice.id), planId: subscription.metadata.planId, channel: 'invoice', metadata: { contractId, grantKey: `invoice:${invoice.id}` } })
+    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? 'usd', providerObjectId: String(invoice.id), planId: subscription.metadata.planId, channel: 'invoice', metadata: { contractId, grantKey: `invoice:${invoice.id}`, ...chargedUntaxedMetadata(invoice.automatic_tax?.enabled === false && invoice.automatic_tax?.disabled_reason === 'requires_location_inputs' ? invoice.automatic_tax.disabled_reason : subscription.metadata.untaxedCode) } })
     await host.recordEvent({
       type: 'subscription.created',
       accountId,
@@ -387,6 +403,15 @@ export async function activateSendInvoiceContract(host: ModuleHost, invoice: Rec
 }
 
 export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, any>): Promise<void> {
+  const automaticTax = invoice.automatic_tax
+  if (automaticTax && automaticTax.enabled === false && automaticTax.disabled_reason === 'requires_location_inputs') {
+    let accountId: string | null = invoice.metadata?.accountId ?? null
+    if (!accountId && invoice.subscription) {
+      const created = await host.requireStripe().retrieveSubscription(invoice.subscription)
+      accountId = created.metadata.accountId ?? null
+    }
+    await recordChargedUntaxed(host, { accountId, path: 'invoice.paid', code: 'requires_location_inputs', amount: Number(invoice.amount_paid ?? invoice.total ?? 0) })
+  }
   const reason = invoice.billing_reason
   const grantFlag = invoice.metadata?.payvora_credit_grant
   if (reason === 'subscription_create') {
@@ -444,7 +469,7 @@ export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, an
         ...(await syncSubscriptionItems(host as unknown as ModuleHost, accountId, subscription)),
       })
     }
-    await store.insertPayment({ accountId, type: lifecycle === 'subscription.upgraded' ? 'upgrade' : 'renewal', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, planId: plan.id, channel: 'invoice', metadata: { billingInterval: interval, grantKey: `invoice:${invoice.id}` } })
+    await store.insertPayment({ accountId, type: lifecycle === 'subscription.upgraded' ? 'upgrade' : 'renewal', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, planId: plan.id, channel: 'invoice', metadata: { billingInterval: interval, grantKey: `invoice:${invoice.id}`, ...chargedUntaxedMetadata(invoice.automatic_tax?.enabled === false && invoice.automatic_tax?.disabled_reason === 'requires_location_inputs' ? invoice.automatic_tax.disabled_reason : subscription.metadata.untaxedCode) } })
     await store.audit({ accountId, action: 'invoice_paid', payload: { invoiceId: invoice.id, billingReason: reason } })
     await store.resolveUpgradeAttempts(accountId)
     await host.recordEvent({

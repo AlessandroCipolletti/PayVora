@@ -23,6 +23,8 @@ export const ERRORS = {
   INVALID_AMOUNT: { httpStatus: 422, retryable: false, message: 'Amount must be a positive safe integer.' },
   INVALID_INPUT: { httpStatus: 422, retryable: false, message: 'Input failed validation.' },
   INVALID_CONFIG: { httpStatus: 422, retryable: false, message: 'Configuration is invalid.' },
+  TAX_LOCATION_MISSING: { httpStatus: 422, retryable: false, message: 'The customer tax location is missing.' },
+  TAX_CALCULATION_FAILED: { httpStatus: 502, retryable: false, message: 'Stripe could not calculate tax.' },
   PLAN_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Plan not found.' },
   ADDON_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Add-on not found.' },
   CATALOG_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Catalog not found.' },

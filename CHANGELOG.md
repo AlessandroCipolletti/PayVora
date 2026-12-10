@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Tax on charges
+
+When `stripe.tax.mode` is `stripe_tax`, Checkout, off-session invoices, subscriptions created after an SPT or MPP charge, off-session trial conversions, and send-invoice subscriptions send automatic tax. The machine charge that paid the first period stays untaxed. Checkout also sends the configured billing address and tax ID collection, and updates the customer name and address when a customer already exists. The default `onCalculationError` of `fail` throws `TAX_CALCULATION_FAILED` and does not charge without tax. `charge_untaxed` retries without tax only for `customer_tax_location_invalid`, `invalid_tax_location`, and `stripe_tax_inactive`. After that charge succeeds it emits `tax.charged_untaxed` and marks the payment. Any other tax error, including `tax_id_invalid`, is rethrown. An unrecognized location throws `TAX_LOCATION_MISSING` unless that fallback is on. A known location where Stripe collects no tax proceeds. A failed location lookup stays a Stripe error. Subscription updates, automatic collection, and schedule phases send `automatic_tax[enabled]=true` only when Stripe already has it enabled, and never send `enabled=false`. Invoice previews include subtotal, discount, tax, and total. Checkout discounts come from `total_details.amount_discount`. An `invoice.paid` whose automatic tax was disabled for a missing location is recorded, the payment is marked, and the invoice is not voided.
+
 ### Tax configuration
 
 `stripe.automaticTax` and `stripe.automaticTaxFallback` are rejected. Checkout and off-session invoices follow `stripe.tax.mode` (`off` or `stripe_tax`) and retry without tax only when `stripe.tax.onCalculationError` is `charge_untaxed`. `stripe_tax` requires `stripe.tax.defaultTaxBehavior`. Prices can store a tax behavior and a tax code. A behavior change creates a new Stripe price and moves the lookup key. The required schema version is 2. A database already at version 1 gains the nullable tax columns on the next `payvora migrate`.
@@ -12,7 +16,7 @@
 
 ### Documentation
 
-The README, compatibility page, and AGENTS.md point at `payvora migrate status` for the required schema. Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quote tax stays zero. Guides cover lots, rollover, spending limits, reservations, debt, vouchers, trials, metered overage, private plans and contracts, versioned catalogs, refunds, tax IDs, and the subscription lifecycle. Reference pages name the public SDK methods, HTTP routes, CLI commands, domain events, and error codes.
+The README, compatibility page, and AGENTS.md point at `payvora migrate status` for the required schema. Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax only for the three tax location and inactive-tax error codes. Guest quote tax stays zero. Guides cover lots, rollover, spending limits, reservations, debt, vouchers, trials, metered overage, private plans and contracts, versioned catalogs, refunds, tax IDs, and the subscription lifecycle. Reference pages name the public SDK methods, HTTP routes, CLI commands, domain events, and error codes.
 
 ### Stripe API version
 

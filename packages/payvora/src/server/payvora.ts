@@ -491,12 +491,12 @@ export class Payvora {
     return markOrderPaid(this as unknown as ModuleHost, session)
   }
 
-  private async finishOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string): Promise<void> {
-    return finishOrderPayment(this as unknown as ModuleHost, orderId, paymentIntentId, channel, attemptId)
+  private async finishOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string, untaxedCode?: string): Promise<void> {
+    return finishOrderPayment(this as unknown as ModuleHost, orderId, paymentIntentId, channel, attemptId, untaxedCode)
   }
 
-  private async applyOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string): Promise<void> {
-    return applyOrderPayment(this as unknown as ModuleHost, orderId, paymentIntentId, channel, attemptId)
+  private async applyOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string, untaxedCode?: string): Promise<void> {
+    return applyOrderPayment(this as unknown as ModuleHost, orderId, paymentIntentId, channel, attemptId, untaxedCode)
   }
 
   private async settleMachineCharge(orderId: string, attempt: { id: string }, intent: { id: string; status: string }, channel: string): Promise<void> {

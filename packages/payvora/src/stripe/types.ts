@@ -18,6 +18,7 @@ export interface StripeSubscription {
   collection_method?: string
   default_payment_method?: string | null
   cancel_at?: number | null
+  automaticTax?: boolean
 }
 
 export interface StripeSetupIntent {
@@ -40,6 +41,7 @@ export interface OffSessionSubscriptionResult {
   status: 'active' | 'requires_action'
   subscriptionId: string
   clientSecret?: string | null
+  untaxedCode?: string
 }
 
 export interface StripeInvoice {
@@ -54,6 +56,12 @@ export interface StripeInvoice {
   periodEnd: string | null
   paymentIntentId: string | null
   chargeId: string | null
+  subtotal?: number
+  discount?: number
+  tax?: number
+  total?: number
+  automaticTaxEnabled?: boolean
+  automaticTaxDisabledReason?: string | null
 }
 
 export interface StripeTaxId {
@@ -96,6 +104,16 @@ export interface UpdateSubscriptionResult {
 export interface CheckoutSessionResult {
   id: string
   url: string
+  untaxedCode?: string
+}
+
+export interface InvoicePreview {
+  amountDue: number
+  currency: string
+  subtotal: number
+  discount: number
+  tax: number
+  total: number
 }
 
 export interface CreatedPrice {
@@ -154,7 +172,10 @@ export interface StripePort {
     metadata: Record<string, string>
     billingThresholdMinor?: number | null
     sendInvoiceEmail?: boolean
-  }): Promise<{ subscriptionId: string; invoiceId: string; hostedInvoiceUrl: string }>
+    automaticTax?: boolean
+    automaticTaxFallback?: boolean
+    idempotencyKey?: string
+  }): Promise<{ subscriptionId: string; invoiceId: string; hostedInvoiceUrl: string; untaxedCode?: string }>
   chargeSubscriptionAutomatically(input: { subscriptionId: string; paymentMethodId: string }): Promise<void>
   deactivatePrice(priceId: string): Promise<void>
   createCustomer(input: { accountId: string; email?: string; name?: string }): Promise<{ id: string }>
@@ -174,6 +195,8 @@ export interface StripePort {
     allowPromotionCodes?: boolean
     automaticTax?: boolean
     automaticTaxFallback?: boolean
+    billingAddressCollection?: 'auto' | 'required'
+    collectTaxIds?: boolean
     additionalPriceId?: string
     billingThresholdMinor?: number | null
     trialPeriodDays?: number
@@ -183,16 +206,17 @@ export interface StripePort {
   expireCheckoutSession(sessionId: string): Promise<void>
   createPortalSession(input: { customerId: string; returnUrl: string; configurationId?: string; features?: PortalFeatures }): Promise<{ url: string; configurationId?: string }>
   retrieveSubscription(subscriptionId: string): Promise<StripeSubscription>
+  retrieveCustomerTax(customerId: string): Promise<{ status: 'supported' | 'unrecognized_location' | 'not_collecting' | 'failed' }>
   updateSubscription(input: UpdateSubscriptionInput): Promise<UpdateSubscriptionResult>
   addSubscriptionItem(input: { subscriptionId: string; priceId: string; quantity: number; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }>
   updateSubscriptionItem(input: { itemId: string; quantity: number; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }>
   deleteSubscriptionItem(input: { itemId: string; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }>
   cancelSubscription(input: { subscriptionId: string; invoiceNow?: boolean }): Promise<StripeSubscription>
-  previewUpcomingInvoice(input: { subscriptionId: string; priceId: string; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice'; billingCycleAnchor?: 'now' }): Promise<{ amountDue: number; currency: string; subtotal: number }>
+  previewUpcomingInvoice(input: { subscriptionId: string; priceId: string; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice'; billingCycleAnchor?: 'now' }): Promise<InvoicePreview>
   voidOpenInvoices(subscriptionId: string): Promise<string[]>
   listPastDueSubscriptions(customerId: string): Promise<Array<{ id: string }>>
   payLatestOpenInvoice(input: { customerId: string; subscriptionId: string }): Promise<{ invoiceId: string | null; paid: boolean }>
-  payOffSession(input: { customerId: string; priceId: string; quantity: number; metadata: Record<string, string>; idempotencyKey: string; automaticTax?: boolean; automaticTaxFallback?: boolean }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }>
+  payOffSession(input: { customerId: string; priceId: string; quantity: number; metadata: Record<string, string>; idempotencyKey: string; automaticTax?: boolean; automaticTaxFallback?: boolean }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number; untaxedCode?: string }>
   createCoupon(input: { percentOff?: number; amountOffCents?: number; currency?: string; duration: 'once' | 'repeating' | 'forever'; durationInMonths?: number }): Promise<{ id: string }>
   createPromotionCode(input: { couponId: string; code: string }): Promise<{ id: string; code: string }>
   deactivatePromotionCode(promotionCodeId: string): Promise<void>
@@ -202,7 +226,7 @@ export interface StripePort {
   retrievePaymentIntent(paymentIntentId: string): Promise<PaymentIntentResult>
   confirmSptPayment(input: { token: string; amount: number; currency: string; idempotencyKey: string; metadata: Record<string, string> }): Promise<PaymentIntentResult>
   refundPayment(input: { paymentIntentId?: string; chargeId?: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }>
-  createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string>; trialEnd?: number }): Promise<StripeSubscription>
+  createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string>; trialEnd?: number; automaticTax?: boolean; automaticTaxFallback?: boolean; idempotencyKey?: string }): Promise<StripeSubscription & { untaxedCode?: string }>
   listInvoices(input: { customerId: string; status?: string; limit?: number }): Promise<StripeInvoice[]>
   retrieveInvoice(invoiceId: string): Promise<StripeInvoice>
   listTaxIds(customerId: string): Promise<StripeTaxId[]>
@@ -225,5 +249,7 @@ export interface StripePort {
     offSession: boolean
     promotionCodeId?: string
     idempotencyKey: string
+    automaticTax?: boolean
+    automaticTaxFallback?: boolean
   }): Promise<OffSessionSubscriptionResult>
 }

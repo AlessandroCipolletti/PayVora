@@ -3,6 +3,7 @@ import type { TrialRow } from '../../storage/store.js'
 import type { StripeSubscription } from '../../stripe/types.js'
 import { releaseSubscriptionCredits } from './credits.js'
 import type { ModuleHost } from './host.js'
+import { taxedSubscriptionOffSession } from './tax-charge.js'
 
 const RETRYABLE_DECLINES = new Set(['try_again_later', 'processing_error', 'issuer_not_available', 'approve_with_id', 'reenter_transaction', 'insufficient_funds'])
 
@@ -301,7 +302,7 @@ async function chargeTrial(host: ModuleHost, trial: TrialRow, offSession: boolea
     throw new PayvoraError('INVALID_INPUT', { field: 'paymentMethodId' })
   }
   const promotionCodeId = await promotionFor(host, trial, plan.id, price.currency)
-  return host.requireStripe().createSubscriptionOffSession({
+  return taxedSubscriptionOffSession(host, {
     customerId: account.stripeCustomerId,
     priceId: price.stripePriceId,
     paymentMethodId: trial.paymentMethodId,
@@ -364,7 +365,7 @@ async function applyConversion(host: ModuleHost, subscription: StripeSubscriptio
       periodEnd,
     })
     await store.updateTrial(trial.id, { status: 'converted', nextChargeAt: null, targetPlanId: plan.id })
-    await store.insertPayment({ accountId: trial.accountId, type: 'initial', amountCents: 0, currency: trial.currency ?? plan.currency, providerObjectId: subscription.id, planId: plan.id, channel: 'trial', metadata: { trialId: trial.id, grantKey: `trial-convert:${trial.id}` } })
+    await store.insertPayment({ accountId: trial.accountId, type: 'initial', amountCents: 0, currency: trial.currency ?? plan.currency, providerObjectId: subscription.id, planId: plan.id, channel: 'trial', metadata: { trialId: trial.id, grantKey: `trial-convert:${trial.id}`, ...(subscription.metadata.untaxedCode ? { untaxedCode: subscription.metadata.untaxedCode } : {}) } })
     await host.recordEvent({ type: 'trial.converted', accountId: trial.accountId, correlationId: trial.id, data: { planId: plan.id, endsAt: periodEnd } })
     await host.recordEvent({ type: 'subscription.created', accountId: trial.accountId, correlationId: trial.id, data: { planId: plan.id, billingInterval: interval, stripeSubscriptionId: subscription.id } })
   }))

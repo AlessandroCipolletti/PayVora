@@ -38,6 +38,8 @@ Billing changes write a typed `PayvoraDomainEvent` in the same database transact
 
 | Event | When it is written |
 | --- | --- |
+| `tax.charged_untaxed` | A charge or new subscription went through without tax after `charge_untaxed`, or Stripe finalized an invoice with automatic tax disabled because the location was missing |
+| `tax.location_missing` | An off-session charge stopped because the customer tax location is unrecognized |
 | `subscription.created` | Checkout or a machine charge activates a subscription |
 | `subscription.renewed` | A renewal invoice is paid |
 | `subscription.upgraded` | An upgrade invoice is paid |

@@ -2,6 +2,7 @@ import { PayvoraError } from '../../errors.js'
 import type { AccountRow, CreditBucket, CreditLotRow, CreditReservationRow, LedgerRow, PayvoraStore, PlanRow } from '../../storage/store.js'
 import { ledgerResult, nonNegative, positive } from './helpers.js'
 import type { ModuleHost } from './host.js'
+import { taxedPayOffSession } from './tax-charge.js'
 import { addCalendarMonths } from './period.js'
 
 const BUCKETS: CreditBucket[] = ['rollover', 'plan', 'promo', 'topup', 'trial']
@@ -74,14 +75,15 @@ export function createCredits(host: ModuleHost) {
         }
         const shortfall = input.amount - available
         const packs = Math.ceil(shortfall / packCredits)
-        const paid = await stripe.payOffSession({
+        const paid = await taxedPayOffSession(host, {
           customerId: account.stripeCustomerId,
           priceId,
           quantity: packs,
           metadata: { accountId: account.accountId, kind: 'auto_top_up', currency },
           idempotencyKey: `topup:${input.idempotencyKey}`,
-          automaticTax: host.config.stripe.tax.mode === 'stripe_tax',
-          automaticTaxFallback: host.config.stripe.tax.onCalculationError === 'charge_untaxed',
+          accountId: account.accountId,
+          path: 'auto_top_up',
+          amountMinor: packs * (priced?.amountCents || plan.topUpPackAmountCents || 0),
         })
         if (paid.status !== 'paid') throw new PayvoraError('INSUFFICIENT_CREDITS_RECOVERABLE', { reasonCode: 'TOP_UP_FAILED' })
         await host.mutateCredits({
@@ -93,7 +95,7 @@ export function createCredits(host: ModuleHost) {
           kind: 'topup',
           metadata: { invoiceId: paid.invoiceId, packs, currency },
         })
-        await store.insertPayment({ accountId: account.accountId, type: 'auto_top_up', amountCents: paid.amountCents, currency, providerObjectId: paid.invoiceId, planId: plan.id, channel: 'auto_top_up', metadata: { packs, currency, grantKey: `topup-grant:${input.idempotencyKey}` } })
+        await store.insertPayment({ accountId: account.accountId, type: 'auto_top_up', amountCents: paid.amountCents, currency, providerObjectId: paid.invoiceId, planId: plan.id, channel: 'auto_top_up', metadata: { packs, currency, grantKey: `topup-grant:${input.idempotencyKey}`, ...(paid.untaxedCode ? { untaxedCode: paid.untaxedCode } : {}) } })
         await store.audit({ accountId: account.accountId, action: 'auto_top_up_granted', payload: { packs, invoiceId: paid.invoiceId, currency } })
         return host.mutateCredits({ ...input, direction: 'debit', kind: 'debit' })
       })

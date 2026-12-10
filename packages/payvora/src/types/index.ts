@@ -60,6 +60,8 @@ export type PayvoraDomainEvent =
   | EventEnvelope<'trial.canceled', { planId: string | null; endsAt: string | null }>
   | EventEnvelope<'trial.charge_failed', { planId: string | null; endsAt: string | null; declineCode: string | null }>
   | EventEnvelope<'trial.setup_failed', { declineCode: string | null; setupIntentId: string | null }>
+  | EventEnvelope<'tax.charged_untaxed', { path: string; code: string; amount: number }>
+  | EventEnvelope<'tax.location_missing', { customerId: string; path: string }>
   | EventEnvelope<'voucher.created', { batchId: string; code: string | null; kind: string; count: number }>
   | EventEnvelope<'voucher.redeemed', { batchId: string; code: string; accountId: string; redemptionId: string; creditsGranted: number; lotId: string }>
   | EventEnvelope<'voucher.expired', { batchId: string; code: string | null; accountId: string; redemptionId: string; creditsRemoved: number }>

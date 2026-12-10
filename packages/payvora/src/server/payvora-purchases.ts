@@ -1,6 +1,7 @@
 import type { ModuleHost } from './modules/host.js'
 import { discountMinor, positive } from './modules/helpers.js'
 import { overageLine } from './modules/checkout.js'
+import { taxedCheckout, taxedSubscriptionFromCharge } from './modules/tax-charge.js'
 import { isPayvoraError, PayvoraError } from '../errors.js'
 import { canonicalJson, createId, sha256 } from '../ids.js'
 import { PayvoraStore } from '../storage/store.js'
@@ -175,7 +176,7 @@ export async function checkoutPurchase(host: ModuleHost, purchase: any, priced: 
   } else {
     metadata.packageId = priced.targetId
   }
-  const session = await host.requireStripe().createCheckoutSession({
+  const session = await taxedCheckout(host, {
     mode: input.kind === 'subscription' ? 'subscription' : 'payment',
     customerId,
     priceId: priced.stripePriceId,
@@ -185,8 +186,7 @@ export async function checkoutPurchase(host: ModuleHost, purchase: any, priced: 
     subscriptionMetadata: input.kind === 'subscription' ? { accountId: account.accountId, planId: priced.targetId, billingInterval: input.billingInterval ?? 'month' } : undefined,
     promotionCodeId: priced.discount?.stripePromotionCodeId ?? undefined,
     ...(input.kind === 'subscription' ? await overageLine(await host.use(), account, (await (await host.use()).getPlan(priced.targetId))!, input.billingInterval ?? 'month', priced.currency) : {}),
-    automaticTax: host.config.stripe.tax.mode === 'stripe_tax',
-    automaticTaxFallback: host.config.stripe.tax.onCalculationError === 'charge_untaxed',
+    amountMinor: priced.amount,
     idempotencyKey: input.idempotencyKey,
   })
   await (await host.use()).updatePurchase(purchase.id, { checkoutSessionId: session.id, checkoutUrl: session.url })
@@ -263,7 +263,7 @@ export async function settleAccountPurchase(host: ModuleHost, purchase: any, pri
     const account = await (await host.use()).ensureAccount(input.accountId!, input.userId)
     const customerId = await host.ensureCustomer(account)
     const trialEnd = paidPeriodEndUnix(session.metadata.billingInterval, host.config.now().getTime())
-    const subscription = await host.requireStripe().createSubscriptionFromCharge({ customerId, priceId: priced.stripePriceId, metadata: { accountId: account.accountId, planId: purchase.targetId, billingInterval: session.metadata.billingInterval }, trialEnd })
+    const subscription = await taxedSubscriptionFromCharge(host, { customerId, priceId: priced.stripePriceId, metadata: { accountId: account.accountId, planId: purchase.targetId, billingInterval: session.metadata.billingInterval }, trialEnd, amountMinor: priced.amount, idempotencyKey: `subscription-from-charge:${purchase.id}` })
     session.customer = customerId
     session.subscription = subscription.id
     await host.activateSubscription(session)

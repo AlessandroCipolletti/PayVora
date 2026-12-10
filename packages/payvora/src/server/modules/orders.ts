@@ -2,6 +2,7 @@ import { isPayvoraError, PayvoraError } from '../../errors.js'
 import { canonicalJson, createId, createSecret, sha256 } from '../../ids.js'
 import { nonNegative, positive, validateInput } from './helpers.js'
 import type { ModuleHost } from './host.js'
+import { taxedCheckout } from './tax-charge.js'
 
 export function createQuotes(host: ModuleHost) {
   return {
@@ -86,15 +87,14 @@ export function createOrders(host: ModuleHost) {
       const attempt = await host.reserveAttempt(order, 'checkout', input.idempotencyKey)
       if (attempt.checkoutSessionId) return { sessionId: attempt.checkoutSessionId, url: attempt.checkoutUrl, orderId: order.id }
       const prepared = await host.prepareOrderCheckout(order)
-      const session = await host.requireStripe().createCheckoutSession({
+      const session = await taxedCheckout(host, {
         mode: 'payment',
         customerId: prepared.customerId,
         priceId: prepared.priceId,
         successUrl: input.successUrl,
         cancelUrl: input.cancelUrl,
         metadata: { kind: 'order', orderId: order.id, attemptId: attempt.id },
-        automaticTax: host.config.stripe.tax.mode === 'stripe_tax',
-        automaticTaxFallback: host.config.stripe.tax.onCalculationError === 'charge_untaxed',
+        amountMinor: order.totalMinor,
         idempotencyKey: input.idempotencyKey,
       })
       await (await host.use()).updateAttempt(attempt.id, { checkoutSessionId: session.id, checkoutUrl: session.url })

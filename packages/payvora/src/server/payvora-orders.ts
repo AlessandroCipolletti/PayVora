@@ -53,14 +53,14 @@ export async function reserveAttempt(host: ModuleHost, order: { id: string; tota
 }
 
 export async function markOrderPaid(host: ModuleHost, session: Record<string, any>): Promise<void> {
-  await host.finishOrderPayment(session.metadata.orderId, session.payment_intent, 'checkout', session.metadata.attemptId)
+  await host.finishOrderPayment(session.metadata.orderId, session.payment_intent, 'checkout', session.metadata.attemptId, session.metadata.untaxedCode)
 }
 
-export async function finishOrderPayment(host: ModuleHost, orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string): Promise<void> {
-  await host.withLock(`order:${orderId}`, () => host.applyOrderPayment(orderId, paymentIntentId, channel, attemptId))
+export async function finishOrderPayment(host: ModuleHost, orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string, untaxedCode?: string): Promise<void> {
+  await host.withLock(`order:${orderId}`, () => host.applyOrderPayment(orderId, paymentIntentId, channel, attemptId, untaxedCode))
 }
 
-export async function applyOrderPayment(host: ModuleHost, orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string): Promise<void> {
+export async function applyOrderPayment(host: ModuleHost, orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string, untaxedCode?: string): Promise<void> {
   const store = await host.use()
   let shouldFulfill = false
   await host.withEvents(() => store.transaction(async () => {
@@ -74,7 +74,8 @@ export async function applyOrderPayment(host: ModuleHost, orderId: string, payme
     if (attempt) await store.updateAttempt(attempt.id, { state: 'paid', paymentIntentId: paymentIntentId ?? undefined })
     await store.updateOrder(orderId, { paymentStatus: 'paid', orderStatus: 'paid' })
     const quote = await store.getQuote(order.quoteId)
-    await store.insertPayment({ orderId, accountId: quote?.accountId ?? null, type: `order_${channel}`, amountCents: order.totalMinor, currency: order.currency, providerObjectId: paymentIntentId, channel, oneTimePriceId: quote?.oneTimePriceId ?? null, metadata: quote?.oneTimePriceId ? { priceId: quote.oneTimePriceId } : undefined })
+    const paymentMetadata = { ...(quote?.oneTimePriceId ? { priceId: quote.oneTimePriceId } : {}), ...(untaxedCode ? { untaxedCode } : {}) }
+    await store.insertPayment({ orderId, accountId: quote?.accountId ?? null, type: `order_${channel}`, amountCents: order.totalMinor, currency: order.currency, providerObjectId: paymentIntentId, channel, oneTimePriceId: quote?.oneTimePriceId ?? null, metadata: Object.keys(paymentMetadata).length > 0 ? paymentMetadata : undefined })
     const purchase = await store.findPurchaseByOrder(orderId)
     if (purchase && purchase.state !== 'paid') await store.updatePurchase(purchase.id, { state: 'paid', paymentIntentId })
     await host.recordEvent({

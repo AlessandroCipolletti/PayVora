@@ -2,6 +2,7 @@ import { isPayvoraError, PayvoraError } from '../errors.js'
 import type { RequestMetadataTag } from '../config.js'
 import { subscriptionPeriodEndUnix } from '../server/modules/period.js'
 import type { CreatedPrice, PaymentIntentResult, PortalFeatures, SptRecord, StripeInvoice, StripePort, StripeSubscription, StripeTaxId, UpdateSubscriptionInput, UpdateSubscriptionResult } from './types.js'
+import { isCustomerTaxStatus, metadataWithUntaxed, sumAmountList, untaxedRetryCode, withUntaxedRetry } from './tax.js'
 import { isStripeApiVersion, STRIPE_API_VERSION } from './version.js'
 
 export { STRIPE_API_VERSION } from './version.js'
@@ -150,29 +151,43 @@ export class RealStripe implements StripePort {
     metadata: Record<string, string>
     billingThresholdMinor?: number | null
     sendInvoiceEmail?: boolean
-  }): Promise<{ subscriptionId: string; invoiceId: string; hostedInvoiceUrl: string }> {
+    automaticTax?: boolean
+    automaticTaxFallback?: boolean
+    idempotencyKey?: string
+  }): Promise<{ subscriptionId: string; invoiceId: string; hostedInvoiceUrl: string; untaxedCode?: string }> {
     const items = input.meteredPriceId ? [{ price: input.priceId }, { price: input.meteredPriceId }] : [{ price: input.priceId }]
-    const subscriptionData: Record<string, unknown> = {
-      customer: input.customerId,
-      items,
-      collection_method: 'send_invoice',
-      days_until_due: input.daysUntilDue,
-      cancel_at: input.cancelAt,
-      metadata: input.metadata,
-      expand: ['latest_invoice'],
-    }
-    if (input.billingThresholdMinor && input.billingThresholdMinor > 0) subscriptionData.billing_thresholds = { amount_gte: input.billingThresholdMinor }
-    const subscription = await this.request('POST', '/subscriptions', subscriptionData)
+    const attempt = await withUntaxedRetry({ automaticTax: Boolean(input.automaticTax), fallback: Boolean(input.automaticTaxFallback), idempotencyKey: input.idempotencyKey ?? `send-invoice:${input.customerId}:${input.priceId}` }, async (automaticTax, key, untaxedCode) => {
+      const subscriptionData: Record<string, unknown> = {
+        customer: input.customerId,
+        items,
+        collection_method: 'send_invoice',
+        days_until_due: input.daysUntilDue,
+        cancel_at: input.cancelAt,
+        metadata: metadataWithUntaxed(input.metadata, untaxedCode),
+        expand: ['latest_invoice'],
+      }
+      if (input.billingThresholdMinor && input.billingThresholdMinor > 0) subscriptionData.billing_thresholds = { amount_gte: input.billingThresholdMinor }
+      if (automaticTax) {
+        subscriptionData.automatic_tax = { enabled: true }
+      }
+      return this.request('POST', '/subscriptions', subscriptionData, input.idempotencyKey ? key : undefined)
+    })
+    const subscription = attempt.value
     const invoice = subscription.latest_invoice
     const invoiceId = typeof invoice === 'string' ? invoice : invoice?.id
     if (input.customFields?.length && invoiceId) await this.request('POST', `/invoices/${invoiceId}`, { custom_fields: input.customFields })
     if (input.sendInvoiceEmail && invoiceId) await this.request('POST', `/invoices/${invoiceId}/send`)
     const fresh = invoiceId ? await this.request('GET', `/invoices/${invoiceId}`) : {}
-    return { subscriptionId: subscription.id, invoiceId: invoiceId ?? '', hostedInvoiceUrl: fresh.hosted_invoice_url ?? '' }
+    return { subscriptionId: subscription.id, invoiceId: invoiceId ?? '', hostedInvoiceUrl: fresh.hosted_invoice_url ?? '', untaxedCode: attempt.untaxedCode }
   }
 
   async chargeSubscriptionAutomatically(input: { subscriptionId: string; paymentMethodId: string }): Promise<void> {
-    await this.request('POST', `/subscriptions/${input.subscriptionId}`, { collection_method: 'charge_automatically', default_payment_method: input.paymentMethodId })
+    const current = await this.retrieveSubscription(input.subscriptionId)
+    const body: Record<string, unknown> = { collection_method: 'charge_automatically', default_payment_method: input.paymentMethodId }
+    if (current.automaticTax) {
+      body.automatic_tax = { enabled: true }
+    }
+    await this.request('POST', `/subscriptions/${input.subscriptionId}`, body)
   }
 
   async recordMeterEvent(input: { eventName: string; customerId: string; value: number; identifier: string; timestamp?: number }): Promise<{ identifier: string }> {
@@ -224,50 +239,51 @@ export class RealStripe implements StripePort {
     allowPromotionCodes?: boolean
     automaticTax?: boolean
     automaticTaxFallback?: boolean
+    billingAddressCollection?: 'auto' | 'required'
+    collectTaxIds?: boolean
     additionalPriceId?: string
     billingThresholdMinor?: number | null
     trialPeriodDays?: number
     additionalLineItems?: Array<{ priceId: string; quantity?: number }>
     idempotencyKey: string
-  }): Promise<{ id: string; url: string }> {
-    const body: Record<string, unknown> = {
-      mode: input.mode,
-      customer: input.customerId,
-      success_url: input.successUrl,
-      cancel_url: input.cancelUrl,
-      client_reference_id: input.metadata.accountId ?? input.metadata.orderId,
-      metadata: input.metadata,
-      line_items: [
-        { price: input.priceId, quantity: input.quantity ?? 1 },
-        ...(input.additionalPriceId ? [{ price: input.additionalPriceId, quantity: 1 }] : []),
-        ...(input.additionalLineItems ?? []).map((item) => ({ price: item.priceId, quantity: item.quantity ?? 1 })),
-      ],
-      billing_address_collection: 'required',
-      tax_id_collection: { enabled: true, required: 'never' },
-    }
-    if (input.customerId) {
-      body.customer_update = { name: 'auto', address: 'auto' }
-    }
-    if (input.mode === 'subscription') {
-      body.payment_method_collection = 'always'
-      const subscriptionData: Record<string, unknown> = { metadata: input.subscriptionMetadata ?? input.metadata }
-      if (input.billingThresholdMinor && input.billingThresholdMinor > 0) subscriptionData.billing_thresholds = { amount_gte: input.billingThresholdMinor }
-      if (input.trialPeriodDays) subscriptionData.trial_period_days = input.trialPeriodDays
-      body.subscription_data = subscriptionData
-    }
+  }): Promise<{ id: string; url: string; untaxedCode?: string }> {
     if (input.promotionCodeId && input.allowPromotionCodes) throw new PayvoraError('INVALID_INPUT', { field: 'allowPromotionCodes' })
-    if (input.promotionCodeId) body.discounts = [{ promotion_code: input.promotionCodeId }]
-    if (input.allowPromotionCodes) body.allow_promotion_codes = true
-    if (input.automaticTax) body.automatic_tax = { enabled: true }
-    try {
-      const session = await this.request('POST', '/checkout/sessions', body, input.idempotencyKey)
-      return { id: session.id, url: session.url }
-    } catch (error) {
-      if (!input.automaticTax || !input.automaticTaxFallback) throw error
-      delete body.automatic_tax
-      const session = await this.request('POST', '/checkout/sessions', body, `${input.idempotencyKey}:notax`)
-      return { id: session.id, url: session.url }
-    }
+    const attempt = await withUntaxedRetry({ automaticTax: Boolean(input.automaticTax), fallback: Boolean(input.automaticTaxFallback), idempotencyKey: input.idempotencyKey }, async (automaticTax, key, untaxedCode) => {
+      const metadata = metadataWithUntaxed(input.metadata, untaxedCode)
+      const body: Record<string, unknown> = {
+        mode: input.mode,
+        customer: input.customerId,
+        success_url: input.successUrl,
+        cancel_url: input.cancelUrl,
+        client_reference_id: input.metadata.accountId ?? input.metadata.orderId,
+        metadata,
+        line_items: [
+          { price: input.priceId, quantity: input.quantity ?? 1 },
+          ...(input.additionalPriceId ? [{ price: input.additionalPriceId, quantity: 1 }] : []),
+          ...(input.additionalLineItems ?? []).map((item) => ({ price: item.priceId, quantity: item.quantity ?? 1 })),
+        ],
+        billing_address_collection: input.billingAddressCollection ?? 'required',
+        tax_id_collection: { enabled: input.collectTaxIds !== false, required: 'never' },
+      }
+      if (input.customerId) {
+        body.customer_update = { name: 'auto', address: 'auto' }
+      }
+      if (input.mode === 'subscription') {
+        body.payment_method_collection = 'always'
+        const subscriptionData: Record<string, unknown> = { metadata: metadataWithUntaxed(input.subscriptionMetadata ?? input.metadata, untaxedCode) }
+        if (input.billingThresholdMinor && input.billingThresholdMinor > 0) subscriptionData.billing_thresholds = { amount_gte: input.billingThresholdMinor }
+        if (input.trialPeriodDays) subscriptionData.trial_period_days = input.trialPeriodDays
+        body.subscription_data = subscriptionData
+      }
+      if (input.promotionCodeId) body.discounts = [{ promotion_code: input.promotionCodeId }]
+      if (input.allowPromotionCodes) body.allow_promotion_codes = true
+      if (automaticTax) {
+        body.automatic_tax = { enabled: true }
+      }
+      const session = await this.request('POST', '/checkout/sessions', body, key)
+      return { id: session.id as string, url: session.url as string }
+    })
+    return { ...attempt.value, untaxedCode: attempt.untaxedCode }
   }
 
   async expireCheckoutSession(sessionId: string): Promise<void> {
@@ -303,6 +319,9 @@ export class RealStripe implements StripePort {
       proration_behavior: input.prorationBehavior ?? 'none',
       metadata: input.metadata,
       cancel_at_period_end: input.cancelAtPeriodEnd,
+    }
+    if (current.automaticTax) {
+      body.automatic_tax = { enabled: true }
     }
     if (input.billingCycleAnchor === 'now') body.billing_cycle_anchor = { type: 'now' }
     if (input.paymentBehavior) body.payment_behavior = input.paymentBehavior
@@ -388,7 +407,7 @@ export class RealStripe implements StripePort {
     return mapSubscription(await this.request('DELETE', `/subscriptions/${input.subscriptionId}?${query.toString()}`), '')
   }
 
-  async previewUpcomingInvoice(input: { subscriptionId: string; priceId: string; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice'; billingCycleAnchor?: 'now' }): Promise<{ amountDue: number; currency: string; subtotal: number }> {
+  async previewUpcomingInvoice(input: { subscriptionId: string; priceId: string; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice'; billingCycleAnchor?: 'now' }): Promise<{ amountDue: number; currency: string; subtotal: number; discount: number; tax: number; total: number }> {
     const current = await this.retrieveSubscription(input.subscriptionId)
     const preview = await this.request('POST', '/invoices/create_preview', {
       subscription: input.subscriptionId,
@@ -398,7 +417,15 @@ export class RealStripe implements StripePort {
         items: [{ id: current.items.data[0]?.id, price: input.priceId }],
       },
     })
-    return { amountDue: Number(preview.amount_due ?? 0), currency: String(preview.currency ?? ''), subtotal: Number(preview.subtotal ?? 0) }
+    const amountDue = Number(preview.amount_due ?? 0)
+    return {
+      amountDue,
+      currency: String(preview.currency ?? ''),
+      subtotal: Number(preview.subtotal ?? 0),
+      discount: sumAmountList(preview.total_discount_amounts),
+      tax: sumAmountList(preview.total_taxes),
+      total: Number(preview.total ?? amountDue),
+    }
   }
 
   async voidOpenInvoices(subscriptionId: string): Promise<string[]> {
@@ -429,7 +456,7 @@ export class RealStripe implements StripePort {
     return { invoiceId: paid.id ?? invoice.id, paid: paid.status === 'paid' }
   }
 
-  async payOffSession(input: { customerId: string; priceId: string; quantity: number; metadata: Record<string, string>; idempotencyKey: string; automaticTax?: boolean; automaticTaxFallback?: boolean }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number }> {
+  async payOffSession(input: { customerId: string; priceId: string; quantity: number; metadata: Record<string, string>; idempotencyKey: string; automaticTax?: boolean; automaticTaxFallback?: boolean }): Promise<{ status: 'paid' | 'failed'; invoiceId: string; amountCents: number; untaxedCode?: string }> {
     let invoiceItemId: string | null = null
     let invoiceId: string | null = null
     try {
@@ -448,11 +475,20 @@ export class RealStripe implements StripePort {
         await this.cleanupOffSession(invoiceId, invoiceItemId)
         return { status: 'failed', invoiceId: paid.id, amountCents: paid.amount_paid ?? 0 }
       }
-      return { status: 'paid', invoiceId: paid.id, amountCents: paid.amount_paid ?? 0 }
+      return { status: 'paid' as const, invoiceId: paid.id as string, amountCents: paid.amount_paid ?? 0 }
     } catch (error) {
       await this.cleanupOffSession(invoiceId, invoiceItemId)
-      if (input.automaticTax && input.automaticTaxFallback) {
-        return this.payOffSession({ ...input, automaticTax: false, automaticTaxFallback: false, idempotencyKey: `${input.idempotencyKey}:notax` })
+      const retry = untaxedRetryCode(error, Boolean(input.automaticTax && input.automaticTaxFallback))
+      if (retry) {
+        const paid = await this.payOffSession({ ...input, metadata: metadataWithUntaxed(input.metadata, retry), automaticTax: false, automaticTaxFallback: false, idempotencyKey: `${input.idempotencyKey}:notax` })
+        return { ...paid, untaxedCode: paid.status === 'paid' ? retry : undefined }
+      }
+      const code = isPayvoraError(error) && error.code === 'STRIPE_ERROR' ? error.details.code : undefined
+      if (input.automaticTax && (code === 'customer_tax_location_invalid' || code === 'invalid_tax_location' || code === 'stripe_tax_inactive')) {
+        throw new PayvoraError('TAX_CALCULATION_FAILED', { type: isPayvoraError(error) ? error.details.type : undefined, code }, error instanceof Error ? error.message : 'Stripe could not calculate tax.')
+      }
+      if (typeof code === 'string' && code.includes('tax')) {
+        throw error
       }
       if (invoiceId) return { status: 'failed', invoiceId, amountCents: 0 }
       throw error
@@ -501,13 +537,15 @@ export class RealStripe implements StripePort {
   }
 
   async createSubscriptionSchedule(input: { subscriptionId: string; currentPriceId: string; nextPriceId: string; currentPeriodEnd: number }): Promise<{ id: string }> {
+    const current = await this.retrieveSubscription(input.subscriptionId)
     const created = await this.request('POST', '/subscription_schedules', { from_subscription: input.subscriptionId })
     const start = created.current_phase?.start_date ?? created.phases?.[0]?.start_date
+    const tax = current.automaticTax ? { automatic_tax: { enabled: true } } : {}
     const updated = await this.request('POST', `/subscription_schedules/${created.id}`, {
       end_behavior: 'release',
       phases: [
-        { items: [{ price: input.currentPriceId, quantity: 1 }], start_date: start, end_date: input.currentPeriodEnd },
-        { items: [{ price: input.nextPriceId, quantity: 1 }] },
+        { items: [{ price: input.currentPriceId, quantity: 1 }], start_date: start, end_date: input.currentPeriodEnd, ...tax },
+        { items: [{ price: input.nextPriceId, quantity: 1 }], ...tax },
       ],
     })
     return { id: updated.id }
@@ -563,16 +601,21 @@ export class RealStripe implements StripePort {
     return { id: intent.id, status: mapIntentStatus(intent.status), amount: intent.amount, currency: intent.currency }
   }
 
-  async createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string>; trialEnd?: number }): Promise<StripeSubscription> {
-    const body: Record<string, unknown> = {
-      customer: input.customerId,
-      items: [{ price: input.priceId }],
-      metadata: input.metadata,
-      proration_behavior: 'none',
-    }
-    if (input.trialEnd) body.trial_end = input.trialEnd
-    const subscription = await this.request('POST', '/subscriptions', body)
-    return mapSubscription(subscription, input.customerId)
+  async createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string>; trialEnd?: number; automaticTax?: boolean; automaticTaxFallback?: boolean; idempotencyKey?: string }): Promise<StripeSubscription & { untaxedCode?: string }> {
+    const attempt = await withUntaxedRetry({ automaticTax: Boolean(input.automaticTax), fallback: Boolean(input.automaticTaxFallback), idempotencyKey: input.idempotencyKey ?? `subscription-from-charge:${input.customerId}:${input.priceId}` }, async (automaticTax, key, untaxedCode) => {
+      const body: Record<string, unknown> = {
+        customer: input.customerId,
+        items: [{ price: input.priceId }],
+        metadata: metadataWithUntaxed(input.metadata, untaxedCode),
+        proration_behavior: 'none',
+      }
+      if (input.trialEnd) body.trial_end = input.trialEnd
+      if (automaticTax) {
+        body.automatic_tax = { enabled: true }
+      }
+      return this.request('POST', '/subscriptions', body, input.idempotencyKey ? key : undefined)
+    })
+    return { ...mapSubscription(attempt.value, input.customerId), untaxedCode: attempt.untaxedCode }
   }
 
   async refundPayment(input: { paymentIntentId?: string; chargeId?: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }> {
@@ -635,27 +678,44 @@ export class RealStripe implements StripePort {
     }
   }
 
-  async createSubscriptionOffSession(input: { customerId: string; priceId: string; paymentMethodId: string; metadata: Record<string, string>; offSession: boolean; promotionCodeId?: string; idempotencyKey: string }) {
-    const body: Record<string, unknown> = {
-      customer: input.customerId,
-      items: [{ price: input.priceId }],
-      default_payment_method: input.paymentMethodId,
-      metadata: input.metadata,
-      payment_behavior: input.offSession ? 'error_if_incomplete' : 'allow_incomplete',
-      expand: ['latest_invoice.confirmation_secret', 'latest_invoice.payments'],
+  async retrieveCustomerTax(customerId: string): Promise<{ status: 'supported' | 'unrecognized_location' | 'not_collecting' | 'failed' }> {
+    const customer = await this.request('GET', `/customers/${encodeURIComponent(customerId)}?expand[]=tax`)
+    if (isCustomerTaxStatus(customer.tax?.automatic_tax)) {
+      return { status: customer.tax.automatic_tax }
     }
-    if (input.offSession) body.off_session = true
-    if (input.promotionCodeId) body.discounts = [{ promotion_code: input.promotionCodeId }]
+    return { status: 'supported' }
+  }
+
+  async createSubscriptionOffSession(input: { customerId: string; priceId: string; paymentMethodId: string; metadata: Record<string, string>; offSession: boolean; promotionCodeId?: string; idempotencyKey: string; automaticTax?: boolean; automaticTaxFallback?: boolean }) {
     try {
-      const subscription = await this.request('POST', '/subscriptions', body, input.idempotencyKey)
-      const intent = paymentIntentFromInvoice(subscription.latest_invoice)
-      const intentStatus = intent?.status
-      const clientSecret = intent?.clientSecret ?? null
-      if (subscription.status === 'incomplete' || intentStatus === 'requires_action') {
-        return { status: 'requires_action' as const, subscriptionId: subscription.id as string, clientSecret }
-      }
-      return { status: 'active' as const, subscriptionId: subscription.id as string, clientSecret }
+      const attempt = await withUntaxedRetry({ automaticTax: Boolean(input.automaticTax), fallback: Boolean(input.automaticTaxFallback), idempotencyKey: input.idempotencyKey }, async (automaticTax, key, untaxedCode) => {
+        const body: Record<string, unknown> = {
+          customer: input.customerId,
+          items: [{ price: input.priceId }],
+          default_payment_method: input.paymentMethodId,
+          metadata: metadataWithUntaxed(input.metadata, untaxedCode),
+          payment_behavior: input.offSession ? 'error_if_incomplete' : 'allow_incomplete',
+          expand: ['latest_invoice.confirmation_secret', 'latest_invoice.payments'],
+        }
+        if (input.offSession) body.off_session = true
+        if (input.promotionCodeId) body.discounts = [{ promotion_code: input.promotionCodeId }]
+        if (automaticTax) {
+          body.automatic_tax = { enabled: true }
+        }
+        const subscription = await this.request('POST', '/subscriptions', body, key)
+        const intent = paymentIntentFromInvoice(subscription.latest_invoice)
+        const intentStatus = intent?.status
+        const clientSecret = intent?.clientSecret ?? null
+        if (subscription.status === 'incomplete' || intentStatus === 'requires_action') {
+          return { status: 'requires_action' as const, subscriptionId: subscription.id as string, clientSecret }
+        }
+        return { status: 'active' as const, subscriptionId: subscription.id as string, clientSecret }
+      })
+      return { ...attempt.value, untaxedCode: attempt.untaxedCode }
     } catch (error) {
+      if (isPayvoraError(error) && error.code === 'TAX_CALCULATION_FAILED') {
+        throw error
+      }
       if (isPayvoraError(error) && error.details.declineCode) {
         throw new PayvoraError('CARD_DECLINED', { declineCode: error.details.declineCode })
       }
@@ -724,6 +784,7 @@ function mapSubscription(subscription: Record<string, any>, fallbackCustomer: st
     current_period_end: subscriptionPeriodEndUnix(subscription),
     metadata: subscription.metadata ?? {},
     items: subscription.items ?? { data: [] },
+    automaticTax: subscription.automatic_tax?.enabled === true,
   }
 }
 

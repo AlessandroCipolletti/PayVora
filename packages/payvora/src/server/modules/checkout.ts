@@ -2,6 +2,7 @@ import { PayvoraError } from '../../errors.js'
 import { createId } from '../../ids.js'
 import type { AccountRow, PayvoraStore, PlanRow } from '../../storage/store.js'
 import type { ModuleHost } from './host.js'
+import { taxedCheckout } from './tax-charge.js'
 
 export function createCheckout(host: ModuleHost) {
   return {
@@ -51,11 +52,12 @@ export function createCheckout(host: ModuleHost) {
       const idempotencyKey = input.idempotencyKey ?? createId('idem')
       const catalogMeta = terms?.metadata ?? {}
       const metadata = { kind: 'subscription', accountId: input.accountId, planId: plan.id, billingInterval: input.billingInterval, quantity: String(quantity), userId: input.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '', ...catalogMeta }
-      const session = await stripe.createCheckoutSession({
+      const session = await taxedCheckout(host, {
         mode: 'subscription',
         customerId,
         priceId: price.stripePriceId,
         quantity,
+        amountMinor: ('amountCents' in price ? Number(price.amountCents) : 0) * quantity,
         successUrl: input.successUrl,
         cancelUrl: input.cancelUrl,
         metadata,
@@ -78,10 +80,11 @@ export function createCheckout(host: ModuleHost) {
       const price = await host.requireSyncedPackagePrice(pack, input.currency)
       const discount = input.promotionCode ? await host.discounts.validate({ code: input.promotionCode, context: 'credit_package', userId: account.userId ?? undefined, accountId: account.accountId, currency: price.currency }) : null
       const customerId = await host.ensureCustomer(account)
-      const session = await host.requireStripe().createCheckoutSession({
+      const session = await taxedCheckout(host, {
         mode: 'payment',
         customerId,
         priceId: price.stripePriceId,
+        amountMinor: price.amountCents,
         successUrl: input.successUrl,
         cancelUrl: input.cancelUrl,
         metadata: { kind: 'credit_package', accountId: account.accountId, packageId: pack.id, userId: account.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '' },
@@ -100,10 +103,11 @@ export function createCheckout(host: ModuleHost) {
       if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
       const discount = input.promotionCode ? await host.discounts.validate({ code: input.promotionCode, context: 'one_time', userId: input.userId, accountId: account.accountId, currency: priced.currency }) : null
       const customerId = await host.ensureCustomer(account)
-      const session = await host.requireStripe().createCheckoutSession({
+      const session = await taxedCheckout(host, {
         mode: 'payment',
         customerId,
         priceId: priced.stripePriceId,
+        amountMinor: priced.amountCents,
         successUrl: input.successUrl,
         cancelUrl: input.cancelUrl,
         metadata: { kind: 'one_time', accountId: account.accountId, oneTimePriceId: offer.id, userId: input.userId ?? '', discountCodeId: discount?.id ?? '', promotionCode: input.promotionCode ?? '' },
