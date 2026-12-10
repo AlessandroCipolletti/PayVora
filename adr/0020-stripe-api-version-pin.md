@@ -20,9 +20,9 @@ Sources: [API versioning](https://docs.stripe.com/api-versions) and the [changel
 - Shared Payment Granted Tokens are `GET /v1/shared_payment/granted_tokens/:id`. Amount, currency, and expiry come from `usage_limits`. A consumed, resolved, or revoked token uses `deactivated_reason`. The profile is `agent_details.network_business_profile`. Confirm sends `payment_method_data[shared_payment_granted_token]` with no card type.
 - Cancel still sends `invoice_now` and `prorate`. Clearing a pause sends an empty `pause_collection`. Billing meters, meter events, subscription schedules, Customer Portal configuration, customer tax IDs, and SetupIntent `payment_method_options` match the pinned reference.
 
-## Revalidate with live Stripe
+## Checked in Stripe test mode
 
-The docs do not settle these, so they stay for a live check: invoice charge id (the pinned Invoice and Invoice Payment objects have no `charge`), SetupIntent `mandate_data` (accepted only with `confirm=true`, while Payvora leaves confirmation to the browser), and the MPP challenge receipt shape.
+The Stripe test-mode suite exercises the invoice charge id and SetupIntent `mandate_data`. The MPP challenge receipt stays unverified. See [Stripe test mode](../docs/agents/stripe-test-mode.md) and [Limitations](../docs/limitations.md).
 
 ## Upgrade
 

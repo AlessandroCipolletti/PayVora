@@ -2,6 +2,14 @@
 
 ## 0.1.0
 
+### Stripe test-mode suite
+
+Payvora's suite calls Stripe with a test key and runs the same scenarios on FakeStripe. It is not part of `pnpm test` or `pnpm run ci`. `liveStripeNetwork` is now `stripeTestModeSuite`, and that flag is `tested`. `stripeTestMode` records each capability as tested or skipped from the scenario catalog. Live mode and live MPP eligibility are not claimed. `hostedControlPlane` stays `unsupported`.
+
+The suite retries a hosted Checkout scenario once. `RealStripe` accepts a test-only customer test clock and retries idempotent calls on 429, 5xx, and network errors. Lookup keys move off inactive prices. A due downgrade releases the subscription schedule before the price change. Renewal billing counts metered usage, applies a coupon to the licensed subtotal, and records prorations. The invoice charge id is read from the invoice payment. Card confirmation sends SetupIntent `mandate_data`. An invalid tax id is rethrown instead of opening Checkout.
+
+The MPP challenge receipt stays unverified because Stripe does not document a test-mode MPP challenge and receipt.
+
 ### Public API validation
 
 Every public host method, HTTP route, MCP tool, guest-service input, buyer call, CLI JSON command, and Stripe port method checks its arguments and its result. A bad input is `INVALID_INPUT` (422). A bad result is `INVALID_OUTPUT` (500). The message names the field, the expected type, and the received value. Secret and payment-token values are left out. Query `limit` must be an integer string. A JSON boolean rejects the string `"false"`.
@@ -16,11 +24,11 @@ Dependency updates come from Dependabot. Patch and minor updates auto-merge afte
 
 ### Monthly CI
 
-Once a month, CI runs the full check and the recipes on Node 22 and Node 26. A placeholder job runs the existing Stripe test-mode script, succeeds when the test key is unset, and does not fail the release.
+Once a month, CI runs the full check and the recipes on Node 22 and Node 26. The Stripe test-mode workflow is separate. It does not run on pull requests, and a missing test key skips it without failing the release.
 
 ### Production evidence
 
-The capability manifest records `productionUsage`, the derived `productionVerified` view, and a `maintenance` policy. Boostrad is the first entry: live Checkout since 2026-12-20 on Payvora 1.0.0, with `lastVerified` left null until the verification workflow writes it. That workflow writes the date after a successful fetch and leaves the entry unchanged when the fetch fails. `liveStripeNetwork` stays unsupported. `tested` still means automated coverage.
+The capability manifest records `productionUsage`, the derived `productionVerified` view, and a `maintenance` policy. Boostrad is the first entry: live Checkout since 2026-12-20 on Payvora 1.0.0, with `lastVerified` left null until the verification workflow writes it. That workflow writes the date after a successful fetch and leaves the entry unchanged when the fetch fails. `stripeTestModeSuite` is the Stripe test-mode claim. `tested` still means automated coverage.
 
 ### Public usage endpoint
 
@@ -164,7 +172,7 @@ Schema 6 adds account email, name, and metadata, plus webhook inbox status. Post
 
 ### Docs
 
-Public docs now run from env and seed through mount, then the human, guest, and account paths: quickstart, concepts, compatibility, the decision tree, and the reference set. The skill states guest versus account rules, the indefinite access token, multi-currency prices, Nest and Next mounts, and stop conditions. The npm package ships `capabilities.json`, `payvora.integration.json`, and `schemas/`. `liveStripeNetwork` stays unsupported.
+Public docs now run from env and seed through mount, then the human, guest, and account paths: quickstart, concepts, compatibility, the decision tree, and the reference set. The skill states guest versus account rules, the indefinite access token, multi-currency prices, Nest and Next mounts, and stop conditions. The npm package ships `capabilities.json`, `payvora.integration.json`, and `schemas/`. `hostedControlPlane` stays unsupported.
 
 ### Host recipes
 

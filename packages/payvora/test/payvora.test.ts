@@ -1143,7 +1143,7 @@ test('phase 5 agent surfaces', async () => {
   assert.equal(integration.needs_account, false)
   assert.equal(integration.validation.command, 'pnpm run recipes')
   for (const recipe of integration.recipes) assert.ok(recipe.id && recipe.path && recipe.status)
-  assert.equal(caps.features.liveStripeNetwork, 'unsupported')
+  assert.equal(caps.features.stripeTestModeSuite, 'tested')
   assert.deepEqual(JSON.parse(readFileSync(new URL('../payvora.integration.json', import.meta.url), 'utf8')), integration)
   for (const file of ['capabilities.schema.json', 'cli-output.schema.json', 'config.schema.json', 'diagnostics.schema.json', 'integration-plan.schema.json', 'integration.schema.json', 'openapi.json', 'service.schema.json']) {
     assert.equal(readFileSync(path.join(root, 'packages/payvora/schemas', file), 'utf8'), readFileSync(path.join(root, 'schemas', file), 'utf8'), file)

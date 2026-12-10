@@ -222,7 +222,7 @@ export const CORE_FEATURE: CoreDefinition = {
     'retentionPruning',
     'computesTax',
     'managedPayments',
-    'liveStripeNetwork',
+    'stripeTestModeSuite',
     'hostedControlPlane',
     'payerWalletIssuance',
     'cryptoPayments',

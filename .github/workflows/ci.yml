@@ -74,14 +74,3 @@ jobs:
         run: node --experimental-strip-types scripts/assert-ci-node.ts
       - run: pnpm run ci
       - run: pnpm run recipes
-
-  stripe-test-placeholder:
-    name: Placeholder for a future Stripe test-mode suite
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-      - run: pnpm run test:stripe-test
-        env:
-          PAYVORA_STRIPE_TEST_KEY: ${{ secrets.PAYVORA_STRIPE_TEST_KEY }}

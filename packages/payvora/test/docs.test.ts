@@ -17,6 +17,7 @@ const featureFiles: Record<string, string> = {
   oneTimePrices: 'payvora.test.ts',
   creditPackages: 'payvora.test.ts',
   stripeSyncFake: 'payvora.test.ts',
+  stripeTestModeSuite: 'stripe-suite-matrix.ts',
   stripeHttpClient: 'stripe-version.test.ts',
   subscriptionCheckout: 'payvora.test.ts',
   creditDebit: 'payvora.test.ts',
@@ -341,7 +342,7 @@ test('production evidence matches the manifest and the code', () => {
   assert.equal(rendered.status, 0, rendered.stderr || rendered.stdout)
 
   const caps = JSON.parse(read('docs/agents/capabilities.json')) as {
-    descriptions: { liveStripeNetwork: string }
+    descriptions: { stripeTestModeSuite: string }
     features: Record<string, string>
     productionUsage: Array<{
       project: string
@@ -357,12 +358,13 @@ test('production evidence matches the manifest and the code', () => {
     maintenance: { status: string; maintainers: number; pinnedStripeApiVersion: string; supportedNode: string }
     notes: string
   }
-  assert.equal(caps.features.liveStripeNetwork, 'unsupported')
+  assert.equal(caps.features.stripeTestModeSuite, 'tested')
   assert.equal(
-    caps.descriptions.liveStripeNetwork,
-    'No automated test suite calls Stripe. See `productionUsage` for features running in live mode in production.',
+    caps.descriptions.stripeTestModeSuite,
+    'The Stripe test-mode suite exercises FakeStripe and Stripe test mode. Live mode and live MPP eligibility are not claimed. Read `stripeTestMode` with `tested` and `productionUsage`.',
   )
-  assert.match(caps.notes, /No automated test suite calls Stripe/)
+  assert.match(caps.notes, /Live mode and live MPP eligibility are not claimed/)
+  assert.match(caps.notes, /stripeTestMode/)
   assert.match(caps.notes, /productionUsage/)
   assert.equal(verificationAgrees('2026-12-20', null), true)
   assert.equal(verificationAgrees('2020-01-01', '2024-06-01'), true)

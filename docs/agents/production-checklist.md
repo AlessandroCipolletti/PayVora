@@ -9,5 +9,5 @@
 7. When tax mode is `stripe_tax`, confirm Stripe Tax is active, the head office is set, and a registration exists. Enable tax on existing subscriptions only with `--enable-tax-on-existing-subscriptions`, and only after accepting that exclusive prices can change what those customers pay.
 8. Guest cancel is allowed for an unpaid or failed order with no processing payment. Do not put payment secrets in MCP tools.
 9. Replace starter catalog amounts before live charges. `payvora worker run` needs `--register` so it loads handlers before it claims jobs.
-10. Confirm capabilities in `docs/agents/capabilities.json` before claiming a feature is tested. `liveStripeNetwork` stays `unsupported`.
+10. Confirm capabilities in `docs/agents/capabilities.json` before claiming a feature is tested. Read `stripeTestMode` with `tested` and `productionUsage`. `stripeTestModeSuite` is `tested` for Stripe test mode. Live mode and live MPP eligibility are not claimed. `hostedControlPlane` stays `unsupported`.
 11. Boostrad runs catalog, credits, credit-reservations, credit-debt, subscriptions, auto-top-up, account-purchases, discounts, trials, and vouchers on Checkout, with tax off, since 2026-12-20, on Payvora 1.0.0. That record is `productionUsage`. For every other feature, run a Stripe test-mode pass before live charges.

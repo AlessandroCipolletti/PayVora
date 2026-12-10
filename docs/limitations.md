@@ -2,7 +2,7 @@
 
 - Payvora is not the merchant of record. The host's Stripe account charges the customer.
 - `GET /v1/powered-by` stays off unless `publicUsageEndpoint.enabled` is true. The response is the library name and, by default, only the major version. Publishing the exact version helps an attacker find installs with a known issue, which is why `major` is the default.
-- There is no automated live Stripe suite. `liveStripeNetwork` is `unsupported`. Production use is `productionUsage` in [capabilities.json](agents/capabilities.json). `RealStripe` is covered with a mocked `fetch`. It retries idempotent calls on 429, 5xx, and network errors, and does not retry other client errors.
+- The Stripe test-mode suite exercises FakeStripe and Stripe test mode. `stripeTestModeSuite` is `tested`. Live mode and live MPP eligibility are not claimed. Production use is `productionUsage` in [capabilities.json](agents/capabilities.json). Read `stripeTestMode` with `tested` and `productionUsage`. `RealStripe` is also covered with a mocked `fetch`. It retries idempotent calls on 429, 5xx, and network errors, and does not retry other client errors.
 - MPP here is a Stripe fiat `charge` challenge: HTTP 402, `WWW-Authenticate: Payment`, then `Authorization: Payment`. Crypto and stablecoin modes are not implemented.
 - Shared payment tokens are verified before confirm. FakeStripe checks amount, currency, expiry, single use, and, for MPP, challenge and profile binding. RealStripe reads `GET /v1/shared_payment/granted_tokens/:id` (`usage_limits`, `deactivated_reason`, `agent_details.network_business_profile`) and confirms with `payment_method_data[shared_payment_granted_token]`. A `processing` attempt or account purchase stays blocking until Stripe reports a terminal PaymentIntent; `payvora reconcile --apply` retrieves that intent and settles or releases the channel. A repeated settle does not write a second payment log.
 - Feature gating (which plan may invite members, and similar product rules) stays in the host.
@@ -24,6 +24,18 @@ Payvora never computes tax and does not support Managed Payments. Stripe Tax cov
 
 `payvora reconcile --apply` replaces prices whose Stripe `tax_behavior` is `unspecified`. It does not enable tax on an existing subscription. `--enable-tax-on-existing-subscriptions` is the only path that does, and exclusive prices can change what existing customers pay. Details: [Tax](guides/tax.md).
 
-## Revalidate with live Stripe
+## Verified in Stripe test mode
 
-There is no automated live Stripe suite. Production use is `productionUsage` in [capabilities.json](agents/capabilities.json). SPT, MPP, and tax stay on this list because the production entry is Checkout only and tax mode is off. These calls still need a live check before production: SPT verification (`GET /v1/shared_payment/granted_tokens/:id`), the invoice charge id (the pinned Invoice and Invoice Payment objects have no `charge` field), a SetupIntent `mandate_data` value (the pinned API accepts it only when that request also sets `confirm` to true, and Payvora creates the intent for the browser to confirm), the MPP challenge receipt, `GET /v1/tax/settings` (`status`, `head_office.address`), `GET /v1/tax/registrations`, a Price `tax_behavior` of `unspecified`, and `POST /v1/subscriptions/:id` with `automatic_tax[enabled]=true` on a subscription that did not already have automatic tax.
+These calls are covered by a scenario that is not skipped. The catalog is [Stripe test mode](agents/stripe-test-mode.md).
+
+- SPT verification (`GET /v1/shared_payment/granted_tokens/:id`) is `spt-charges`. When the sandbox has no shared payment token access, that scenario's skip reason is the listed reason for `verifySpt`, `confirmSptPayment`, and `createSubscriptionFromCharge`.
+- The invoice charge id is `invoice-charge-id`.
+- SetupIntent `mandate_data` is `card-trial`.
+- `GET /v1/tax/settings` (`status`, `head_office.address`) is `doctor`.
+- `GET /v1/tax/registrations` is `doctor`.
+- A Price `tax_behavior` of `unspecified` is `tax-fields-on-prices`.
+- `POST /v1/subscriptions/:id` with `automatic_tax[enabled]=true` on a subscription that did not already have automatic tax is `tax-enable-existing`.
+
+## Still unverified
+
+The MPP challenge receipt stays unverified. `mpp` is skipped because Stripe does not document a test-mode MPP challenge and receipt. Live mode and live MPP eligibility are not claimed.

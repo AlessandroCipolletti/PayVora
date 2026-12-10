@@ -9,7 +9,7 @@ Stop and tell the user when the request needs any of these:
 - Crypto, stablecoin, or a payer wallet
 - Marketplace Connect payouts
 - Tax collected on an agent or machine payment. Payvora does not cover that path. Checkout, or pricing outside Payvora, are the options. Payvora never computes tax. The coverage table is [Tax](../../../docs/guides/tax.md).
-- A claim that an automated live Stripe suite exists, or that live Stripe or live MPP was tested. `liveStripeNetwork` is `unsupported`
+- A claim that live mode or live MPP eligibility was tested. `stripeTestModeSuite` covers Stripe test mode only. Live mode and live MPP eligibility are not claimed
 - Publishing `payvora`. That is a maintainer action
 - Importing Filevora from Payvora, or adding a Filevora dependency to this package
 - A Nest or Next npm subpath

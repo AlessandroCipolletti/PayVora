@@ -10,7 +10,7 @@ An entry does not include testimonials, quotes, logos, revenue, or volume unless
 
 `verification.lastVerified` is written only by the verification workflow. A human leaves it null when adding an entry. A failed check never removes or edits an entry. A human removes an entry when the project stops running Payvora.
 
-Production evidence does not replace `tested`. `tested` still means an automated test in this repository covers the flag. `liveStripeNetwork` stays `unsupported`.
+Production evidence does not replace `tested`. `tested` still means an automated test in this repository covers the flag. `stripeTestModeSuite` records the Stripe test-mode suite. Live mode and live MPP eligibility are not claimed. `hostedControlPlane` stays `unsupported`.
 
 Payvora was extracted from Boostrad's billing code. See [ADR 0002](0002-boostrad-billing-as-reference.md).
 

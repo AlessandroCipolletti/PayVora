@@ -1,0 +1,183 @@
+name: stripe-test-mode
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 9 1 * *"
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Scenario id
+        required: false
+        type: string
+      feature:
+        description: Feature id
+        required: false
+        type: string
+      tier:
+        description: Tier
+        required: false
+        type: choice
+        options:
+          - api
+          - checkout-ui
+          - all
+        default: api
+
+concurrency:
+  group: stripe-test-mode
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.tier == 'api' || inputs.tier == 'all')
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment: stripe-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Run the API tier
+        run: |
+          args=(--tier api --backend both --events poll --report reports/api.json)
+          if [ -n "${SUITE_SCENARIO}" ]; then
+            args+=(--scenario "${SUITE_SCENARIO}")
+          fi
+          if [ -n "${SUITE_FEATURE}" ]; then
+            args+=(--feature "${SUITE_FEATURE}")
+          fi
+          pnpm run test:stripe "${args[@]}"
+        env:
+          PAYVORA_STRIPE_TEST_KEY: ${{ secrets.PAYVORA_STRIPE_TEST_KEY }}
+          SUITE_SCENARIO: ${{ inputs.scenario }}
+          SUITE_FEATURE: ${{ inputs.feature }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stripe-test-mode-api
+          path: |
+            reports/api.json
+            reports/api.md
+          if-no-files-found: ignore
+
+  webhooks-cli:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.tier == 'api' || inputs.tier == 'all')
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment: stripe-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Run webhook scenarios with the Stripe CLI
+        run: |
+          if [ -z "${PAYVORA_STRIPE_TEST_KEY}" ]; then
+            pnpm run test:stripe --scenario webhook-ingestion --scenario subscription-renewal --scenario disputes --scenario card-trial --events cli
+            exit 0
+          fi
+          curl -fsSL https://packages.stripe.dev/api/security/keypair/stripe-cli-gpg/public | gpg --dearmor | sudo tee /usr/share/keyrings/stripe.gpg >/dev/null
+          echo "deb [signed-by=/usr/share/keyrings/stripe.gpg] https://packages.stripe.dev/stripe-cli-debian-local stable main" | sudo tee /etc/apt/sources.list.d/stripe.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y stripe
+          args=(--events cli --report reports/cli.json)
+          if [ -n "${SUITE_SCENARIO}" ]; then
+            case "${SUITE_SCENARIO}" in
+              webhook-ingestion|subscription-renewal|disputes|card-trial)
+                args+=(--scenario "${SUITE_SCENARIO}")
+                ;;
+              *)
+                exit 0
+                ;;
+            esac
+          else
+            args+=(--scenario webhook-ingestion --scenario subscription-renewal --scenario disputes --scenario card-trial)
+          fi
+          if [ -n "${SUITE_FEATURE}" ]; then
+            args+=(--feature "${SUITE_FEATURE}")
+          fi
+          pnpm run test:stripe "${args[@]}"
+        env:
+          PAYVORA_STRIPE_TEST_KEY: ${{ secrets.PAYVORA_STRIPE_TEST_KEY }}
+          SUITE_SCENARIO: ${{ inputs.scenario }}
+          SUITE_FEATURE: ${{ inputs.feature }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stripe-test-mode-webhooks-cli
+          path: |
+            reports/cli.json
+            reports/cli.md
+          if-no-files-found: ignore
+
+  checkout-ui:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.tier == 'checkout-ui' || inputs.tier == 'all')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: stripe-test
+    continue-on-error: true
+    outputs:
+      outcome: ${{ steps.record.outputs.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - id: suite
+        name: Run hosted Checkout
+        run: |
+          if [ -z "${PAYVORA_STRIPE_TEST_KEY}" ]; then
+            pnpm run test:stripe --tier checkout-ui
+            exit 0
+          fi
+          pnpm exec playwright install chromium
+          args=(--tier checkout-ui --backend stripe --report reports/ui.json)
+          if [ -n "${SUITE_SCENARIO}" ]; then
+            args+=(--scenario "${SUITE_SCENARIO}")
+          fi
+          if [ -n "${SUITE_FEATURE}" ]; then
+            args+=(--feature "${SUITE_FEATURE}")
+          fi
+          pnpm run test:stripe "${args[@]}"
+        env:
+          PAYVORA_STRIPE_TEST_KEY: ${{ secrets.PAYVORA_STRIPE_TEST_KEY }}
+          SUITE_SCENARIO: ${{ inputs.scenario }}
+          SUITE_FEATURE: ${{ inputs.feature }}
+      - id: record
+        if: always()
+        run: echo "outcome=${{ steps.suite.outcome }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stripe-test-mode-checkout-ui
+          path: |
+            reports/ui.json
+            reports/ui.md
+          if-no-files-found: ignore
+
+  issue:
+    needs: [api, webhooks-cli, checkout-ui]
+    if: always() && github.ref == 'refs/heads/main' && github.event_name == 'schedule' && (needs.api.result == 'failure' || needs.webhooks-cli.result == 'failure' || needs.checkout-ui.outputs.outcome == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: stripe-test-mode-*
+          path: reports
+      - name: Open or update one issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_NAME: schedule
+          API_FAILED: ${{ needs.api.result == 'failure' }}
+          CLI_FAILED: ${{ needs.webhooks-cli.result == 'failure' }}
+          UI_FAILED: ${{ needs.checkout-ui.outputs.outcome == 'failure' }}
+        run: |
+          api=$(find reports -name 'api.md' -print -quit || true)
+          cli=$(find reports -name 'cli.md' -print -quit || true)
+          ui=$(find reports -name 'ui.md' -print -quit || true)
+          STRIPE_REPORT_API="$api" STRIPE_REPORT_CLI="$cli" STRIPE_REPORT_UI="$ui" node --experimental-strip-types scripts/stripe-test-mode-issue.ts --failed

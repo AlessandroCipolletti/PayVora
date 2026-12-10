@@ -70,7 +70,7 @@ The pinned Stripe API version is `2026-11-18.endive`. Node support is `>=22.13`.
 | Channels | `checkout` by default. `spt` and `mpp` are opt-in. MPP needs a Stripe business profile id |
 | Filevora | Not a dependency. A host may install both; table prefixes differ |
 | Hosted control plane | Unsupported |
-| Live Stripe network claim | No automated Stripe suite. Production use is `productionUsage` in [capabilities.json](docs/agents/capabilities.json) |
+| Stripe test-mode suite | `stripeTestModeSuite` is `tested`. Live mode and live MPP eligibility are not claimed. Read `stripeTestMode` with `tested` and `productionUsage` in [capabilities.json](docs/agents/capabilities.json) |
 | Tax | Payvora never computes tax. Stripe Tax runs only when `stripe.tax.mode` is `stripe_tax`. Quotes keep the catalog amount and return `taxTreatment`. SPT and MPP charges are not taxed. Managed Payments is unsupported. See [Tax](docs/guides/tax.md) |
 
 Required env names are listed in the capability manifest (`PAYVORA_DATABASE_URL`, Stripe keys/mode/channels, optional business profile, `PAYVORA_LIVE_AUTHORIZED`). Details: [docs/compatibility.md](docs/compatibility.md), [docs/configuration.md](docs/configuration.md).
@@ -87,7 +87,7 @@ Each area below ships in this package. Automated coverage status lives only in [
 - **Ops.** CLI (`migrate`, `doctor`, `inspect`, `init`, `reconcile`, `manifest`, catalog seed/sync, buyer CLI, `worker run --register`, `mcp`), OpenAPI-shaped HTTP routes, discovery export, config validate, FakeStripe test scenarios, Nest/Next/Node recipes and init recipes.
 - **Buyer surfaces.** Typed buyer client, MCP read/pay tools over stdio, and merchant-facing discovery for coding agents and runtime buyers. Server secrets stay out of buyer/MCP tool arguments.
 
-Unsupported in the manifest today: `liveStripeNetwork`, `hostedControlPlane`, `payerWalletIssuance`, `cryptoPayments`.
+Unsupported in the manifest today: `hostedControlPlane`, `payerWalletIssuance`, `cryptoPayments`. `stripeTestModeSuite` is `tested` for Stripe test mode. Live mode and live MPP eligibility are not claimed.
 
 What a preset installs, including core:
 

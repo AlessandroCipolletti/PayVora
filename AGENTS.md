@@ -37,4 +37,4 @@ node packages/payvora/bin/payvora.js --help
 
 ## Milestones
 
-Shipped behavior is listed in [CHANGELOG.md](CHANGELOG.md). `liveStripeNetwork` stays `unsupported`. Publishing is still a maintainer action. Do not depend on Filevora. A host may install both. Payvora does not publish framework packages.
+Shipped behavior is listed in [CHANGELOG.md](CHANGELOG.md). `stripeTestModeSuite` is `tested` for Stripe test mode. Live mode and live MPP eligibility are not claimed. `hostedControlPlane` stays `unsupported`. Publishing is still a maintainer action. Do not depend on Filevora. A host may install both. Payvora does not publish framework packages.

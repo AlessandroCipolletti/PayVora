@@ -41,13 +41,12 @@ function classify(version: string, expectedMajor: string): string {
   return result.stdout.trim()
 }
 
-test('monthly CI stays on Node 22 and Node 26 and the Stripe placeholder does not fail the release', () => {
+test('monthly CI stays on Node 22 and Node 26', () => {
   const workflow = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8')
   assert.match(workflow, /schedule:\n\s+- cron: "0 9 1 \* \*"/)
   const testJob = jobBlock(workflow, 'test')
   const recipesJob = jobBlock(workflow, 'recipes')
   const monthly = jobBlock(workflow, 'monthly')
-  const placeholder = jobBlock(workflow, 'stripe-test-placeholder')
   assert.match(testJob, /node: \[22, 24\]/)
   assert.match(testJob, /github\.event_name != 'schedule'/)
   assert.match(recipesJob, /node: \[22, 24\]/)
@@ -60,10 +59,7 @@ test('monthly CI stays on Node 22 and Node 26 and the Stripe placeholder does no
   assert.match(monthly, /scripts\/assert-ci-node\.ts/)
   assert.match(monthly, /\.\/\.github\/actions\/setup/)
   assert.equal(monthly.includes('continue-on-error'), false)
-  assert.match(placeholder, /Placeholder for a future Stripe test-mode suite/)
-  assert.match(placeholder, /continue-on-error: true/)
-  assert.match(placeholder, /pnpm run test:stripe-test/)
-  assert.match(placeholder, /PAYVORA_STRIPE_TEST_KEY: \$\{\{ secrets\.PAYVORA_STRIPE_TEST_KEY \}\}/)
+  assert.equal(workflow.includes('stripe-test-placeholder'), false)
   for (const file of ['README.md', 'packages/payvora/README.md']) {
     const text = readFileSync(join(root, file), 'utf8')
     const badgeAt = text.indexOf(badge)
@@ -73,6 +69,90 @@ test('monthly CI stays on Node 22 and Node 26 and the Stripe placeholder does no
     assert.ok(badgeAt < regionAt, file)
   }
 })
+
+test('the Stripe test-mode workflow stays off pull requests and keeps three jobs', () => {
+  const workflow = readFileSync(join(root, '.github/workflows/stripe-test-mode.yml'), 'utf8')
+  assert.match(workflow, /push:\n\s+branches: \[main\]/)
+  assert.match(workflow, /schedule:\n\s+- cron: "0 9 1 \* \*"/)
+  assert.match(workflow, /workflow_dispatch:/)
+  assert.equal(workflow.includes('pull_request'), false)
+  assert.match(workflow, /group: stripe-test-mode/)
+  assert.match(workflow, /cancel-in-progress: false/)
+  assert.equal((workflow.match(/environment: stripe-test/g) ?? []).length, 3)
+  const api = jobBlock(workflow, 'api')
+  const cli = jobBlock(workflow, 'webhooks-cli')
+  const ui = jobBlock(workflow, 'checkout-ui')
+  const issue = jobBlock(workflow, 'issue')
+  assert.match(api, /timeout-minutes: 180/)
+  assert.match(api, /--tier api/)
+  assert.match(api, /--backend both/)
+  assert.match(api, /--events poll/)
+  assert.equal(api.includes('continue-on-error'), false)
+  assert.match(cli, /timeout-minutes: 50/)
+  assert.match(cli, /--events cli/)
+  assert.match(cli, /webhook-ingestion/)
+  assert.match(cli, /subscription-renewal/)
+  assert.match(cli, /disputes/)
+  assert.match(cli, /card-trial/)
+  assert.match(cli, /stripe-cli-gpg/)
+  assert.match(ui, /timeout-minutes: 90/)
+  assert.match(ui, /continue-on-error: true/)
+  assert.match(ui, /--tier checkout-ui/)
+  assert.match(ui, /playwright install chromium/)
+  for (const job of [api, cli, ui]) {
+    assert.match(job, /github\.ref == 'refs\/heads\/main'/)
+    assert.match(job, /environment: stripe-test/)
+    assert.match(job, /actions\/upload-artifact@v4/)
+    assert.match(job, /PAYVORA_STRIPE_TEST_KEY: \$\{\{ secrets\.PAYVORA_STRIPE_TEST_KEY \}\}/)
+    assert.equal(job.includes('issues: write'), false)
+  }
+  assert.match(issue, /issues: write/)
+  assert.match(issue, /github\.event_name == 'schedule'/)
+  assert.match(issue, /scripts\/stripe-test-mode-issue\.ts/)
+  assert.match(issue, /needs\.checkout-ui\.outputs\.outcome == 'failure'/)
+  const absent = decideSuite({ event: 'push', failed: true })
+  const present = decideSuite({ event: 'schedule', failed: true })
+  const passing = decideSuite({ event: 'schedule', failed: false })
+  assert.equal(absent, '{"issue":false}')
+  assert.equal(present, '{"issue":true}')
+  assert.equal(passing, '{"issue":false}')
+  const merged = mergeSuite([
+    { title: 'API', summary: 'api failed sk_test_secret' },
+    { title: 'Webhooks CLI', summary: 'cli failed' },
+  ])
+  assert.equal(merged.includes('sk_test_secret'), false)
+  assert.match(merged, /## API/)
+  assert.match(merged, /## Webhooks CLI/)
+  assert.match(merged, /The summary was omitted because it contained a key shape/)
+  const replaced = mergeSuite([
+    { title: 'API', summary: 'first' },
+    { title: 'API', summary: 'second' },
+  ])
+  assert.equal(replaced.includes('first'), false)
+  assert.match(replaced, /second/)
+})
+
+function decideSuite(input: { event: string; failed: boolean }): string {
+  const dir = mkdtempSync(join(tmpdir(), 'payvora-stripe-suite-'))
+  const file = join(dir, 'input.json')
+  writeFileSync(file, JSON.stringify(input))
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', join(root, 'scripts/stripe-test-mode-issue.ts'), '--fixture', file], {
+    encoding: 'utf8',
+  })
+  assert.equal(result.status, 0, result.stderr || result.stdout)
+  return result.stdout.trim()
+}
+
+function mergeSuite(sections: Array<{ title: string; summary: string }>): string {
+  const dir = mkdtempSync(join(tmpdir(), 'payvora-stripe-merge-'))
+  const file = join(dir, 'input.json')
+  writeFileSync(file, JSON.stringify({ sections }))
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', join(root, 'scripts/stripe-test-mode-issue.ts'), '--merge-fixture', file], {
+    encoding: 'utf8',
+  })
+  assert.equal(result.status, 0, result.stderr || result.stdout)
+  return result.stdout
+}
 
 test('Dependabot groups routine updates and merges them only after CI succeeds', () => {
   const config = readFileSync(join(root, '.github/dependabot.yml'), 'utf8')

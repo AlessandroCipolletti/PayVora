@@ -162,8 +162,8 @@ test('capabilities selection matches the registry and keeps flag status', () => 
     assert.equal(['tested', 'supported', 'unsupported'].includes(status), true, flag)
     assert.equal(typeof selection.flags[flag], 'string', flag)
   }
-  assert.equal(caps.features.liveStripeNetwork, 'unsupported')
-  assert.equal(selection.flags.liveStripeNetwork, 'core')
+  assert.equal(caps.features.stripeTestModeSuite, 'tested')
+  assert.equal(selection.flags.stripeTestModeSuite, 'core')
   assert.equal(selection.flags.planCatalog, 'catalog')
   assert.equal(selection.features.subscriptions.requires.all.includes('credits' as FeatureId), false)
 })
