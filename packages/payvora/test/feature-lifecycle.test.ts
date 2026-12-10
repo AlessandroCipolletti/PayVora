@@ -229,6 +229,41 @@ test('catalog-versions publishes one default catalog and binds current subscribe
   await check.close()
 })
 
+test('catalog-versions finishes when there are no current prices', async () => {
+  const emptyUrl = databaseUrl('catalog-empty')
+  const empty = await openMigrated(emptyUrl, 'saas')
+  await empty.close()
+  assert.equal((await featuresEnableCommand(cliEnv(emptyUrl, 'saas'), ['catalog-versions'], { apply: true })).unchanged, false)
+  assert.equal((await featuresEnableCommand(cliEnv(emptyUrl, 'saas'), ['catalog-versions'], { apply: true })).unchanged, true)
+  await assertCatalogActivationFinished(emptyUrl)
+
+  const inactiveUrl = databaseUrl('catalog-inactive')
+  const inactive = await openMigrated(inactiveUrl, 'saas')
+  const plan = await inactive.catalog.upsertPlan(planInput)
+  await inactive.store.db.run('UPDATE payvora_plan_prices SET active=0 WHERE plan_id=?', [plan.id])
+  await inactive.close()
+  await featuresEnableCommand(cliEnv(inactiveUrl, 'saas'), ['catalog-versions'], { apply: true })
+  await assertCatalogActivationFinished(inactiveUrl)
+})
+
+async function assertCatalogActivationFinished(url: string): Promise<void> {
+  const check = createPayvora({
+    storage: { databaseUrl: url },
+    features: ['catalog', 'subscriptions', 'account-purchases', 'discounts', 'catalog-versions'],
+    featureEnv: null,
+    stripe,
+  })
+  await check.readyPromise()
+  const catalogs = await check.store.db.all('SELECT id FROM payvora_catalogs')
+  const status = await check.store.db.get<{ activation_status: string }>('SELECT activation_status FROM payvora_features WHERE feature=?', ['catalog-versions'])
+  assert.equal(catalogs.length, 0)
+  assert.equal(status?.activation_status, 'complete')
+  await check.accounts.get('missing')
+  const doctor = await check.doctor()
+  assert.equal(doctor.checks.find((item) => item.id === 'feature_activation')?.ok, true)
+  await check.close()
+}
+
 test('metered-overage and auto-top-up sync only plans configured to use them', async () => {
   const meteredUrl = databaseUrl('meter')
   const metered = await openMigrated(meteredUrl, 'saas-credits')

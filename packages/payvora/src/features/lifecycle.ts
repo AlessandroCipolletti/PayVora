@@ -316,6 +316,9 @@ async function activateCatalogVersions(payvora: Payvora, processed: { count: num
     }
   }
   if (!catalog) {
+    if (!(await hasCurrentPrices(payvora))) {
+      return
+    }
     const draft = await payvora.catalogs.createDraft({ name: 'Current', metadata: { source: 'feature-activation', feature: ACTIVATION_CATALOG } })
     catalog = draft.catalog ?? null
     halt(processed, failAfter, 'catalog-versions')
@@ -325,6 +328,10 @@ async function activateCatalogVersions(payvora: Payvora, processed: { count: num
   }
   if (catalog.status === 'draft') {
     await copyCurrentPrices(payvora, catalog.id)
+    const drafted = await payvora.store.listCatalogEntries(catalog.id)
+    if (drafted.length === 0) {
+      return
+    }
     await payvora.catalogs.publish(catalog.id)
     catalog = (await payvora.store.getCatalog(catalog.id)) ?? catalog
   }
@@ -341,6 +348,23 @@ async function activateCatalogVersions(payvora: Payvora, processed: { count: num
     await payvora.store.updateAccount(account.accountId, { catalogId: catalog.id, catalogEntryId: entry.id })
     halt(processed, failAfter, 'catalog-versions')
   }
+}
+
+async function hasCurrentPrices(payvora: Payvora): Promise<boolean> {
+  for (const plan of await listPlansSafe(payvora)) {
+    if (!plan.isActive) {
+      continue
+    }
+    try {
+      const prices = await payvora.store.listPrices(plan.id)
+      if (prices.some((price) => price.active)) {
+        return true
+      }
+    } catch {
+      continue
+    }
+  }
+  return false
 }
 
 async function copyCurrentPrices(payvora: Payvora, catalogId: string): Promise<void> {
