@@ -64,8 +64,9 @@ interface FakePrice {
 }
 
 export class FakeStripe implements StripePort {
-  constructor() {
+  constructor(options?: { testMode?: { customerTestClock?: string } }) {
     installStripeChecks(this, stripeContracts)
+    void options
   }
 
   readonly products = new Map<string, { id: string; name: string; taxCode?: string }>()

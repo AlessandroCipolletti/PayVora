@@ -4,6 +4,7 @@ import test from 'node:test'
 import { configValidateCommand } from '../dist/cli/commands.js'
 import { PayvoraError } from '../dist/errors.js'
 import { createPayvora } from '../dist/server/index.js'
+import { FakeStripe } from '../dist/stripe/fake.js'
 import { RealStripe, STRIPE_API_VERSION } from '../dist/stripe/real.js'
 import { createTestPayvora } from '../dist/testing/index.js'
 
@@ -141,4 +142,164 @@ test('a webhook from another api version is still handled and doctor warns', asy
   })
   assert.equal((await overridden.doctor()).checks.find((check) => check.id === 'webhook_api_version')?.level, 'pass')
   await overridden.close()
+})
+
+test('RealStripe retries a safe call and leaves other client errors alone', async () => {
+  const calls: string[] = []
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input)
+    const method = init?.method ?? 'GET'
+    calls.push(`${method} ${url}`)
+    if (method === 'GET' && calls.filter((call) => call.startsWith('GET')).length === 1) {
+      return new Response(JSON.stringify({ error: { message: 'unavailable', code: 'api_error' } }), { status: 500 })
+    }
+    if (method === 'GET') {
+      return new Response(JSON.stringify({ id: 'pi_1', status: 'succeeded', amount: 100, currency: 'usd' }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ error: { message: 'no', code: 'api_error' } }), { status: 500 })
+  }
+  const stripe = new RealStripe({ secretKey: 'sk_test_example', fetchImpl })
+  const intent = await stripe.retrievePaymentIntent('pi_1')
+  assert.equal(intent.status, 'succeeded')
+  assert.equal(calls.filter((call) => call.startsWith('GET')).length, 2)
+  await assert.rejects(() => stripe.ensureProduct({ name: 'Once' }), (error: PayvoraError) => error.code === 'STRIPE_ERROR')
+  assert.equal(calls.filter((call) => call.startsWith('POST')).length, 1)
+
+  let refunds = 0
+  const refundKeys: Array<string | null> = []
+  const idempotent: typeof fetch = async (_input, init) => {
+    refunds += 1
+    refundKeys.push(new Headers(init?.headers).get('Idempotency-Key'))
+    if (refunds === 1) {
+      return new Response(JSON.stringify({ error: { message: 'down', code: 'api_error' } }), { status: 503 })
+    }
+    return new Response(JSON.stringify({ id: 're_1', status: 'succeeded', amount: 50 }), { status: 200 })
+  }
+  const keyed = new RealStripe({ secretKey: 'sk_test_example', fetchImpl: idempotent })
+  const refund = await keyed.refundPayment({ idempotencyKey: 'refund-1', paymentIntentId: 'pi_1' })
+  assert.equal(refund.id, 're_1')
+  assert.equal(refunds, 2)
+  assert.deepEqual(refundKeys, ['refund-1', 'refund-1'])
+
+  let limited = 0
+  const alwaysDown: typeof fetch = async () => {
+    limited += 1
+    return new Response(JSON.stringify({ error: { message: 'down', code: 'api_error' } }), { status: 500 })
+  }
+  const bounded = new RealStripe({ secretKey: 'sk_test_example', fetchImpl: alwaysDown })
+  await assert.rejects(() => bounded.retrievePaymentIntent('pi_down'), (error: PayvoraError) => error.code === 'STRIPE_ERROR' && error.details.status === 500)
+  assert.equal(limited, 4)
+
+  let bad = 0
+  const rejected: typeof fetch = async () => {
+    bad += 1
+    return new Response(JSON.stringify({ error: { message: 'bad', code: 'parameter_invalid' } }), { status: 400 })
+  }
+  const client = new RealStripe({ secretKey: 'sk_test_example', fetchImpl: rejected })
+  await assert.rejects(() => client.retrievePaymentIntent('pi_bad'), (error: PayvoraError) => error.code === 'STRIPE_ERROR' && error.details.status === 400)
+  assert.equal(bad, 1)
+
+  let limitedPost = 0
+  const rateLimited: typeof fetch = async () => {
+    limitedPost += 1
+    return new Response(JSON.stringify({ error: { message: 'slow', code: 'rate_limit' } }), { status: 429, headers: { 'retry-after': '30' } })
+  }
+  const unkeyed = new RealStripe({ secretKey: 'sk_test_example', fetchImpl: rateLimited })
+  await assert.rejects(() => unkeyed.ensureProduct({ name: 'Once' }), (error: PayvoraError) => error.code === 'STRIPE_ERROR' && error.details.status === 429)
+  assert.equal(limitedPost, 1)
+
+  let dropped = 0
+  const droppedPost: typeof fetch = async () => {
+    dropped += 1
+    throw new Error('connect ECONNRESET')
+  }
+  const unsafe = new RealStripe({ secretKey: 'sk_test_example', fetchImpl: droppedPost })
+  await assert.rejects(() => unsafe.ensureProduct({ name: 'Once' }), (error: PayvoraError) => error.code === 'STRIPE_ERROR')
+  assert.equal(dropped, 1)
+})
+
+test('RealStripe waits for Retry-After and retries a dropped connection', async () => {
+  let attempts = 0
+  const started = Date.now()
+  const fetchImpl: typeof fetch = async () => {
+    attempts += 1
+    if (attempts === 1) {
+      return new Response(JSON.stringify({ error: { message: 'slow', code: 'rate_limit' } }), { status: 429, headers: { 'retry-after': '0.2' } })
+    }
+    return new Response(JSON.stringify({ id: 'pi_wait', status: 'succeeded', amount: 1, currency: 'usd' }), { status: 200 })
+  }
+  const stripe = new RealStripe({ secretKey: 'sk_test_example', fetchImpl })
+  await stripe.retrievePaymentIntent('pi_wait')
+  assert.equal(attempts, 2)
+  assert.ok(Date.now() - started >= 150)
+
+  let network = 0
+  const flaky: typeof fetch = async () => {
+    network += 1
+    if (network === 1) {
+      throw new Error('connect ECONNRESET')
+    }
+    return new Response(JSON.stringify({ id: 'pi_net', status: 'succeeded', amount: 1, currency: 'usd' }), { status: 200 })
+  }
+  const recovered = new RealStripe({ secretKey: 'sk_test_example', fetchImpl: flaky })
+  const intent = await recovered.retrievePaymentIntent('pi_net')
+  assert.equal(intent.id, 'pi_net')
+  assert.equal(network, 2)
+
+  let dated = 0
+  const datedStart = Date.now()
+  const datedFetch: typeof fetch = async () => {
+    dated += 1
+    if (dated === 1) {
+      return new Response(JSON.stringify({ error: { message: 'slow', code: 'rate_limit' } }), {
+        status: 429,
+        headers: { 'retry-after': new Date(Date.now() + 2500).toUTCString() },
+      })
+    }
+    return new Response(JSON.stringify({ id: 'pi_date', status: 'succeeded', amount: 1, currency: 'usd' }), { status: 200 })
+  }
+  const datedStripe = new RealStripe({ secretKey: 'sk_test_example', fetchImpl: datedFetch })
+  await datedStripe.retrievePaymentIntent('pi_date')
+  assert.equal(dated, 2)
+  assert.ok(Date.now() - datedStart >= 1000)
+
+  let stale = 0
+  const staleStart = Date.now()
+  const staleFetch: typeof fetch = async () => {
+    stale += 1
+    if (stale === 1) {
+      return new Response(JSON.stringify({ error: { message: 'slow', code: 'rate_limit' } }), {
+        status: 429,
+        headers: { 'retry-after': new Date(Date.now() - 60_000).toUTCString() },
+      })
+    }
+    return new Response(JSON.stringify({ id: 'pi_stale', status: 'succeeded', amount: 1, currency: 'usd' }), { status: 200 })
+  }
+  const staleStripe = new RealStripe({ secretKey: 'sk_test_example', fetchImpl: staleFetch })
+  await staleStripe.retrievePaymentIntent('pi_stale')
+  assert.equal(stale, 2)
+  assert.ok(Date.now() - staleStart < 1000)
+})
+
+test('a test clock is sent only with a test key, and a metadata tag fills a write that had none', async () => {
+  assert.throws(() => new RealStripe({ secretKey: 'sk_live_example', testMode: { customerTestClock: 'clock_1' } }), (error: PayvoraError) => error.code === 'INVALID_INPUT' && error.details.field === 'testMode')
+  const bodies: string[] = []
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    bodies.push(String(init?.body ?? ''))
+    return new Response(JSON.stringify({ id: 'cus_1' }), { status: 200 })
+  }
+  const clocked = new RealStripe({ secretKey: 'rk_test_example', fetchImpl, testMode: { customerTestClock: 'clock_1' } })
+  await clocked.createCustomer({ accountId: 'acct' })
+  assert.match(bodies[0] ?? '', /test_clock=clock_1/)
+  const secretClock = new RealStripe({ secretKey: 'sk_test_example', fetchImpl, testMode: { customerTestClock: 'clock_2' }, requestMetadataTag: () => ({ payvora_test_run: 'run_2' }) })
+  await secretClock.createCustomer({ accountId: 'acct' })
+  assert.match(bodies[1] ?? '', /test_clock=clock_2/)
+  assert.match(bodies[1] ?? '', /metadata%5Bpayvora_test_run%5D=run_2/)
+  assert.match(bodies[1] ?? '', /metadata%5Baccount_id%5D=acct/)
+  const tagged = new RealStripe({ secretKey: 'sk_test_example', fetchImpl, requestMetadataTag: { payvora_test_run: 'run_1' } })
+  await tagged.updateCustomer({ customerId: 'cus_1', email: 'a@example.com' })
+  assert.match(bodies[2] ?? '', /metadata%5Bpayvora_test_run%5D=run_1/)
+  const fake = new FakeStripe({ testMode: { customerTestClock: 'clock_1' } })
+  const customer = await fake.createCustomer({ accountId: 'acct' })
+  assert.equal(customer.id.startsWith('cus_'), true)
 })

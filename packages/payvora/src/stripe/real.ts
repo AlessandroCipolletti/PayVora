@@ -14,22 +14,37 @@ export { STRIPE_API_VERSION } from './version.js'
  * SPT reads GET /v1/shared_payment/granted_tokens/:id and confirms with payment_method_data[shared_payment_granted_token].
  */
 export class RealStripe implements StripePort {
-  private readonly options: { secretKey: string; fetchImpl?: typeof fetch; requestMetadataTag?: RequestMetadataTag; apiVersion: string }
+  private readonly options: { secretKey: string; fetchImpl?: typeof fetch; requestMetadataTag?: RequestMetadataTag; apiVersion: string; testMode?: { customerTestClock?: string } }
 
-  constructor(options: { secretKey: string; fetchImpl?: typeof fetch; requestMetadataTag?: RequestMetadataTag; apiVersion?: string }) {
+  constructor(options: { secretKey: string; fetchImpl?: typeof fetch; requestMetadataTag?: RequestMetadataTag; apiVersion?: string; testMode?: { customerTestClock?: string } }) {
     const apiVersion = options.apiVersion ?? STRIPE_API_VERSION
     if (!isStripeApiVersion(apiVersion)) {
       throw new PayvoraError('INVALID_INPUT', { field: 'stripe.apiVersion' })
+    }
+    if (options.testMode !== undefined && !options.secretKey.startsWith('sk_test_') && !options.secretKey.startsWith('rk_test_')) {
+      throw new PayvoraError('INVALID_INPUT', { field: 'testMode' })
     }
     this.options = { ...options, apiVersion }
     installStripeChecks(this, stripeContracts)
   }
 
   private tag(body?: Record<string, unknown>): Record<string, unknown> | undefined {
-    if (!body?.metadata || typeof body.metadata !== 'object' || Array.isArray(body.metadata) || !this.options.requestMetadataTag) return body
+    if (!this.options.requestMetadataTag) {
+      return body
+    }
+    if (body?.metadata !== undefined && (typeof body.metadata !== 'object' || body.metadata === null || Array.isArray(body.metadata))) {
+      return body
+    }
     const extra = typeof this.options.requestMetadataTag === 'function' ? this.options.requestMetadataTag() : this.options.requestMetadataTag
-    if (!extra || !Object.keys(extra).length) return body
-    return { ...body, metadata: { ...(body.metadata as Record<string, string>), ...extra } }
+    if (!extra || !Object.keys(extra).length) {
+      return body
+    }
+    const current = body?.metadata && typeof body.metadata === 'object' && !Array.isArray(body.metadata) ? body.metadata as Record<string, string> : {}
+    const metadata = { ...current, ...extra }
+    if (!body) {
+      return { metadata }
+    }
+    return { ...body, metadata }
   }
 
   private async request(method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<any> {
@@ -45,13 +60,37 @@ export class RealStripe implements StripePort {
       appendForm(params, '', tagged)
       payload = params.toString().replace(/^&/, '')
     }
-    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
-    const response = await (this.options.fetchImpl ?? fetch)(`https://api.stripe.com/v1${path}`, { method, headers, body: payload })
-    const json = await response.json().catch(() => ({}))
-    if (!response.ok) {
-      throw new PayvoraError('STRIPE_ERROR', { status: response.status, type: json?.error?.type, code: json?.error?.code, declineCode: json?.error?.decline_code }, json?.error?.message ?? 'Stripe request failed')
+    if (idempotencyKey) {
+      headers['Idempotency-Key'] = idempotencyKey
     }
-    return json
+    const retryable = method === 'GET' || Boolean(idempotencyKey)
+    const url = `https://api.stripe.com/v1${path}`
+    let lastError = new PayvoraError('STRIPE_ERROR', {}, 'Stripe request failed')
+    for (let attempt = 1; attempt <= MAX_STRIPE_ATTEMPTS; attempt += 1) {
+      let response: Response
+      try {
+        response = await (this.options.fetchImpl ?? fetch)(url, { method, headers, body: payload })
+      } catch {
+        lastError = new PayvoraError('STRIPE_ERROR', {}, 'Stripe request failed')
+        if (!retryable || attempt === MAX_STRIPE_ATTEMPTS) {
+          throw lastError
+        }
+        await sleep(backoffMs(attempt))
+        continue
+      }
+      const json = await response.json().catch(() => ({}))
+      if (response.ok) {
+        return json
+      }
+      const error = new PayvoraError('STRIPE_ERROR', { status: response.status, type: json?.error?.type, code: json?.error?.code, declineCode: json?.error?.decline_code }, json?.error?.message ?? 'Stripe request failed')
+      const retryStatus = response.status === 429 || response.status >= 500
+      if (!retryable || !retryStatus || attempt === MAX_STRIPE_ATTEMPTS) {
+        throw error
+      }
+      lastError = error
+      await sleep(retryDelayMs(response, attempt))
+    }
+    throw lastError
   }
 
   async ensureProduct(input: { name: string; existingId?: string | null; metadata?: Record<string, string>; taxCode?: string }): Promise<{ id: string }> {
@@ -208,7 +247,12 @@ export class RealStripe implements StripePort {
   }
 
   async createCustomer(input: { accountId: string; email?: string; name?: string }): Promise<{ id: string }> {
-    const customer = await this.request('POST', '/customers', { email: input.email, name: input.name, metadata: { account_id: input.accountId } })
+    const customer = await this.request('POST', '/customers', {
+      email: input.email,
+      name: input.name,
+      metadata: { account_id: input.accountId },
+      ...(this.options.testMode?.customerTestClock ? { test_clock: this.options.testMode.customerTestClock } : {}),
+    })
     return { id: customer.id }
   }
 
@@ -878,6 +922,37 @@ function isAuthenticationRequired(error: unknown): boolean {
 function mapIntentStatus(status: string): PaymentIntentResult['status'] {
   if (status === 'succeeded' || status === 'requires_action' || status === 'processing') return status
   return 'failed'
+}
+
+const MAX_STRIPE_ATTEMPTS = 4
+const BACKOFF_CAP_MS = 2_000
+const RETRY_AFTER_CAP_MS = 30_000
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) {
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function backoffMs(attempt: number): number {
+  const exp = Math.min(BACKOFF_CAP_MS, 100 * 2 ** (attempt - 1))
+  return Math.random() * exp
+}
+
+function retryDelayMs(response: Response, attempt: number): number {
+  const header = response.headers.get('retry-after')
+  if (header) {
+    const seconds = Number(header)
+    if (header.trim() !== '' && Number.isFinite(seconds)) {
+      return Math.min(Math.max(0, seconds * 1000), RETRY_AFTER_CAP_MS)
+    }
+    const when = Date.parse(header)
+    if (Number.isFinite(when)) {
+      return Math.min(Math.max(0, when - Date.now()), RETRY_AFTER_CAP_MS)
+    }
+  }
+  return backoffMs(attempt)
 }
 
 function appendForm(params: URLSearchParams, prefix: string, value: unknown): void {

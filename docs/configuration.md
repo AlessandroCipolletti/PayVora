@@ -34,6 +34,8 @@ Pass options to `createPayvora` or use environment variables via `configFromEnv`
 
 Core webhook events are `checkout.session.completed`, `payment_intent.*`, `charge.dispute.*`, and `charge.refunded`. Enabled features add their own events. `payvora features list --json` lists them. `payvora doctor` compares the endpoint whose URL ends with `/internal/webhooks/stripe`. Enable a feature later with `payvora features enable <id> --plan`, then `--apply`, and add that feature's events to the same endpoint. On a database that already has data, show `--plan` before `--apply`.
 
+`RealStripe` retries a GET, and any request that already sends an `Idempotency-Key`, when Stripe returns 429 or 5xx or the connection fails. Any other 4xx is returned immediately. `Retry-After` is honored, up to 30 seconds. Otherwise the wait grows exponentially with jitter and stops at 2 seconds. A call is attempted at most 4 times.
+
 `redactConfig` / `payvora.redactedConfig()` omit secret values. `allowNegativeCreditBalance` defaults to false. `blockDebitWhenInDebt` defaults to true. `retention.autoPruneInWorker` defaults to false. `payvora prune` deletes only handled webhooks, published outbox rows, expired challenges, and settled reservations. Ledger, payment, order, purchase, and audit rows stay.
 
 Postgres needs the optional dependency `pg`. MySQL/MariaDB needs `mysql2`. If the matching driver is missing, opening that URL throws `STORAGE_DRIVER_MISSING`.

@@ -2,7 +2,7 @@
 
 - Payvora is not the merchant of record. The host's Stripe account charges the customer.
 - `GET /v1/powered-by` stays off unless `publicUsageEndpoint.enabled` is true. The response is the library name and, by default, only the major version. Publishing the exact version helps an attacker find installs with a known issue, which is why `major` is the default.
-- There is no automated live Stripe suite. `liveStripeNetwork` is `unsupported`. Production use is `productionUsage` in [capabilities.json](agents/capabilities.json). `RealStripe` is covered with a mocked `fetch`.
+- There is no automated live Stripe suite. `liveStripeNetwork` is `unsupported`. Production use is `productionUsage` in [capabilities.json](agents/capabilities.json). `RealStripe` is covered with a mocked `fetch`. It retries idempotent calls on 429, 5xx, and network errors, and does not retry other client errors.
 - MPP here is a Stripe fiat `charge` challenge: HTTP 402, `WWW-Authenticate: Payment`, then `Authorization: Payment`. Crypto and stablecoin modes are not implemented.
 - Shared payment tokens are verified before confirm. FakeStripe checks amount, currency, expiry, single use, and, for MPP, challenge and profile binding. RealStripe reads `GET /v1/shared_payment/granted_tokens/:id` (`usage_limits`, `deactivated_reason`, `agent_details.network_business_profile`) and confirms with `payment_method_data[shared_payment_granted_token]`. A `processing` attempt or account purchase stays blocking until Stripe reports a terminal PaymentIntent; `payvora reconcile --apply` retrieves that intent and settles or releases the channel. A repeated settle does not write a second payment log.
 - Feature gating (which plan may invite members, and similar product rules) stays in the host.
