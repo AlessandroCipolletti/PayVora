@@ -84,6 +84,18 @@ async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: Suite
     const reason = missing.map((name) => probes.find((probe) => probe.name === name)?.reason ?? name).join('; ')
     return entry(scenario, backend, 'skipped', reason, 0, [])
   }
+  const attempts = scenario.tier === 'checkout-ui' ? 2 : 1
+  let report: ReportEntry | undefined
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    report = await runAttempt(scenario, backend, flags, secretKey, runId, server, seenEvents, cliSecret)
+    if (report.status !== 'failed') {
+      return report
+    }
+  }
+  return report ?? entry(scenario, backend, 'failed', 'Scenario failed', 0, [])
+}
+
+async function runAttempt(scenario: Scenario, backend: ScenarioBackend, flags: SuiteFlags, secretKey: string, runId: string, server: LocalServer, seenEvents: Set<string>, cliSecret?: string): Promise<ReportEntry> {
   const started = Date.now()
   const session = createStripeSession()
   const directory = mkdtempSync(join(tmpdir(), 'payvora-stripe-'))

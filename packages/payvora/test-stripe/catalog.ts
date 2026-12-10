@@ -59,6 +59,13 @@ import { trialFailures } from './scenarios/trial-failures.js'
 import { trialRefusals } from './scenarios/trial-refusals.js'
 import { vouchersWithPurchase } from './scenarios/vouchers-with-purchase.js'
 import { featureDisableBlocked } from './scenarios/feature-disable-blocked.js'
+import { ui3ds } from './scenarios/ui-3ds.js'
+import { uiCreditPack } from './scenarios/ui-credit-pack.js'
+import { uiGuestOrder } from './scenarios/ui-guest-order.js'
+import { uiOneTime } from './scenarios/ui-one-time.js'
+import { uiSubscriptionPromo } from './scenarios/ui-subscription-promo.js'
+import { uiSubscriptionTax } from './scenarios/ui-subscription-tax.js'
+import { uiSubscriptionTrial } from './scenarios/ui-subscription-trial.js'
 import { featureEnableApply } from './scenarios/feature-enable-apply.js'
 import { taxEnableExisting } from './scenarios/tax-enable-existing.js'
 import { taxGuestQuote } from './scenarios/tax-guest-quote.js'
@@ -156,4 +163,11 @@ export const scenarios = [
   taxGuestQuote,
   featureEnableApply,
   featureDisableBlocked,
+  uiSubscriptionTax,
+  uiSubscriptionPromo,
+  uiSubscriptionTrial,
+  uiCreditPack,
+  uiOneTime,
+  uiGuestOrder,
+  ui3ds,
 ]

@@ -84,6 +84,34 @@ export async function postJson(ctx: ScenarioContext, path: string, accountId: st
   return { status: response.status, json: text ? JSON.parse(text) as Record<string, unknown> : null }
 }
 
+export async function waitForCheckoutPaid(ctx: ScenarioContext, sessionId: string): Promise<void> {
+  const stripe = ctx.payvora.stripe
+  if (!stripe) {
+    throw new Error('Stripe is not configured')
+  }
+  const deadline = Date.now() + 90_000
+  while (Date.now() < deadline) {
+    const session = await stripe.retrieveCheckoutSession(sessionId)
+    if (session.status === 'complete') {
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+  }
+  throw new Error('Checkout session did not complete')
+}
+
+export async function deliverUntil(ctx: ScenarioContext, ready: () => Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + 60_000
+  while (Date.now() < deadline) {
+    await ctx.events.deliverPendingEvents()
+    if (await ready()) {
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+  }
+  throw new Error('Payvora did not record the completed Checkout')
+}
+
 export async function subscribe(ctx: ScenarioContext, accountId: string, planId: string) {
   const session = await ctx.payvora.checkout.createSubscription({ accountId, planId, billingInterval: 'month', ...urls })
   await ctx.act.completeCheckout(session.id)

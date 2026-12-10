@@ -45,6 +45,11 @@ test('the stripe suite catalog names real features, capabilities, and Stripe met
       assert.equal(scenario.backendsReason.length > 0, true, scenario.id)
     }
   }
+  const checkoutUi = scenarios.filter((scenario) => scenario.tier === 'checkout-ui').map((scenario) => scenario.id).sort()
+  assert.deepEqual(checkoutUi, ['ui-3ds', 'ui-credit-pack', 'ui-guest-order', 'ui-one-time', 'ui-subscription-promo', 'ui-subscription-tax', 'ui-subscription-trial'])
+  for (const scenario of scenarios.filter((item) => item.tier === 'checkout-ui')) {
+    assert.deepEqual(scenario.backends, ['stripe'])
+  }
   const guide = readFileSync(join(root, 'docs/agents/stripe-test-mode.md'), 'utf8')
   assert.match(guide, /100 Town Square Place/)
   assert.match(guide, /Jersey City/)
@@ -52,9 +57,11 @@ test('the stripe suite catalog names real features, capabilities, and Stripe met
   assert.match(guide, /2026-11-18\.endive/)
   assert.match(guide, /customerTestClock/)
   assert.match(guide, /does not create the Stripe account or store the key/)
+  assert.match(guide, /checkout-selectors\.ts/)
+  assert.match(guide, /checkout\.stripe\.com/)
 })
 
-function readScenario(source: string): { id: string; features: string[]; capabilities: string[]; realStripeMethods: string[]; backends: string[]; backendsReason: string; requires: string[] } {
+function readScenario(source: string): { id: string; features: string[]; capabilities: string[]; realStripeMethods: string[]; backends: string[]; backendsReason: string; requires: string[]; tier: string } {
   return {
     id: stringField(source, 'id'),
     features: arrayField(source, 'features'),
@@ -63,6 +70,7 @@ function readScenario(source: string): { id: string; features: string[]; capabil
     backends: arrayField(source, 'backends'),
     backendsReason: stringField(source, 'backendsReason'),
     requires: arrayField(source, 'requires'),
+    tier: stringField(source, 'tier'),
   }
 }
 

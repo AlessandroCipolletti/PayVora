@@ -73,6 +73,17 @@ Copy this address into the sandbox registration. A later scenario writes it with
 - postal code: `07310`
 - country: `US`
 
+## Checkout selectors
+
+The checkout UI tier drives hosted Checkout with headless Chromium. The browser opens only an `https://checkout.stripe.com` URL. The selectors live in `packages/payvora/test-stripe/checkout-selectors.ts`. When Stripe changes the page, edit that file. Each field lists the page CSS first, then the card iframe Stripe uses when the input is not on the page, then the accessible label. A missing field fails with the field name from that file. A promotion code must show as applied before pay, and the tax id type is one of those fields. Run:
+
+```bash
+pnpm exec playwright install chromium
+pnpm run test:stripe --tier checkout-ui
+```
+
+A checkout UI scenario retries once. A failure saves a screenshot under the suite build output, and skips that screenshot when the page contains the test key. `pnpm run ci` and `pnpm run recipes` do not install or launch a browser.
+
 ## Cards
 
 `packages/payvora/test-stripe/cards.ts` pins the documented test instruments: success, 3D Secure, attach-then-decline, insufficient funds, generic decline, dispute, prepaid, a second fingerprint, the cash-balance funding helper, and winning and losing dispute evidence. Each value cites the Stripe page it came from.
