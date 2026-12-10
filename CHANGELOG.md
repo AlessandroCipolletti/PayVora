@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Public usage endpoint
+
+`GET /v1/powered-by` stays off unless `publicUsageEndpoint.enabled` is true. The body is the library name and, by default, the major version only. `exact` sends the full package version. `none` omits the version. Publishing the exact version helps an attacker find installs with a known issue, which is why `major` is the default. The route is absent from OpenAPI while the flag is off.
+
 ### Feature docs
 
 Agents choose a feature set from [docs/features.md](docs/features.md) after reading capabilities. `payvora features list --json` is that registry. Recipes and examples name the set they use. The paid API, buyer, MCP, and owner-billing examples run that set. The capability manifest keeps each flag and records which feature owns it, plus preset table and route counts. Docs drift when a table, route, event, or recipe disagrees with the registry. `schemaVersion` stays 1.

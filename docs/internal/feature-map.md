@@ -127,6 +127,7 @@ The same facts are in [feature-map.json](feature-map.json).
 | Route | Owner |
 | --- | --- |
 | GET /health | core |
+| GET /v1/powered-by | core |
 | GET /v1/plans | catalog |
 | GET /v1/catalog/resolve | catalog-versions |
 | GET /v1/credit-packages | catalog |
@@ -377,6 +378,7 @@ The inbox row is core. `createWebhooks` in `packages/payvora/src/server/modules/
 | quoteTtlSeconds | guest-orders |  |
 | autoMigrate | core |  |
 | liveAuthorized | core |  |
+| publicUsageEndpoint | core |  |
 | verifiedChannels | core |  |
 | now | core |  |
 | lock | core |  |
@@ -428,6 +430,8 @@ The inbox row is core. `createWebhooks` in `packages/payvora/src/server/modules/
 | PAYVORA_VERIFIED_CHANNELS | core | verifiedChannels |
 | PAYVORA_CURRENCY | core | currency |
 | PAYVORA_LIVE_AUTHORIZED | core | liveAuthorized |
+| PAYVORA_PUBLIC_USAGE_ENDPOINT | core | publicUsageEndpoint.enabled |
+| PAYVORA_PUBLIC_USAGE_VERSION | core | publicUsageEndpoint.version |
 | PAYVORA_TAX_MODE | core | stripe.tax.mode |
 | PAYVORA_TAX_BEHAVIOR | core | stripe.tax.defaultTaxBehavior |
 | PAYVORA_TAX_CODE | core | stripe.tax.defaultTaxCode |

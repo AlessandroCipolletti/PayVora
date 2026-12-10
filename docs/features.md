@@ -21,11 +21,11 @@ Counts include core.
 
 | Preset | Features | Tables | Routes |
 | --- | --- | --- | --- |
-| `all` | 18 | 42 | 117 |
-| `credits-only` | 1 | 12 | 30 |
-| `saas` | 4 | 19 | 64 |
-| `saas-credits` | 5 | 22 | 72 |
-| `paid-api` | 3 | 21 | 51 |
+| `all` | 18 | 42 | 118 |
+| `credits-only` | 1 | 12 | 31 |
+| `saas` | 4 | 19 | 65 |
+| `saas-credits` | 5 | 22 | 73 |
+| `paid-api` | 3 | 21 | 52 |
 
 ## Enable and disable
 

@@ -9,6 +9,7 @@ export type BillingInterval = 'month' | 'year'
 export type TaxMode = 'off' | 'stripe_tax'
 export type TaxBehavior = 'inclusive' | 'exclusive'
 export type TaxOnError = 'fail' | 'charge_untaxed'
+export type PublicUsageVersion = 'major' | 'exact' | 'none'
 
 const TAX_CODE = /^txcd_[0-9]+$/
 
@@ -43,6 +44,7 @@ export interface PayvoraConfigInput {
   quoteTtlSeconds?: number
   autoMigrate?: boolean
   liveAuthorized?: boolean
+  publicUsageEndpoint?: { enabled?: boolean; version?: PublicUsageVersion }
   verifiedChannels?: PaymentChannel[]
   now?: () => Date
   lock?: LockAdapter
@@ -90,6 +92,7 @@ export interface ResolvedConfig {
   quoteTtlSeconds: number
   autoMigrate: boolean
   liveAuthorized: boolean
+  publicUsageEndpoint: { enabled: boolean; version: PublicUsageVersion }
   verifiedChannels: PaymentChannel[]
   now: () => Date
   lock?: LockAdapter
@@ -127,6 +130,14 @@ export interface ResolvedConfig {
 }
 
 const CHANNELS = new Set<PaymentChannel>(['checkout', 'spt', 'mpp'])
+
+function resolvePublicUsage(input: PayvoraConfigInput['publicUsageEndpoint']): ResolvedConfig['publicUsageEndpoint'] {
+  const version = input?.version ?? 'major'
+  if (version !== 'major' && version !== 'exact' && version !== 'none') {
+    throw new PayvoraError('INVALID_CONFIG', { field: 'publicUsageEndpoint.version' }, 'publicUsageEndpoint.version must be major, exact, or none')
+  }
+  return { enabled: input?.enabled === true, version }
+}
 
 function clampCardCap(value: number | undefined): number {
   if (value == null) return 3
@@ -282,6 +293,7 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
     quoteTtlSeconds: input.quoteTtlSeconds ?? 15 * 60,
     autoMigrate: input.autoMigrate ?? false,
     liveAuthorized: input.liveAuthorized ?? false,
+    publicUsageEndpoint: resolvePublicUsage(input.publicUsageEndpoint),
     verifiedChannels: input.verifiedChannels ?? [],
     now: input.now ?? (() => new Date()),
     lock: input.lock,
@@ -332,6 +344,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): PayvoraConf
     storage: { databaseUrl },
     currency: env.PAYVORA_CURRENCY ?? 'usd',
     liveAuthorized: env.PAYVORA_LIVE_AUTHORIZED === 'true',
+    publicUsageEndpoint: {
+      enabled: env.PAYVORA_PUBLIC_USAGE_ENDPOINT === 'true',
+      ...(env.PAYVORA_PUBLIC_USAGE_VERSION !== undefined ? { version: env.PAYVORA_PUBLIC_USAGE_VERSION as PublicUsageVersion } : {}),
+    },
     verifiedChannels: verified,
     retention: {
       webhookInboxDays: envInt(env.PAYVORA_RETENTION_WEBHOOK_INBOX_DAYS),
@@ -370,6 +386,8 @@ export function validateConfigEnv(env: NodeJS.ProcessEnv = process.env): { ok: b
   if (env.PAYVORA_TAX_CODE !== undefined && env.PAYVORA_TAX_CODE !== '' && !TAX_CODE.test(env.PAYVORA_TAX_CODE)) issues.push('PAYVORA_TAX_CODE must match txcd_ followed by digits')
   if (env.PAYVORA_TAX_ON_ERROR !== undefined && env.PAYVORA_TAX_ON_ERROR !== 'fail' && env.PAYVORA_TAX_ON_ERROR !== 'charge_untaxed') issues.push('PAYVORA_TAX_ON_ERROR must be fail or charge_untaxed')
   if (env.PAYVORA_LIVE_AUTHORIZED && !['true', 'false'].includes(env.PAYVORA_LIVE_AUTHORIZED)) issues.push('PAYVORA_LIVE_AUTHORIZED must be true or false')
+  if (env.PAYVORA_PUBLIC_USAGE_ENDPOINT && !['true', 'false'].includes(env.PAYVORA_PUBLIC_USAGE_ENDPOINT)) issues.push('PAYVORA_PUBLIC_USAGE_ENDPOINT must be true or false')
+  if (env.PAYVORA_PUBLIC_USAGE_VERSION !== undefined && env.PAYVORA_PUBLIC_USAGE_VERSION !== 'major' && env.PAYVORA_PUBLIC_USAGE_VERSION !== 'exact' && env.PAYVORA_PUBLIC_USAGE_VERSION !== 'none') issues.push('PAYVORA_PUBLIC_USAGE_VERSION must be major, exact, or none')
   if (env.PAYVORA_RETENTION_AUTO_PRUNE && !['true', 'false'].includes(env.PAYVORA_RETENTION_AUTO_PRUNE)) issues.push('PAYVORA_RETENTION_AUTO_PRUNE must be true or false')
   const channels = (env.PAYVORA_CHANNELS ?? 'checkout').split(',').map((part) => part.trim()).filter(Boolean)
   for (const channel of channels) {
@@ -403,6 +421,7 @@ export function redactConfig(config: ResolvedConfig): Record<string, unknown> {
     quoteTtlSeconds: config.quoteTtlSeconds,
     autoMigrate: config.autoMigrate,
     liveAuthorized: config.liveAuthorized,
+    publicUsageEndpoint: config.publicUsageEndpoint,
     verifiedChannels: config.verifiedChannels,
     reportingCurrency: config.reportingCurrency,
     creditClawback: config.creditClawback,

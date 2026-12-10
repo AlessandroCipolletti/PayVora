@@ -67,11 +67,11 @@ Unsupported in the manifest today: `liveStripeNetwork`, `hostedControlPlane`, `p
 
 What a preset installs, including core:
 
-- all installs 42 tables and 117 routes.
-- credits-only installs 12 tables and 30 routes.
-- saas installs 19 tables and 64 routes.
-- saas-credits installs 22 tables and 72 routes.
-- paid-api installs 21 tables and 51 routes.
+- all installs 42 tables and 118 routes.
+- credits-only installs 12 tables and 31 routes.
+- saas installs 19 tables and 65 routes.
+- saas-credits installs 22 tables and 73 routes.
+- paid-api installs 21 tables and 52 routes.
 
 ## Smallest path
 

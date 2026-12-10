@@ -583,6 +583,12 @@
       "owner": "core"
     },
     {
+      "id": "GET /v1/powered-by",
+      "method": "GET",
+      "path": "/v1/powered-by",
+      "owner": "core"
+    },
+    {
       "id": "GET /v1/plans",
       "method": "GET",
       "path": "/v1/plans",
@@ -1736,6 +1742,10 @@
       "owner": "core"
     },
     {
+      "id": "publicUsageEndpoint",
+      "owner": "core"
+    },
+    {
       "id": "verifiedChannels",
       "owner": "core"
     },
@@ -1943,6 +1953,16 @@
       "id": "PAYVORA_LIVE_AUTHORIZED",
       "owner": "core",
       "config": "liveAuthorized"
+    },
+    {
+      "id": "PAYVORA_PUBLIC_USAGE_ENDPOINT",
+      "owner": "core",
+      "config": "publicUsageEndpoint.enabled"
+    },
+    {
+      "id": "PAYVORA_PUBLIC_USAGE_VERSION",
+      "owner": "core",
+      "config": "publicUsageEndpoint.version"
     },
     {
       "id": "PAYVORA_TAX_MODE",

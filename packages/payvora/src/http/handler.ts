@@ -1,6 +1,7 @@
 import { isPayvoraError, PayvoraError } from '../errors.js'
 import { routeOwner } from '../features/runtime.js'
 import { createId } from '../ids.js'
+import { libraryMajorVersion, libraryVersion } from '../library-version.js'
 import { seedStarterCatalog } from '../server/seed.js'
 import type { Payvora } from '../server/payvora.js'
 
@@ -40,6 +41,16 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
   const owner = routeOwner(method, path)
   if (owner && owner !== 'core' && !payvora.config.features.includes(owner)) {
     return json({ message: 'Not found' }, 404)
+  }
+  if (method === 'GET' && path === '/v1/powered-by') {
+    if (!payvora.config.publicUsageEndpoint.enabled) {
+      return json({ message: 'Not found' }, 404)
+    }
+    const versionMode = payvora.config.publicUsageEndpoint.version
+    if (versionMode === 'none') {
+      return json({ library: 'payvora' })
+    }
+    return json({ library: 'payvora', version: versionMode === 'exact' ? libraryVersion() : libraryMajorVersion() })
   }
   if (method === 'GET' && path === '/health') {
     const report = await payvora.doctor()

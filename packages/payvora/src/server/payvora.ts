@@ -658,7 +658,7 @@ export class Payvora {
   }
 
   private buildOpenApi() {
-    return buildOpenApi(this.config.features)
+    return buildOpenApi(this.config.features, this.config.publicUsageEndpoint.enabled)
   }
 
   redactedConfig(): Record<string, unknown> {
@@ -667,7 +667,7 @@ export class Payvora {
 }
 
 
-function buildOpenApi(features: readonly FeatureId[]) {
+function buildOpenApi(features: readonly FeatureId[], poweredBy: boolean) {
   const paths: Record<string, Record<string, unknown>> = {}
   for (const route of HTTP_ROUTES) {
     if (!routeEnabled(features, route.method, route.path)) {
@@ -682,6 +682,18 @@ function buildOpenApi(features: readonly FeatureId[]) {
       responses: { '200': { description: route.summary } },
     }
     paths[route.path] = entry
+  }
+  if (poweredBy) {
+    const path = '/v1/powered-by'
+    const method = 'get'
+    paths[path] = {
+      [method]: {
+        summary: 'Library name and version',
+        operationId: `${method}${path.replace(/[^\w]+/g, '_')}`,
+        tags: ['public'],
+        responses: { '200': { description: 'Library name and version' } },
+      },
+    }
   }
   return { openapi: '3.1.0', info: { title: 'Payvora merchant API', version: '0.1.0' }, paths }
 }

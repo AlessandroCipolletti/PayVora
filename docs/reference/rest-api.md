@@ -2,7 +2,7 @@ The Feature column is the registry owner. `core` is always on.
 
 # REST API
 
-`createPayvoraHandler` serves these routes. The static document is `schemas/openapi.json`. `GET /openapi.json` returns the same shape at runtime.
+`createPayvoraHandler` serves these routes. The static document is `schemas/openapi.json`. `GET /openapi.json` returns the same shape at runtime, plus `GET /v1/powered-by` when `publicUsageEndpoint.enabled` is true. That route stays off by default. Its body is the library name and, by default, only the major version. `exact` publishes the full package version, which helps an attacker find installs with a known issue.
 
 Quotes return `taxTreatment`: `included`, `added_at_checkout`, or `none`. Quote amounts stay the catalog price. Payvora does not compute that tax. See [Tax](../guides/tax.md). Account billing state, order status, and the order receipt include `subtotalMinor`, `discountMinor`, `taxMinor`, `taxBehavior`, and `taxStatus`. Invoice list and invoice get include `subtotal`, `discount`, `tax`, `total`, and `taxStatus`. `taxStatus` is `taxed`, `untaxed`, `not_applicable`, or `unknown`.
 
@@ -17,6 +17,7 @@ Auth:
 | Method | Path | Auth | Feature |
 | --- | --- | --- | --- |
 | GET | `/health` | public | core |
+| GET | `/v1/powered-by` | public | core |
 | GET | `/v1/plans` | public | catalog |
 | GET | `/v1/catalog/resolve` | public | catalog-versions |
 | GET | `/v1/credit-packages` | public | catalog |

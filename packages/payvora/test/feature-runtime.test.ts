@@ -216,6 +216,9 @@ test('enabled features mount their routes and do not query other tables', async 
       for (const id of features) {
         for (const route of FEATURES[id].routes) expected.add(route.slice(route.indexOf(' ') + 1))
       }
+      if (!payvora.config.publicUsageEndpoint.enabled) {
+        expected.delete('/v1/powered-by')
+      }
       assert.deepEqual(new Set(Object.keys(openapi.paths)), expected, feature)
       const handler = createPayvoraHandler({ payvora })
       const health = await handler(new Request('http://merchant.test/health'))

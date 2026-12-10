@@ -18,6 +18,14 @@
     "quoteTtlSeconds": { "type": "integer", "minimum": 1 },
     "autoMigrate": { "type": "boolean" },
     "liveAuthorized": { "type": "boolean" },
+    "publicUsageEndpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "version": { "enum": ["major", "exact", "none"] }
+      }
+    },
     "allowNegativeCreditBalance": { "type": "boolean" },
     "blockDebitWhenInDebt": { "type": "boolean" },
     "retention": {

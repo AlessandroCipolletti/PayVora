@@ -225,14 +225,14 @@
           "seats"
         ],
         "tables": 42,
-        "routes": 117
+        "routes": 118
       },
       "credits-only": {
         "features": [
           "credits"
         ],
         "tables": 12,
-        "routes": 30
+        "routes": 31
       },
       "saas": {
         "features": [
@@ -242,7 +242,7 @@
           "account-purchases"
         ],
         "tables": 19,
-        "routes": 64
+        "routes": 65
       },
       "saas-credits": {
         "features": [
@@ -253,7 +253,7 @@
           "credits"
         ],
         "tables": 22,
-        "routes": 72
+        "routes": 73
       },
       "paid-api": {
         "features": [
@@ -262,7 +262,7 @@
           "agent-payments"
         ],
         "tables": 21,
-        "routes": 51
+        "routes": 52
       }
     },
     "features": {

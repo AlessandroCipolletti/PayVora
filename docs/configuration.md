@@ -15,6 +15,8 @@ Pass options to `createPayvora` or use environment variables via `configFromEnv`
 | `PAYVORA_VERIFIED_CHANNELS` | Channels this merchant has verified. Discovery only. |
 | `PAYVORA_CURRENCY` | Default currency, lowercase. Default `usd` |
 | `PAYVORA_LIVE_AUTHORIZED` | Must be `true` before live mode will charge or sync |
+| `PAYVORA_PUBLIC_USAGE_ENDPOINT` | `true` or `false`. Default `false`. `GET /v1/powered-by` is mounted only when this is `true` |
+| `PAYVORA_PUBLIC_USAGE_VERSION` | `major`, `exact`, or `none`. Default `major` |
 | `PAYVORA_TAX_MODE` | `off` or `stripe_tax`. Default `off` |
 | `PAYVORA_TAX_BEHAVIOR` | `inclusive` or `exclusive`. Required when mode is `stripe_tax` |
 | `PAYVORA_TAX_CODE` | Optional product tax code matching `txcd_` plus digits |
@@ -25,6 +27,8 @@ Pass options to `createPayvora` or use environment variables via `configFromEnv`
 | `PAYVORA_RETENTION_EXPIRED_CHALLENGES_DAYS` | Expired challenge retention. Default 7 |
 | `PAYVORA_RETENTION_SETTLED_RESERVATIONS_DAYS` | Settled reservation retention. Default 90 |
 | `PAYVORA_RETENTION_BATCH_SIZE` | Rows deleted per batch. Default 1000 |
+
+`publicUsageEndpoint` defaults to `{ enabled: false, version: 'major' }`. The same fields can be passed to `createPayvora`. When enabled, `GET /v1/powered-by` returns `{ "library": "payvora" }` and a `version` field. `major` is the major component of the package version. `exact` is the full version. `none` omits `version`. Publishing the exact version helps an attacker find installs with a known issue, which is why `major` is the default. The response contains no account, feature, or configuration data. An unknown version mode fails config validation.
 
 `stripe.tax.mode` is `off` or `stripe_tax`. `stripe_tax` requires `defaultTaxBehavior` of `inclusive` or `exclusive`. `defaultTaxCode` is optional. `billingAddressCollection` is `auto` or `required` and defaults to `required`. `collectTaxIds` defaults to true. `onCalculationError` is `fail` or `charge_untaxed` and defaults to `fail`. `stripe.automaticTax` and `stripe.automaticTaxFallback` are rejected. `automaticTax: true` means `stripe.tax.mode` of `stripe_tax`. `automaticTaxFallback: true` means `onCalculationError` of `charge_untaxed`. Checkout sends `billingAddressCollection` and `collectTaxIds` from this block. The coverage, the reconcile flag, and the doctor checks are in [Tax](guides/tax.md).
 
