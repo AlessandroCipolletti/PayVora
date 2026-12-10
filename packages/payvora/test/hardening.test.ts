@@ -235,6 +235,7 @@ test('account pages, customer profile, checkout guard, catalog orders, and top-u
   stripe.offSessionResult = 'failed'
   await assert.rejects(() => payvora.credits.tryDebitWithAutoTopUp({ accountId: 'ws_guard', amount: 10, reason: 'top', idempotencyKey: 'top-fail' }), (error: PayvoraError) => error.code === 'INSUFFICIENT_CREDITS_RECOVERABLE')
   assert.equal(stripe.voidedInvoiceIds.length, 1)
+  assert.equal(stripe.invoiceRecords.get(stripe.voidedInvoiceIds[0]!)?.status, 'void')
 
   const periodEnd = 1_800_000_000
   await payvora.webhooks.handleEvent({

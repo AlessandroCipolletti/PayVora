@@ -132,6 +132,66 @@ export function createActions(input: {
         throw new Error(posted.text || `Renewal webhook failed (${posted.status})`)
       }
     },
+    async emitRenewal(subscriptionId) {
+      if (input.fake) {
+        const event = input.fake.emitRenewal(subscriptionId)
+        const posted = await postWebhook({ ...event, api_version: STRIPE_API_VERSION })
+        if (posted.status >= 400) {
+          throw new Error(posted.text || `Renewal webhook failed (${posted.status})`)
+        }
+        return
+      }
+      await input.deliverPendingEvents()
+    },
+    async armOffSessionDecline(customerId, on) {
+      if (input.fake) {
+        input.fake.offSessionResult = on ? 'failed' : 'paid'
+        return
+      }
+      if (!on) {
+        return
+      }
+      await stripeJson(input, 'POST', `/v1/customers/${customerId}`, {
+        invoice_settings: { default_payment_method: 'pm_card_chargeCustomerFail' },
+      }, `${input.runId}:decline:${customerId}`)
+    },
+    async offSessionVoided(customerId) {
+      if (input.fake) {
+        return input.fake.voidedInvoiceIds.length > 0
+      }
+      const listed = await stripeJson(input, 'GET', `/v1/invoices?customer=${customerId}&status=void&limit=10`)
+      return Array.isArray(listed.data) && listed.data.length > 0
+    },
+    async meterEvents(customerId) {
+      if (!input.fake) {
+        return []
+      }
+      return input.fake.meterEvents
+        .filter((event) => event.customerId === customerId)
+        .map((event) => ({ value: event.value, identifier: event.identifier }))
+    },
+    async couponView(couponId, promotionCodeId) {
+      if (input.fake) {
+        const coupon = input.fake.coupons.get(couponId)
+        const promo = input.fake.promotionCodes.get(promotionCodeId)
+        return {
+          percentOff: coupon?.percentOff ?? null,
+          duration: coupon?.duration ?? null,
+          durationInMonths: coupon?.durationInMonths ?? null,
+          code: promo?.code ?? null,
+          active: promo?.active ?? false,
+        }
+      }
+      const coupon = await stripeJson(input, 'GET', `/v1/coupons/${couponId}`)
+      const promo = await stripeJson(input, 'GET', `/v1/promotion_codes/${promotionCodeId}`)
+      return {
+        percentOff: typeof coupon.percent_off === 'number' ? coupon.percent_off : null,
+        duration: typeof coupon.duration === 'string' ? coupon.duration : null,
+        durationInMonths: typeof coupon.duration_in_months === 'number' ? coupon.duration_in_months : null,
+        code: typeof promo.code === 'string' ? promo.code : null,
+        active: promo.active === true,
+      }
+    },
     async creditNoteCount(invoiceId) {
       if (input.fake) {
         return input.fake.creditNotes.filter((note) => note.invoiceId === invoiceId).length
@@ -212,9 +272,17 @@ export function createActions(input: {
           trialPeriodDays: session.trialPeriodDays ?? null,
           additionalPriceId: session.additionalPriceId ?? null,
           billingThresholdMinor: session.billingThresholdMinor ?? null,
+          amountSubtotal: session.amountSubtotal,
+          currency: session.currency,
         }
       }
-      return checkoutFieldsFromBody(input.checkoutBodies().at(-1) ?? '')
+      const parsed = checkoutFieldsFromBody(input.checkoutBodies().at(-1) ?? '')
+      const session = await stripeJson(input, 'GET', `/v1/checkout/sessions/${sessionId}`)
+      return {
+        ...parsed,
+        amountSubtotal: typeof session.amount_subtotal === 'number' ? session.amount_subtotal : null,
+        currency: typeof session.currency === 'string' ? session.currency : null,
+      }
     },
     async confirmSetup(setupIntentId) {
       if (input.fake) {
@@ -380,6 +448,8 @@ function checkoutFieldsFromBody(body: string): CheckoutFieldSnapshot {
     trialPeriodDays: trial ? Number(trial) : null,
     additionalPriceId: params.get('line_items[1][price]'),
     billingThresholdMinor: threshold ? Number(threshold) : null,
+    amountSubtotal: null,
+    currency: null,
   }
 }
 

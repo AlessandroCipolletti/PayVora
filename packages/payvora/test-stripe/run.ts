@@ -82,6 +82,7 @@ async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: Suite
   const started = Date.now()
   const session = createStripeSession()
   const directory = mkdtempSync(join(tmpdir(), 'payvora-stripe-'))
+  const databaseUrl = `sqlite:${join(directory, 'payvora.sqlite')}`
   let payvora: Payvora | undefined
   let clock: Clock | undefined
   let wrapped: typeof fetch | undefined
@@ -100,7 +101,7 @@ async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: Suite
     })
     const channels = scenario.features.includes('agent-payments') ? ['checkout', 'spt', 'mpp'] as const : ['checkout'] as const
     payvora = createPayvora({
-      storage: { databaseUrl: `sqlite:${join(directory, 'payvora.sqlite')}` },
+      storage: { databaseUrl },
       features: scenario.features.filter((feature) => feature !== 'core'),
       featureEnv: null,
       autoMigrate: true,
@@ -132,7 +133,7 @@ async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: Suite
       },
     })
     const since = Math.floor(Date.now() / 1000) - 30
-    const ctx = createContext({ payvora, scenarioBackend: backend, fake, clock, server, secretKey, wrapped, webhookSecret, runId, since, session, seenEvents, flags })
+    const ctx = createContext({ payvora, scenarioBackend: backend, fake, clock, server, secretKey, wrapped, webhookSecret, runId, since, session, seenEvents, flags, databaseUrl })
     await withTimeout(scenario.run(ctx), scenario.tier === 'checkout-ui' ? UI_TIMEOUT_MS : API_TIMEOUT_MS, scenario.id)
     await ctx.events.deliverPendingEvents()
     const versionError = server.takeVersionError()
@@ -177,6 +178,7 @@ function createContext(input: {
   session: StripeSession
   seenEvents: Set<string>
   flags: SuiteFlags
+  databaseUrl: string
 }): ScenarioContext {
   const assertApi: ScenarioAssert = {
     equal: (actual, expected) => assert.equal(actual, expected),
@@ -289,6 +291,7 @@ function createContext(input: {
     assert: assertApi,
     act,
     runId: input.runId,
+    databaseUrl: input.databaseUrl,
     advanceClock,
     ids: {
       account: (name) => scoped(input.runId, name),

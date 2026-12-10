@@ -6,7 +6,7 @@ export const pauseResume: Scenario = {
   description: 'A pause holds one cycle, then resume bills and clears it.',
   features: ['catalog', 'subscriptions', 'credits'],
   capabilities: ['subscriptionPause'],
-  realStripeMethods: ['updateSubscription'],
+  realStripeMethods: ['updateSubscription', 'voidOpenInvoices'],
   revalidates: [],
   requires: [],
   tier: 'api',

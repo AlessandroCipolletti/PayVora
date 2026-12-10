@@ -18,7 +18,27 @@ import { privatePlans } from './scenarios/private-plans.js'
 import { publishReusesPrices } from './scenarios/publish-reuses-prices.js'
 import { reconcile } from './scenarios/reconcile.js'
 import { refunds } from './scenarios/refunds.js'
+import { addons } from './scenarios/addons.js'
+import { autoTopUpActivation } from './scenarios/auto-top-up-activation.js'
+import { autoTopUpFailure } from './scenarios/auto-top-up-failure.js'
+import { autoTopUpPaid } from './scenarios/auto-top-up-paid.js'
+import { creditDebt } from './scenarios/credit-debt.js'
+import { creditDrips } from './scenarios/credit-drips.js'
+import { creditGrants } from './scenarios/credit-grants.js'
+import { creditReservations } from './scenarios/credit-reservations.js'
+import { discountDurations } from './scenarios/discount-durations.js'
+import { discountRestrictions } from './scenarios/discount-restrictions.js'
+import { discountSync } from './scenarios/discount-sync.js'
+import { meterNegativeAdjustment } from './scenarios/meter-negative-adjustment.js'
+import { meterPriceCreate } from './scenarios/meter-price-create.js'
+import { meterUsageInvoice } from './scenarios/meter-usage-invoice.js'
+import { meteredOverageActivation } from './scenarios/metered-overage-activation.js'
+import { offSessionCheckoutFallback } from './scenarios/off-session-checkout-fallback.js'
+import { offSessionOneTime } from './scenarios/off-session-one-time.js'
+import { offSessionPack } from './scenarios/off-session-pack.js'
+import { refundClawback } from './scenarios/refund-clawback.js'
 import { saveOffer } from './scenarios/save-offer.js'
+import { seats } from './scenarios/seats.js'
 import { subscribersStayOnEntry } from './scenarios/subscribers-stay-on-entry.js'
 import { subscriptionCreate } from './scenarios/subscription-create.js'
 import { subscriptionDowngrade } from './scenarios/subscription-downgrade.js'
@@ -56,4 +76,24 @@ export const scenarios = [
   dunning,
   portal,
   saveOffer,
+  creditGrants,
+  refundClawback,
+  creditReservations,
+  creditDebt,
+  creditDrips,
+  autoTopUpPaid,
+  autoTopUpFailure,
+  autoTopUpActivation,
+  meterPriceCreate,
+  meterUsageInvoice,
+  meterNegativeAdjustment,
+  meteredOverageActivation,
+  offSessionPack,
+  offSessionOneTime,
+  offSessionCheckoutFallback,
+  discountSync,
+  discountDurations,
+  discountRestrictions,
+  addons,
+  seats,
 ]

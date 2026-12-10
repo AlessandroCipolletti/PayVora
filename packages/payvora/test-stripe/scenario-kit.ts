@@ -1,3 +1,4 @@
+import { featuresEnableCommand } from '../dist/cli/commands.js'
 import type { ScenarioContext } from './types.js'
 
 export const urls = { successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel' }
@@ -35,6 +36,43 @@ export function ownerHeaders(accountId: string, role: 'owner' | 'admin' = 'owner
   return { 'content-type': 'application/json', 'x-payvora-account': accountId, 'x-payvora-role': role }
 }
 
+export async function getJson(ctx: ScenarioContext, path: string, accountId: string, role: 'owner' | 'admin' = 'owner'): Promise<{ status: number; json: Record<string, unknown> | null }> {
+  const response = await fetch(`${ctx.http.baseUrl}${path}`, { headers: ownerHeaders(accountId, role) })
+  const text = await response.text()
+  return { status: response.status, json: text ? JSON.parse(text) as Record<string, unknown> : null }
+}
+
+export function daysLater(from: Date, days: number): Date {
+  return new Date(from.getTime() + days * 24 * 60 * 60 * 1000)
+}
+
+export function monthLater(from: Date): Date {
+  const next = new Date(from.getTime())
+  next.setUTCMonth(next.getUTCMonth() + 1)
+  return next
+}
+
+export async function enablePlannedFeature(databaseUrl: string, currentFeatures: string, id: string, apply: boolean) {
+  let last: unknown
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      return await featuresEnableCommand({
+        PAYVORA_DATABASE_URL: databaseUrl,
+        PAYVORA_FEATURES: currentFeatures,
+        PAYVORA_STRIPE_MODE: 'fake',
+      }, [id], { apply })
+    } catch (error) {
+      last = error
+      const message = error instanceof Error ? error.message : ''
+      if (!message.includes('SQLITE_BUSY') && !message.includes('database is locked')) {
+        throw error
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+  }
+  throw last
+}
+
 export async function postJson(ctx: ScenarioContext, path: string, accountId: string, body: Record<string, unknown> = {}): Promise<{ status: number; json: Record<string, unknown> | null }> {
   const response = await fetch(`${ctx.http.baseUrl}${path}`, {
     method: 'POST',
@@ -67,6 +105,18 @@ export async function paymentOf(ctx: ScenarioContext, accountId: string, type: s
     throw new Error(`No ${type} payment was recorded`)
   }
   return payment
+}
+
+export async function invoiceWithTotal(ctx: ScenarioContext, accountId: string, total: number) {
+  const invoices = await ctx.payvora.invoices.list({ accountId, limit: 20 })
+  const found = invoices.find((invoice) => invoice.total === total)
+  if (!found) {
+    throw new Error(`No invoice totaling ${total}`)
+  }
+  ctx.assert.equal(found.subtotal, total)
+  ctx.assert.equal(found.discount, 0)
+  ctx.assert.equal(found.tax, 0)
+  return found
 }
 
 export function assertCharge(ctx: ScenarioContext, payment: { subtotalMinor: number | null; discountMinor: number | null; taxMinor: number | null; totalMinor: number | null; taxStatus: string | null }, amount: number, discount = 0) {

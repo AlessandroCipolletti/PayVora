@@ -120,6 +120,9 @@ export class FakeStripe implements StripePort {
   readonly chargeTrialEnds: number[] = []
   readonly creditNotes: Array<{ id: string; invoiceId: string; refundId: string; amount: number; taxMinor: number | null }> = []
   readonly meterEvents: Array<{ eventName: string; customerId: string; value: number; identifier: string; timestamp: number }> = []
+  private readonly meters = new Map<string, { eventName: string }>()
+  private readonly billedMeterEventIds = new Set<string>()
+  private readonly subscriptionCoupons = new Map<string, { percentOff?: number; amountOffCents?: number; duration: 'once' | 'repeating' | 'forever'; renewalsLeft: number }>()
   readonly contractInvoices = new Map<string, { subscriptionId: string; customFields: Array<{ name: string; value: string }>; sent: boolean }>()
   readonly offSessionScript: Array<'paid' | 'requires_action' | { declineCode: string }> = []
   lastOffSessionPriceId: string | null = null
@@ -170,8 +173,9 @@ export class FakeStripe implements StripePort {
   }
 
   async ensureMeter(input: { displayName: string; eventName: string; existingId?: string | null }): Promise<{ id: string; eventName: string }> {
-    if (input.existingId) return { id: input.existingId, eventName: input.eventName }
-    return { id: `mtr_${input.eventName}`, eventName: input.eventName }
+    const id = input.existingId ?? `mtr_${input.eventName}`
+    this.meters.set(id, { eventName: input.eventName })
+    return { id, eventName: input.eventName }
   }
 
   async ensureMeteredRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; meterId: string; lookupKey: string; taxBehavior?: 'inclusive' | 'exclusive' }): Promise<CreatedPrice> {
@@ -554,8 +558,12 @@ export class FakeStripe implements StripePort {
     if (input.quantity && !input.priceId) {
       const base = subscription.items.data[0]
       if (!base) throw new PayvoraError('STRIPE_ERROR', { subscriptionId: input.subscriptionId }, 'Subscription has no items')
+      const previous = base.quantity ?? 1
       base.quantity = input.quantity
       if (!base.id) base.id = createId('si')
+      if (prorates(input.prorationBehavior)) {
+        this.recordProration(subscription, Math.max(0, input.quantity - previous) * (base.price.unit_amount ?? 0))
+      }
     }
     if (input.meteredPriceId) {
       const metered = this.prices.get(input.meteredPriceId)
@@ -607,6 +615,9 @@ export class FakeStripe implements StripePort {
     if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
     const id = createId('si')
     subscription.items.data.push({ id, quantity: input.quantity, price: { id: price.id, unit_amount: price.unitAmount, currency: price.currency, recurring: price.interval ? { interval: price.interval } : undefined } })
+    if (prorates(input.prorationBehavior)) {
+      this.recordProration(subscription, price.unitAmount * input.quantity)
+    }
     return { id }
   }
 
@@ -614,7 +625,11 @@ export class FakeStripe implements StripePort {
     for (const subscription of this.subscriptions.values()) {
       const item = subscription.items.data.find((entry) => entry.id === input.itemId)
       if (!item) continue
+      const previous = item.quantity ?? 1
       item.quantity = input.quantity
+      if (prorates(input.prorationBehavior)) {
+        this.recordProration(subscription, Math.max(0, input.quantity - previous) * (item.price.unit_amount ?? 0))
+      }
       return { id: input.itemId }
     }
     throw new PayvoraError('STRIPE_ERROR', { itemId: input.itemId }, 'Subscription item not found')
@@ -625,6 +640,9 @@ export class FakeStripe implements StripePort {
       const index = subscription.items.data.findIndex((entry) => entry.id === input.itemId)
       if (index < 0) continue
       subscription.items.data.splice(index, 1)
+      if (prorates(input.prorationBehavior)) {
+        this.recordProration(subscription, 0)
+      }
       return { id: input.itemId }
     }
     throw new PayvoraError('STRIPE_ERROR', { itemId: input.itemId }, 'Subscription item not found')
@@ -684,7 +702,9 @@ export class FakeStripe implements StripePort {
     const invoiceKey = untaxedCode ? `${input.idempotencyKey}:notax` : input.idempotencyKey
     const invoiceId = `in_${invoiceKey}`
     if (this.offSessionResult !== 'paid') {
+      const amountCents = price.unitAmount * input.quantity
       this.voidedInvoiceIds.push(invoiceId)
+      this.rememberInvoice({ id: invoiceId, customerId: input.customerId, status: 'void', amountPaid: 0, currency: price.currency, hostedInvoiceUrl: null, invoicePdf: null, periodStart: null, periodEnd: null, paymentIntentId: null, chargeId: null, subtotal: amountCents, discount: 0, tax: 0, total: amountCents, automaticTaxEnabled: false, automaticTaxDisabledReason: null })
       return { status: 'failed', invoiceId, amountCents: 0, untaxedCode }
     }
     const base = price.unitAmount * input.quantity
@@ -843,6 +863,9 @@ export class FakeStripe implements StripePort {
           ],
         },
       })
+      if (session.promotionCodeId) {
+        this.attachSubscriptionCoupon(subscriptionId, session.promotionCodeId)
+      }
     }
     if (session.mode === 'payment' && !session.paymentIntentId) {
       const intentId = createId('pi')
@@ -886,10 +909,13 @@ export class FakeStripe implements StripePort {
     const intervalDays = price?.recurring?.interval === 'year' ? 365 : price?.recurring?.interval === 'week' ? 7 : price?.recurring?.interval === 'day' ? 1 : 30
     subscription.current_period_end += intervalDays * 24 * 60 * 60
     const invoiceId = createId('in')
-    const amount = subscription.items.data.reduce((total, item) => total + (item.price?.unit_amount ?? 0) * (item.quantity ?? 1), 0)
+    const parts = this.renewalAmounts(subscription)
+    const discount = this.renewalDiscount(subscription.id, parts.licensed)
+    const amount = parts.licensed + parts.usage
     const storedPrice = price?.id ? this.prices.get(price.id) : undefined
     const disabledReason = this.renewalTaxDisabledReason
-    const rated = !disabledReason && subscription.automaticTax ? taxMinor(amount, this.rateFor(subscription.customer), storedPrice?.taxBehavior === 'inclusive' ? 'inclusive' : 'exclusive') : { tax: 0, total: amount }
+    const net = Math.max(0, amount - discount)
+    const rated = !disabledReason && subscription.automaticTax ? taxMinor(net, this.rateFor(subscription.customer), storedPrice?.taxBehavior === 'inclusive' ? 'inclusive' : 'exclusive') : { tax: 0, total: net }
     const paymentIntentId = createId('pi')
     this.paymentIntents.set(paymentIntentId, { id: paymentIntentId, status: 'succeeded', amount: rated.total, currency: 'usd', metadata: {}, idempotencyKey: invoiceId })
     const periodEnd = new Date(subscription.current_period_end * 1000).toISOString()
@@ -906,7 +932,7 @@ export class FakeStripe implements StripePort {
       paymentIntentId,
       chargeId: `ch_${invoiceId}`,
       subtotal: amount,
-      discount: 0,
+      discount,
       tax: rated.tax,
       total: rated.total,
       automaticTaxEnabled: disabledReason ? false : subscription.automaticTax === true,
@@ -922,7 +948,7 @@ export class FakeStripe implements StripePort {
           subscription: subscriptionId,
           amount_paid: rated.total,
           subtotal: amount,
-          total_discount_amounts: [{ amount: 0 }],
+          total_discount_amounts: [{ amount: discount }],
           total_taxes: [{ amount: rated.tax }],
           total: rated.total,
           currency: price?.currency ?? 'usd',
@@ -1139,4 +1165,85 @@ export class FakeStripe implements StripePort {
   private rememberInvoice(invoice: StripeInvoice): void {
     this.invoiceRecords.set(invoice.id, invoice)
   }
+
+  private recordProration(subscription: StripeSubscription, subtotal: number): void {
+    const total = Math.max(0, subtotal)
+    const invoiceId = createId('in')
+    this.rememberInvoice({
+      id: invoiceId,
+      customerId: subscription.customer,
+      status: 'paid',
+      amountPaid: total,
+      currency: subscription.items.data[0]?.price.currency ?? 'usd',
+      hostedInvoiceUrl: `https://invoice.stripe.test/${invoiceId}`,
+      invoicePdf: null,
+      periodStart: null,
+      periodEnd: null,
+      paymentIntentId: null,
+      chargeId: null,
+      subtotal: total,
+      discount: 0,
+      tax: 0,
+      total,
+    })
+  }
+
+  private renewalAmounts(subscription: StripeSubscription): { licensed: number; usage: number } {
+    let licensed = 0
+    let usage = 0
+    for (const item of subscription.items.data) {
+      const unit = item.price?.unit_amount ?? 0
+      const stored = item.price?.id ? this.prices.get(item.price.id) : undefined
+      if (stored?.metered && stored.meterId) {
+        const meter = this.meters.get(stored.meterId)
+        const pending = meter
+          ? this.meterEvents.filter((event) => event.eventName === meter.eventName && event.customerId === subscription.customer && !this.billedMeterEventIds.has(event.identifier))
+          : []
+        const units = pending.reduce((total, event) => total + event.value, 0)
+        for (const event of pending) {
+          this.billedMeterEventIds.add(event.identifier)
+        }
+        usage += Math.max(0, units) * unit
+      } else {
+        licensed += unit * (item.quantity ?? 1)
+      }
+    }
+    return { licensed, usage }
+  }
+
+  private renewalDiscount(subscriptionId: string, subtotal: number): number {
+    const coupon = this.subscriptionCoupons.get(subscriptionId)
+    if (!coupon || coupon.renewalsLeft <= 0) {
+      return 0
+    }
+    const discount = coupon.percentOff ? Math.floor((subtotal * coupon.percentOff) / 100) : Math.min(subtotal, coupon.amountOffCents ?? 0)
+    if (coupon.duration !== 'forever') {
+      coupon.renewalsLeft -= 1
+    }
+    return discount
+  }
+
+  private attachSubscriptionCoupon(subscriptionId: string, promotionCodeId: string): void {
+    if (this.subscriptionCoupons.has(subscriptionId)) {
+      return
+    }
+    const promo = this.promotionCodes.get(promotionCodeId)
+    if (!promo) {
+      return
+    }
+    const coupon = this.coupons.get(promo.couponId)
+    const duration = coupon?.duration === 'forever' || coupon?.duration === 'repeating' || coupon?.duration === 'once' ? coupon.duration : 'once'
+    const months = coupon?.durationInMonths ?? 1
+    const renewalsLeft = duration === 'forever' ? Number.POSITIVE_INFINITY : duration === 'repeating' ? Math.max(0, months - 1) : 0
+    this.subscriptionCoupons.set(subscriptionId, {
+      percentOff: promo.percentOff,
+      amountOffCents: promo.amountOffCents,
+      duration,
+      renewalsLeft,
+    })
+  }
+}
+
+function prorates(behavior?: string): boolean {
+  return behavior === 'always_invoice' || behavior === 'create_prorations'
 }

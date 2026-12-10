@@ -290,3 +290,50 @@ test('config validate rejects stripe tax without a behavior, and a service price
   assert.equal([...ctx.stripe.prices.values()].some((price) => price.taxBehavior === 'inclusive' && price.unitAmount === 500), true)
   await ctx.payvora.close()
 })
+
+test('a subscription coupon follows once, repeating, and forever on later renewals', async () => {
+  const ctx = await createTestPayvora()
+  const plan = await ctx.payvora.catalog.upsertPlan({
+    slug: 'coupon-plan',
+    name: 'Coupon',
+    creditsPerPeriod: 0,
+    displayOrder: 1,
+    fullMonthlyListAmountCents: 2000,
+    discountedMonthlyAmountCents: 2000,
+    annualDisplayMonthlyAmountCents: 1500,
+  })
+  await ctx.payvora.catalog.syncPlan(plan.id)
+  const cases = [
+    { code: 'ONCE', duration: 'once' as const, first: 0, second: 0 },
+    { code: 'REPEAT2', duration: 'repeating' as const, durationInMonths: 2, first: 200, second: 0 },
+    { code: 'ALWAYS', duration: 'forever' as const, first: 200, second: 200 },
+  ]
+  for (const item of cases) {
+    const discount = await ctx.payvora.discounts.upsert({
+      code: item.code,
+      kind: 'percent',
+      percentOff: 10,
+      duration: item.duration,
+      durationInMonths: 'durationInMonths' in item ? item.durationInMonths : null,
+      usageMode: 'single_global',
+    })
+    await ctx.payvora.discounts.sync(discount.id)
+    const accountId = `coupon_${item.code}`
+    const session = await ctx.payvora.checkout.createSubscription({ accountId, planId: plan.id, billingInterval: 'month', promotionCode: item.code, ...urls })
+    await ctx.payvora.webhooks.handleEvent(ctx.stripe.completeCheckout(session.id))
+    const account = await ctx.payvora.accounts.get(accountId)
+    const first = ctx.stripe.emitRenewal(account?.stripeSubscriptionId ?? '')
+    const second = ctx.stripe.emitRenewal(account?.stripeSubscriptionId ?? '')
+    assert.equal(discountAmount(first), item.first)
+    assert.equal(discountAmount(second), item.second)
+  }
+  await ctx.payvora.close()
+})
+
+function discountAmount(event: { data: { object: Record<string, any> } }): number {
+  const amounts = event.data.object.total_discount_amounts
+  if (!Array.isArray(amounts)) {
+    return 0
+  }
+  return Number(amounts[0]?.amount ?? 0)
+}

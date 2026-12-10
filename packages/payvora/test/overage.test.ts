@@ -56,6 +56,9 @@ test('overflow debits the meter once and resets on renewal, swap, and blocked st
   assert.ok([...stripe.invoiceRecords.values()].some((invoice) => invoice.status === 'open' && invoice.amountPaid >= 250))
 
   await payvora.webhooks.handleEvent(stripe.emitRenewal(account!.stripeSubscriptionId!))
+  const renewalInvoice = [...stripe.invoiceRecords.values()].find((invoice) => invoice.subtotal === 3900 + 400)
+  assert.equal(renewalInvoice?.discount ?? 0, 0)
+  assert.equal(renewalInvoice?.total, 4300)
   assert.equal((await payvora.accounts.get(accountId))?.meteredOverageCredits, 0)
 
   await payvora.credits.tryDebit({ accountId, amount: 103, reason: 'use', idempotencyKey: 'use-2' })

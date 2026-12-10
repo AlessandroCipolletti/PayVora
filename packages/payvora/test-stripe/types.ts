@@ -46,6 +46,7 @@ export interface ScenarioContext {
   assert: ScenarioAssert
   act: ScenarioActions
   runId: string
+  databaseUrl: string
   advanceClock(to: Date): Promise<void>
   ids: {
     account(name: string): string
@@ -66,6 +67,11 @@ export interface ScenarioActions {
   postWebhook(event: Record<string, unknown>): Promise<PostedWebhook>
   completeCheckout(sessionId: string, input?: { card?: 'success' | 'dispute' }): Promise<void>
   renew(subscriptionId: string): Promise<void>
+  emitRenewal(subscriptionId: string): Promise<void>
+  armOffSessionDecline(customerId: string, on: boolean): Promise<void>
+  offSessionVoided(customerId: string): Promise<boolean>
+  meterEvents(customerId: string): Promise<Array<{ value: number; identifier: string }>>
+  couponView(couponId: string, promotionCodeId: string): Promise<{ percentOff: number | null; duration: string | null; durationInMonths: number | null; code: string | null; active: boolean }>
   versions(): string[]
   takeVersionError(): string | null
   creditNoteCount(invoiceId: string): Promise<number>
@@ -91,6 +97,8 @@ export interface CheckoutFieldSnapshot {
   trialPeriodDays: number | null
   additionalPriceId: string | null
   billingThresholdMinor: number | null
+  amountSubtotal: number | null
+  currency: string | null
 }
 
 export interface PortalFieldSnapshot {
