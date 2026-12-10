@@ -25,7 +25,7 @@ An API scenario stops after 5 minutes. A checkout UI scenario stops after 8 minu
 
 ## Report
 
-Each entry is one scenario on one backend: `passed`, `failed`, or `skipped`, plus the reason, duration, features, capabilities, RealStripe methods, revalidate items, and the Stripe request ids of failures. The report has no request bodies and no key. The Markdown summary lists parity first: a scenario that passed on `stripe` and failed on `fake`, or the reverse.
+Each entry is one scenario on one backend: `passed`, `failed`, or `skipped`, plus the reason, duration, features, capabilities, RealStripe methods, revalidate items, and the Stripe request ids of failures. The report has no request bodies and no key. The Markdown summary lists parity first: a scenario that passed on `stripe` and failed on `fake`, or the reverse. The workflow writes that summary into the GitHub job summary and uploads the JSON and the Markdown. A summary that contains a key shape is left out of the job summary.
 
 ## Add a scenario
 
@@ -82,7 +82,7 @@ pnpm exec playwright install chromium
 pnpm run test:stripe --tier checkout-ui
 ```
 
-A checkout UI scenario retries once. A failure saves a screenshot under the suite build output, and skips that screenshot when the page contains the test key. `pnpm run ci` and `pnpm run recipes` do not install or launch a browser.
+A checkout UI scenario retries once. A failure saves a screenshot under the suite build output, and skips that screenshot when the page contains the test key. The Checkout job uploads those screenshots when the scenario fails. `pnpm run ci` and `pnpm run recipes` do not install or launch a browser.
 
 ## Cards
 

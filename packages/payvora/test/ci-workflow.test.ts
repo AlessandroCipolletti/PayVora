@@ -104,8 +104,11 @@ test('the Stripe test-mode workflow stays off pull requests and keeps three jobs
     assert.match(job, /environment: stripe-test/)
     assert.match(job, /actions\/upload-artifact@v4/)
     assert.match(job, /PAYVORA_STRIPE_TEST_KEY: \$\{\{ secrets\.PAYVORA_STRIPE_TEST_KEY \}\}/)
+    assert.match(job, /GITHUB_STEP_SUMMARY/)
     assert.equal(job.includes('issues: write'), false)
   }
+  assert.match(ui, /stripe-test-mode-screenshots/)
+  assert.match(ui, /test-stripe-dist\/screenshots/)
   assert.match(issue, /issues: write/)
   assert.match(issue, /github\.event_name == 'schedule'/)
   assert.match(issue, /scripts\/stripe-test-mode-issue\.ts/)

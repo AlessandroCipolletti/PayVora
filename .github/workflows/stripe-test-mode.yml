@@ -63,6 +63,13 @@ jobs:
             reports/api.json
             reports/api.md
           if-no-files-found: ignore
+      - name: Publish the job summary
+        if: always()
+        run: |
+          report="reports/api.md"
+          if [ -f "$report" ] && ! grep -E -q '(sk|rk)_(live|test)_' "$report"; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   webhooks-cli:
     if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.tier == 'api' || inputs.tier == 'all')
@@ -111,6 +118,13 @@ jobs:
             reports/cli.json
             reports/cli.md
           if-no-files-found: ignore
+      - name: Publish the job summary
+        if: always()
+        run: |
+          report="reports/cli.md"
+          if [ -f "$report" ] && ! grep -E -q '(sk|rk)_(live|test)_' "$report"; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   checkout-ui:
     if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.tier == 'checkout-ui' || inputs.tier == 'all')
@@ -154,6 +168,19 @@ jobs:
             reports/ui.json
             reports/ui.md
           if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: stripe-test-mode-screenshots
+          path: packages/payvora/test-stripe-dist/screenshots
+          if-no-files-found: ignore
+      - name: Publish the job summary
+        if: always()
+        run: |
+          report="reports/ui.md"
+          if [ -f "$report" ] && ! grep -E -q '(sk|rk)_(live|test)_' "$report"; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   issue:
     needs: [api, webhooks-cli, checkout-ui]
