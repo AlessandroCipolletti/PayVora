@@ -1,5 +1,7 @@
 # Node host
 
+Feature set: all
+
 Build the package (`pnpm --filter ./packages/payvora build`), then:
 
 ```bash

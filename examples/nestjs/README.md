@@ -1,5 +1,7 @@
 # Nest host
 
+Feature set: all
+
 Payvora does not publish a Nest package. This example is the mount a Nest controller should call: raw body in, Web `Request` out, host `authenticate` returning `accountId`.
 
 Build the package, then:

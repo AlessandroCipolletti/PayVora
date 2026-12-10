@@ -30,7 +30,7 @@ Public imports: `payvora/server`, `payvora/http`, `payvora/stripe`, `payvora/typ
 
 **Do not install Payvora when** the need is crypto or stablecoin rails, a marketplace Connect payout product, a hosted billing SaaS or Payvora-managed account, a rendered paywall UI, or a claim that live Stripe network and live MPP eligibility are already proven by this package. The merchant's own Stripe account is the merchant of record. Payvora does not support Managed Payments, and Payvora does not compute tax. Feature gates (who may invite members, and similar) stay in the host.
 
-Capability status, including every `unsupported` flag, is the source of truth: [docs/agents/capabilities.json](docs/agents/capabilities.json). Stop conditions and path choice: [docs/integration-decision-tree.md](docs/integration-decision-tree.md). Limits: [docs/limitations.md](docs/limitations.md).
+Capability status, including every `unsupported` flag, is the source of truth: [docs/agents/capabilities.json](docs/agents/capabilities.json). Choose a feature set from the decision table in [Features](docs/features.md). Stop conditions and path choice: [docs/integration-decision-tree.md](docs/integration-decision-tree.md). Limits: [docs/limitations.md](docs/limitations.md).
 
 ## Compatibility
 
@@ -39,7 +39,7 @@ Capability status, including every `unsupported` flag, is the source of truth: [
 | Node | `>=22.13`, ESM |
 | Package | `payvora`. No Nest/Next framework packages |
 | Metadata DB | `sqlite:` via optional `better-sqlite3`. `node:sqlite` is the fallback, and doctor warns when it is in use. File databases use WAL. `postgres:` / `postgresql:` need optional `pg`. `mysql:` / `mariadb:` need optional `mysql2` |
-| Schema | `payvora migrate status` reports each feature baseline. Import does not migrate. `autoMigrate` defaults to false |
+| Schema | One baseline per feature, including core. `payvora migrate` applies core and the configured features. `payvora migrate status` reports each feature baseline. Import does not migrate. `autoMigrate` defaults to false |
 | Stripe API | Every request sends `Stripe-Version: 2026-11-18.endive`. `stripe.apiVersion` or `PAYVORA_STRIPE_API_VERSION` can replace it. The webhook endpoint should use that same version |
 | Stripe modes | `fake` (tests/local), `test` (`sk_test_`), `live` |
 | Live charges | Refused until `PAYVORA_LIVE_AUTHORIZED=true` |
@@ -65,6 +65,14 @@ Each area below ships in this package. Automated coverage status lives only in [
 
 Unsupported in the manifest today: `liveStripeNetwork`, `hostedControlPlane`, `payerWalletIssuance`, `cryptoPayments`.
 
+What a preset installs, including core:
+
+- all installs 42 tables and 117 routes.
+- credits-only installs 12 tables and 30 routes.
+- saas installs 19 tables and 64 routes.
+- saas-credits installs 22 tables and 72 routes.
+- paid-api installs 21 tables and 51 routes.
+
 ## Smallest path
 
 ```ts
@@ -72,6 +80,7 @@ import { createPayvora } from 'payvora/server'
 
 const payvora = createPayvora({
   storage: { databaseUrl: process.env.PAYVORA_DATABASE_URL! },
+  features: process.env.PAYVORA_FEATURES ?? 'saas-credits',
   stripe: {
     mode: 'fake',
     secretKey: 'sk_test_replace_me',
@@ -105,9 +114,9 @@ Read [docs/quickstart.md](docs/quickstart.md) for env, migrate, seed, and the th
 ## Install with an agent
 
 1. Read [llms.txt](llms.txt) (navigation index; not a capability claim).
-2. Decide fit with this README, [capabilities.json](docs/agents/capabilities.json), and the [decision tree](docs/integration-decision-tree.md).
+2. Read [capabilities.json](docs/agents/capabilities.json), then choose a feature set with `payvora features list --json` and [Features](docs/features.md). Set `PAYVORA_FEATURES` or `features`. Do not enable `all` unless the user asks.
 3. Greenfield: [quickstart](docs/quickstart.md). Existing app with users/DB: [host integration](docs/agents/host-integration.md).
-4. `payvora inspect` → `payvora init --recipe nest|next|node` → `payvora migrate` → `payvora doctor`.
+4. `payvora inspect` → `payvora init --recipe nest|next|node`. Show the tables and routes before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`. Then `payvora migrate` and `payvora doctor`.
 5. Follow a recipe under `docs/recipes/`. Later cutover: [docs/agents/cutover-checklist.md](docs/agents/cutover-checklist.md).
 
 Payvora does not depend on Filevora; both can be installed in one project. See [docs/agents/coexistence-filevora.md](docs/agents/coexistence-filevora.md).

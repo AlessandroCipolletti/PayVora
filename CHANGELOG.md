@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Feature docs
+
+Agents choose a feature set from [docs/features.md](docs/features.md) after reading capabilities. `payvora features list --json` is that registry. Recipes and examples name the set they use. The capability manifest keeps each flag and records which feature owns it, plus preset table and route counts. Docs drift when a table, route, event, or recipe disagrees with the registry. `schemaVersion` stays 1.
+
 ### Feature agent tools
 
 An agent can list, init, inspect, and doctor a feature set without reading the source. `payvora features list` prints each feature and preset. `--json` adds requires, tables, routes, webhook events, config keys, and env keys from the registry, plus each preset's expanded ids. `payvora init --features` or `--preset` writes that set into the env example and the host example. An unknown id or preset fails the same way startup does. `payvora inspect` suggests one preset and names the file or code signal, including a `features` value already written in host code. It does not change files. `payvora doctor` checks migration, dormant data, incomplete activation, missing dependencies, and options set for a disabled feature. It lists the Stripe webhook event types the enabled features require. Outside fake mode, with a secret key, it reads webhook endpoints and compares the one whose URL ends with `/internal/webhooks/stripe`. A mismatch warns. An unreadable endpoint fails the check. Fake mode does not call Stripe.

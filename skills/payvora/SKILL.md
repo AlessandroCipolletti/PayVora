@@ -6,15 +6,16 @@ description: Integrate payvora for Stripe plans, credits, Checkout, or agent-pay
 # Payvora integration
 
 1. Read `llms.txt`, then `docs/agents/capabilities.json`. Do not claim live Stripe or live MPP unless that file says they are tested.
-2. Read `docs/quickstart.md` for env, migrate, seed, and mount. Read `docs/integration-decision-tree.md` to choose Nest, Next, Node, guest, or owner billing.
-3. Run `payvora inspect --json`. Note `hasFilevora` if present. Do not import Filevora from Payvora code.
-4. Run `payvora init --recipe nest|next|node` and, when the user wants files, `payvora init --apply`. Configure `PAYVORA_*` only. `--apply` seeds the starter catalog.
-5. Run `payvora migrate`, `payvora migrate plan`, and `payvora doctor --json`.
-6. Call `createPayvora` from server code only. Mount `createPayvoraHandler` and pass `authenticate` that returns the host `accountId`, `isOwner`, and `isAdmin`.
-7. For owner billing, follow `docs/recipes/owner-billing.md`. For a paid API, follow `docs/recipes/paid-api.md`. For Nest or Next, follow `skills/payvora/references/nest-next.md`.
-8. Use `payvora/buyer` or `payvora buy` for the guest HTTP API. Plans and credit packages need the host account bearer. Use `payvora mcp` only for Checkout pay. Never put shared payment tokens in MCP arguments.
-9. Run `payvora worker run --register <module>` for async fulfillment. Without `--register` the worker does not claim jobs.
-10. Report human steps that remain: Stripe account, webhook endpoint, replacing starter amounts, and `PAYVORA_LIVE_AUTHORIZED` for production.
+2. Choose a feature set with `payvora features list --json` and `docs/features.md`. Set `PAYVORA_FEATURES` or `features`. Do not enable `all` unless the user asks. Show the tables and routes before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
+3. Read `docs/quickstart.md` for env, migrate, seed, and mount. Read `docs/integration-decision-tree.md` to choose Nest, Next, Node, guest, or owner billing.
+4. Run `payvora inspect --json`. Note `hasFilevora` if present. Do not import Filevora from Payvora code.
+5. Run `payvora init --recipe nest|next|node` and, when the user wants files, `payvora init --apply`. Configure `PAYVORA_*` only. `--apply` seeds the starter catalog.
+6. Run `payvora migrate`, `payvora migrate plan`, and `payvora doctor --json`.
+7. Call `createPayvora` from server code only. Mount `createPayvoraHandler` and pass `authenticate` that returns the host `accountId`, `isOwner`, and `isAdmin`.
+8. For owner billing, follow `docs/recipes/owner-billing.md`. For a paid API, follow `docs/recipes/paid-api.md`. For Nest or Next, follow `skills/payvora/references/nest-next.md`.
+9. Use `payvora/buyer` or `payvora buy` for the guest HTTP API. Plans and credit packages need the host account bearer. Use `payvora mcp` only for Checkout pay. Never put shared payment tokens in MCP arguments.
+10. Run `payvora worker run --register <module>` for async fulfillment. Without `--register` the worker does not claim jobs.
+11. Report human steps that remain: Stripe account, webhook endpoint, replacing starter amounts, and `PAYVORA_LIVE_AUTHORIZED` for production.
 
 ## Which feature for which need
 
@@ -41,6 +42,9 @@ description: Integrate payvora for Stripe plans, credits, Checkout, or agent-pay
 
 Stop and tell the user when the request needs any of these:
 
+- Enabling `all` when the user did not ask for every feature. Do not enable `all` unless the user asks
+- Migrating before the tables and routes for that set have been shown
+- `payvora features enable <id> --apply` on a database that already has data, before `--plan` has been shown
 - A Payvora-hosted account, cloud, or control plane
 - Crypto, stablecoin, or a payer wallet
 - Marketplace Connect payouts

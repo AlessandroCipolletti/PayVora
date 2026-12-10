@@ -1,3 +1,4 @@
+// Feature set: all
 import { createServer } from 'node:http'
 import { createPayvoraHandler } from '../../packages/payvora/dist/http/index.js'
 import { createPayvora, seedStarterCatalog } from '../../packages/payvora/dist/server/index.js'

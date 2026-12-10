@@ -1,3 +1,4 @@
+// Feature set: all
 import { createServer } from 'node:http'
 import { payvora, boot, stripe } from './host.ts'
 import { paywallResponse } from './paywall.ts'

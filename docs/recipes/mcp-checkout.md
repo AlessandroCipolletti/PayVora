@@ -1,5 +1,9 @@
 # MCP Checkout
 
+Feature set: paid-api
+
+Choose `paid-api` before migrating. MCP pay is guest-order Checkout. `examples/mcp-checkout` runs with `all` through the test helper. A host copy should set `features: 'paid-api'`.
+
 `examples/mcp-checkout` calls `pay_order` and receives a Checkout URL. The tool schema does not accept a shared payment token or a Payment credential.
 
 ```bash

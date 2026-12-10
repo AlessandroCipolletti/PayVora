@@ -1,5 +1,9 @@
 # Node and SQLite
 
+Feature set: all
+
+Choose `all` for this recipe. The starter seed writes a plan, a pack, a one-time price, a top-up price, and a service. Show the tables and routes before migrating.
+
 Mount the HTTP adapter from `examples/node-minimal`. The host owns the process and the database file.
 
 ```bash

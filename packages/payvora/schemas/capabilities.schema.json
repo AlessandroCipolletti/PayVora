@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/AlessandroCipolletti/Payvora/schemas/capabilities.schema.json",
   "type": "object",
-  "required": ["schemaVersion", "name", "package", "version", "hostedControlPlane", "imports", "cli", "env", "features", "computesTax", "managedPayments", "taxCoverage"],
+  "required": ["schemaVersion", "name", "package", "version", "hostedControlPlane", "imports", "cli", "env", "features", "selection", "computesTax", "managedPayments", "taxCoverage"],
   "additionalProperties": true,
   "properties": {
     "schemaVersion": { "type": "integer" },
@@ -13,6 +13,49 @@
     "managedPayments": { "const": "unsupported" },
     "cli": { "type": "array", "items": { "type": "string" } },
     "features": { "type": "object", "additionalProperties": { "enum": ["tested", "supported", "unsupported"] } },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ids", "presets", "features", "flags"],
+      "properties": {
+        "ids": { "type": "array", "items": { "type": "string" } },
+        "presets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["features", "tables", "routes"],
+            "properties": {
+              "features": { "type": "array", "items": { "type": "string" } },
+              "tables": { "type": "integer", "minimum": 0 },
+              "routes": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["requires", "tables", "routes"],
+            "properties": {
+              "requires": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["all", "any"],
+                "properties": {
+                  "all": { "type": "array", "items": { "type": "string" } },
+                  "any": { "type": "array", "items": { "type": "string" } }
+                }
+              },
+              "tables": { "type": "integer", "minimum": 0 },
+              "routes": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "flags": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
     "taxCoverage": {
       "type": "object",
       "additionalProperties": false,

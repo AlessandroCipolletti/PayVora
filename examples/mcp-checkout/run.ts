@@ -1,3 +1,4 @@
+// Feature set: all
 import assert from 'node:assert/strict'
 import { createMcpServer } from '../../packages/payvora/dist/mcp/index.js'
 import { createTestPayvora } from '../../packages/payvora/dist/testing/index.js'

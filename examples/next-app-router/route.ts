@@ -1,3 +1,4 @@
+// Feature set: all
 import { boot, handler } from './host.ts'
 
 /** Drop these exports into `app/payvora/[[...path]]/route.ts`. Return the Web Response unchanged. */

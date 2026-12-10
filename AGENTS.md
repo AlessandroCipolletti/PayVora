@@ -24,6 +24,7 @@ node packages/payvora/bin/payvora.js --help
 - `accountId` is the host's billing subject. Payvora does not invent users. HTTP owner routes trust the host `authenticate` callback.
 - Server secrets stay out of `payvora/buyer` and MCP tool arguments. Do not put shared payment tokens in tool descriptions.
 - Do not claim a feature `tested` in `docs/agents/capabilities.json` unless a file in `packages/payvora/test/*.test.ts` covers it. Keep `packages/payvora/capabilities.json` identical.
+- Add a selectable feature only in the registry, then its migration, routes, activation, live-state check, and docs. Do not assign a table, route, webhook, task, config key, or env key in a second place.
 - Architecture choices live in `adr/`. Change a decision with a new ADR.
 
 ## Safety

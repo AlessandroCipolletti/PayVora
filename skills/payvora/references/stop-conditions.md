@@ -2,6 +2,9 @@
 
 Stop and tell the user when the request needs any of these:
 
+- Enabling `all` when the user did not ask for every feature. Do not enable `all` unless the user asks. Choose with `payvora features list --json`
+- Migrating before the tables and routes for that set have been shown
+- `payvora features enable <id> --apply` on a database that already has data, before `--plan` has been shown
 - A Payvora-hosted account, cloud, or control plane
 - Crypto, stablecoin, or a payer wallet
 - Marketplace Connect payouts

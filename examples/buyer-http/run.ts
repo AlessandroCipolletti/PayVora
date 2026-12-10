@@ -1,3 +1,4 @@
+// Feature set: all
 import assert from 'node:assert/strict'
 import { createBuyer } from '../../packages/payvora/dist/buyer/index.js'
 import { createPayvoraHandler } from '../../packages/payvora/dist/http/index.js'

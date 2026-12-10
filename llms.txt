@@ -59,6 +59,7 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Shared payment tokens](docs/guides/direct-spt.md)
 - [Recipes](docs/recipes/owner-billing.md)
 - [Capabilities](docs/agents/capabilities.json) — `payvora manifest --json` and `import { readManifest } from 'payvora/manifest'`.
+- [Features](docs/features.md) — choose a set after reading capabilities. Run `payvora features list --json`. Do not enable `all` unless the user asks. Show the tables and routes before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
 - [Feature map](docs/internal/feature-map.md) — coupling map only. Behavior is unchanged. Machine-readable copy: [feature-map.json](docs/internal/feature-map.json).
 - [Integration manifest](payvora.integration.json)
 - [Releasing](docs/releasing.md)

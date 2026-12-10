@@ -1,3 +1,4 @@
+// Feature set: all
 import { payvora } from './host.ts'
 
 function escapeHtml(value: string): string {

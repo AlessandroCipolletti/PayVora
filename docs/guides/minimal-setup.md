@@ -1,8 +1,10 @@
 # Minimal setup
 
-A third-party host can sell a plan, a credit package, and a one-time price with one process.
+Feature set: all
 
-1. Set `PAYVORA_DATABASE_URL`, `PAYVORA_STRIPE_SECRET_KEY`, `PAYVORA_STRIPE_WEBHOOK_SECRET`, and `PAYVORA_STRIPE_MODE`. Use `fake` until a human turns on live mode.
+A third-party host can sell a plan, a credit package, and a one-time price with one process. This path uses `all` because the starter seed writes a plan, a pack, a one-time price, a top-up price, and a service. Choose another set from [Features](../features.md) when the host does not need every feature.
+
+1. Set `PAYVORA_FEATURES=all`, `PAYVORA_DATABASE_URL`, `PAYVORA_STRIPE_SECRET_KEY`, `PAYVORA_STRIPE_WEBHOOK_SECRET`, and `PAYVORA_STRIPE_MODE`. Use `fake` until a human turns on live mode. Show the tables and routes from `payvora features list --json` before migrating.
 2. `payvora migrate`.
 3. `payvora catalog seed --starter`, or `payvora init --apply`, which seeds when it writes files. Replace the placeholder amounts before live charges.
 4. Mount `createPayvoraHandler`. The host `authenticate` callback returns `accountId`, `isOwner`, and `isAdmin`. Keep the Stripe webhook body raw.

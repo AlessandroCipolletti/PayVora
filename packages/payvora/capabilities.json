@@ -181,6 +181,395 @@
     "payerWalletIssuance": "unsupported",
     "cryptoPayments": "unsupported"
   },
+  "selection": {
+    "ids": [
+      "catalog",
+      "credits",
+      "credit-reservations",
+      "credit-debt",
+      "subscriptions",
+      "auto-top-up",
+      "metered-overage",
+      "account-purchases",
+      "discounts",
+      "guest-orders",
+      "agent-payments",
+      "custom-contracts",
+      "trials",
+      "catalog-versions",
+      "vouchers",
+      "credit-drips",
+      "addons",
+      "seats"
+    ],
+    "presets": {
+      "all": {
+        "features": [
+          "catalog",
+          "credits",
+          "credit-reservations",
+          "credit-debt",
+          "subscriptions",
+          "auto-top-up",
+          "metered-overage",
+          "account-purchases",
+          "discounts",
+          "guest-orders",
+          "agent-payments",
+          "custom-contracts",
+          "trials",
+          "catalog-versions",
+          "vouchers",
+          "credit-drips",
+          "addons",
+          "seats"
+        ],
+        "tables": 42,
+        "routes": 117
+      },
+      "credits-only": {
+        "features": [
+          "credits"
+        ],
+        "tables": 12,
+        "routes": 30
+      },
+      "saas": {
+        "features": [
+          "catalog",
+          "subscriptions",
+          "discounts",
+          "account-purchases"
+        ],
+        "tables": 19,
+        "routes": 64
+      },
+      "saas-credits": {
+        "features": [
+          "catalog",
+          "subscriptions",
+          "discounts",
+          "account-purchases",
+          "credits"
+        ],
+        "tables": 22,
+        "routes": 72
+      },
+      "paid-api": {
+        "features": [
+          "catalog",
+          "guest-orders",
+          "agent-payments"
+        ],
+        "tables": 21,
+        "routes": 51
+      }
+    },
+    "features": {
+      "catalog": {
+        "requires": {
+          "all": [],
+          "any": []
+        },
+        "tables": 6,
+        "routes": 17
+      },
+      "credits": {
+        "requires": {
+          "all": [],
+          "any": []
+        },
+        "tables": 3,
+        "routes": 8
+      },
+      "credit-reservations": {
+        "requires": {
+          "all": [
+            "credits"
+          ],
+          "any": []
+        },
+        "tables": 1,
+        "routes": 3
+      },
+      "credit-debt": {
+        "requires": {
+          "all": [
+            "credits"
+          ],
+          "any": []
+        },
+        "tables": 0,
+        "routes": 1
+      },
+      "subscriptions": {
+        "requires": {
+          "all": [
+            "catalog"
+          ],
+          "any": []
+        },
+        "tables": 1,
+        "routes": 14
+      },
+      "auto-top-up": {
+        "requires": {
+          "all": [
+            "subscriptions",
+            "credits"
+          ],
+          "any": []
+        },
+        "tables": 1,
+        "routes": 1
+      },
+      "metered-overage": {
+        "requires": {
+          "all": [
+            "subscriptions",
+            "credits"
+          ],
+          "any": []
+        },
+        "tables": 1,
+        "routes": 1
+      },
+      "account-purchases": {
+        "requires": {
+          "all": [
+            "catalog"
+          ],
+          "any": []
+        },
+        "tables": 1,
+        "routes": 5
+      },
+      "discounts": {
+        "requires": {
+          "all": [
+            "catalog"
+          ],
+          "any": []
+        },
+        "tables": 2,
+        "routes": 6
+      },
+      "guest-orders": {
+        "requires": {
+          "all": [
+            "catalog"
+          ],
+          "any": []
+        },
+        "tables": 5,
+        "routes": 10
+      },
+      "agent-payments": {
+        "requires": {
+          "all": [
+            "catalog"
+          ],
+          "any": [
+            "guest-orders",
+            "account-purchases"
+          ]
+        },
+        "tables": 1,
+        "routes": 2
+      },
+      "custom-contracts": {
+        "requires": {
+          "all": [
+            "subscriptions"
+          ],
+          "any": []
+        },
+        "tables": 1,
+        "routes": 2
+      },
+      "trials": {
+        "requires": {
+          "all": [
+            "subscriptions"
+          ],
+          "any": []
+        },
+        "tables": 2,
+        "routes": 6
+      },
+      "catalog-versions": {
+        "requires": {
+          "all": [
+            "catalog",
+            "subscriptions"
+          ],
+          "any": []
+        },
+        "tables": 2,
+        "routes": 5
+      },
+      "vouchers": {
+        "requires": {
+          "all": [
+            "credits"
+          ],
+          "any": []
+        },
+        "tables": 3,
+        "routes": 8
+      },
+      "credit-drips": {
+        "requires": {
+          "all": [
+            "credits",
+            "subscriptions"
+          ],
+          "any": []
+        },
+        "tables": 1,
+        "routes": 0
+      },
+      "addons": {
+        "requires": {
+          "all": [
+            "subscriptions"
+          ],
+          "any": []
+        },
+        "tables": 2,
+        "routes": 5
+      },
+      "seats": {
+        "requires": {
+          "all": [
+            "subscriptions"
+          ],
+          "any": []
+        },
+        "tables": 0,
+        "routes": 1
+      }
+    },
+    "flags": {
+      "sqliteMetadata": "core",
+      "mysqlMetadata": "core",
+      "stripeSyncFake": "core",
+      "stripeHttpClient": "core",
+      "webhookReplay": "core",
+      "adminAuditApi": "core",
+      "doctor": "core",
+      "migrate": "core",
+      "migrateStatus": "core",
+      "defineService": "core",
+      "cliEntrypoint": "core",
+      "postgresPlaceholderSql": "core",
+      "mysqlSchemaSql": "core",
+      "reconcileDryRun": "core",
+      "reconcileApply": "core",
+      "configValidate": "core",
+      "testScenario": "core",
+      "recipesCi": "core",
+      "openapiRoutes": "core",
+      "paymentIntentWebhook": "core",
+      "processingRecovery": "core",
+      "inspect": "core",
+      "initApply": "core",
+      "workerRun": "core",
+      "adoptionExports": "core",
+      "hostRecipes": "core",
+      "webhookSignatureRotation": "core",
+      "webhookRetry": "core",
+      "lockAdapter": "core",
+      "accountCustomerSync": "core",
+      "concurrentSqlTransactions": "core",
+      "domainEvents": "core",
+      "transactionalOutbox": "core",
+      "outboxRetry": "core",
+      "outboxDeadLetter": "core",
+      "amountCappedRefund": "core",
+      "adminRefund": "core",
+      "universalRefunds": "core",
+      "disputeCorrelation": "core",
+      "disputeWebhook": "core",
+      "invoiceListing": "core",
+      "reportingFx": "core",
+      "automaticTax": "core",
+      "customerTaxIds": "core",
+      "retentionPruning": "core",
+      "computesTax": "core",
+      "managedPayments": "core",
+      "liveStripeNetwork": "core",
+      "hostedControlPlane": "core",
+      "payerWalletIssuance": "core",
+      "cryptoPayments": "core",
+      "paymentLogJoinKeys": "core",
+      "adminAccountOps": "core",
+      "planCatalog": "catalog",
+      "oneTimePrices": "catalog",
+      "creditPackages": "catalog",
+      "catalogSyncAll": "catalog",
+      "catalogAdminHttp": "catalog",
+      "starterCatalogSeed": "catalog",
+      "multiCurrencyCatalog": "catalog",
+      "privatePlans": "catalog",
+      "creditDebit": "credits",
+      "creditRefund": "credits",
+      "creditRowLock": "credits",
+      "creditLots": "credits",
+      "creditRollover": "credits",
+      "spendingLimits": "credits",
+      "creditLedger": "credits",
+      "creditReservations": "credit-reservations",
+      "creditDebtTracking": "credit-debt",
+      "subscriptionCheckout": "subscriptions",
+      "subscriptionUpgrade": "subscriptions",
+      "scheduledDowngrade": "subscriptions",
+      "stripeSubscriptionSchedules": "subscriptions",
+      "billingPortal": "subscriptions",
+      "billingPortalConfiguration": "subscriptions",
+      "directSubscriptionCancel": "subscriptions",
+      "subscriptionPause": "subscriptions",
+      "subscriptionProration": "subscriptions",
+      "inlineThreeDSecure": "subscriptions",
+      "pastDueDunning": "subscriptions",
+      "saveOffer": "subscriptions",
+      "autoTopUp": "auto-top-up",
+      "meteredOverage": "metered-overage",
+      "billingMeters": "metered-overage",
+      "overagePrices": "metered-overage",
+      "accountPackSpt": "account-purchases",
+      "accountSubscriptionSpt": "account-purchases",
+      "offSessionCreditPacks": "account-purchases",
+      "discountCodes": "discounts",
+      "discountAdminHttp": "discounts",
+      "discountPolicies": "discounts",
+      "guestQuoteOrder": "guest-orders",
+      "checkoutFulfillment": "guest-orders",
+      "asyncFulfillment": "guest-orders",
+      "staleCheckoutRetry": "guest-orders",
+      "guestCancel": "guest-orders",
+      "orderReceipt": "guest-orders",
+      "guestOneTimeCatalog": "guest-orders",
+      "jobLease": "guest-orders",
+      "buyerClient": "guest-orders",
+      "buyerCli": "guest-orders",
+      "mcpReadTools": "guest-orders",
+      "mcpStdio": "guest-orders",
+      "sptPayment": "agent-payments",
+      "mppChallenge": "agent-payments",
+      "channelConflictRecovery": "agent-payments",
+      "sptVerifyMocked": "agent-payments",
+      "customContracts": "custom-contracts",
+      "manualPlans": "custom-contracts",
+      "nativeTrials": "trials",
+      "setupIntentTrials": "trials",
+      "versionedCatalogs": "catalog-versions",
+      "creditVouchers": "vouchers",
+      "annualMonthlyDrips": "credit-drips",
+      "recurringAddons": "addons",
+      "seatSubscriptions": "seats"
+    }
+  },
   "computesTax": "unsupported",
   "managedPayments": "unsupported",
   "taxCoverage": {

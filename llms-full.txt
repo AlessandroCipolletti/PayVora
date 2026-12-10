@@ -1,6 +1,6 @@
 # Payvora full index
 
-This file points at the same agent documents as `llms.txt`. It is a reading list, not a capability claim. Trust `docs/agents/capabilities.json`.
+This file points at the same agent documents as `llms.txt`. It is a reading list, not a capability claim. Trust `docs/agents/capabilities.json`. After that file, choose a feature set with `payvora features list --json` and docs/features.md. Do not enable `all` unless the user asks. Show the tables and routes before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
 
 ## Install and operate
 
@@ -8,6 +8,7 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 - docs/concepts.md
 - docs/compatibility.md
 - docs/integration-decision-tree.md
+- docs/features.md
 - docs/agents/install.md
 - docs/agents/init.md
 - docs/agents/doctor.md

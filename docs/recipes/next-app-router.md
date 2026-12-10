@@ -1,5 +1,9 @@
 # Next.js App Router recipe
 
+Feature set: all
+
+Choose `all` for this recipe. The starter seed writes a plan, a pack, a one-time price, a top-up price, and a service. Show the tables and routes before migrating.
+
 Serve the catalog page and the Payvora routes from `examples/next-app-router`.
 
 ```bash

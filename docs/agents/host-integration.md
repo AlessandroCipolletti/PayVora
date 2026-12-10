@@ -1,6 +1,8 @@
 # Host integration
 
-Payvora runs inside an existing Node application. The host owns accounts, authentication, and product behavior. Payvora owns prices, subscriptions, credits, orders, and Stripe calls.
+Feature set: all
+
+Payvora runs inside an existing Node application. The host owns accounts, authentication, and product behavior. Payvora owns prices, subscriptions, credits, orders, and Stripe calls. Choose the set in [Features](../features.md) before the first migrate. This guide's example uses `all` so the starter seed can write a plan, a pack, a top-up price, and a service. Show `payvora features enable <id> --plan` before `--apply` when the database already has data.
 
 ## 1. Database
 
@@ -28,6 +30,7 @@ import { createPayvoraHandler } from 'payvora/http'
 
 const payvora = createPayvora({
   storage: { databaseUrl: process.env.PAYVORA_DATABASE_URL! },
+  features: process.env.PAYVORA_FEATURES ?? 'all',
   stripe: {
     secretKey: process.env.PAYVORA_STRIPE_SECRET_KEY,
     webhookSecret: process.env.PAYVORA_STRIPE_WEBHOOK_SECRET,

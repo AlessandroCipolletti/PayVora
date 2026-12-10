@@ -1,3 +1,4 @@
+// Feature set: all
 import { createPayvoraHandler } from '../../packages/payvora/dist/http/index.js'
 import { createPayvora, seedStarterCatalog } from '../../packages/payvora/dist/server/index.js'
 import { FakeStripe } from '../../packages/payvora/dist/stripe/index.js'

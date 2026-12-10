@@ -1,6 +1,8 @@
 # Quickstart
 
-This is the shortest path from an empty database to a plan, a credit package, and a one-time price. Use `fake` until a human turns on live mode. Replace the starter amounts before any live charge.
+Feature set: all
+
+This is the shortest path from an empty database to a plan, a credit package, and a one-time price. It uses `all` because the starter seed writes a plan, a pack, a one-time price, a top-up price, and a service. A smaller host should choose from [Features](features.md) first. Use `fake` until a human turns on live mode. Replace the starter amounts before any live charge.
 
 ## 1. Environment
 
@@ -11,6 +13,7 @@ pnpm add payvora
 ```
 
 ```bash
+export PAYVORA_FEATURES=all
 export PAYVORA_DATABASE_URL=sqlite:./payvora.sqlite
 export PAYVORA_STRIPE_SECRET_KEY=sk_test_replace_me
 export PAYVORA_STRIPE_WEBHOOK_SECRET=whsec_replace_me
@@ -37,6 +40,7 @@ import { createPayvoraHandler } from 'payvora/http'
 
 const payvora = createPayvora({
   storage: { databaseUrl: process.env.PAYVORA_DATABASE_URL! },
+  features: process.env.PAYVORA_FEATURES ?? 'all',
   stripe: {
     mode: 'fake',
     secretKey: process.env.PAYVORA_STRIPE_SECRET_KEY,

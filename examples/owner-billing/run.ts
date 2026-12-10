@@ -1,3 +1,4 @@
+// Feature set: all
 import assert from 'node:assert/strict'
 import { createTestPayvora } from '../../packages/payvora/dist/testing/index.js'
 

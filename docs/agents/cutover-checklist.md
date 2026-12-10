@@ -12,7 +12,7 @@ This repository does not edit Boostrad, Paddle, or any other host. A later proje
 | Signed-in user | host `accountId` via `authenticate` |
 | Paywall and feature gates | host |
 
-Use the same database URL the host already has. Payvora creates only `payvora_*` tables. Pass the raw Stripe webhook body. Leave `PAYVORA_LIVE_AUTHORIZED` off until a human approves it. MCP pay stays Checkout-only. A guest can cancel an unpaid or failed order. The access token stays valid for later result downloads.
+Use the same database URL the host already has. Choose the feature set in [Features](../features.md) before the first migrate. Payvora creates only `payvora_*` tables for core and that set. Pass the raw Stripe webhook body and subscribe to `checkout.session.completed`, `payment_intent.*`, `charge.dispute.*`, `charge.refunded`, plus the events for the enabled features. Leave `PAYVORA_LIVE_AUTHORIZED` off until a human approves it. On a database that already has subscribers, show `payvora features enable <id> --plan` before `--apply`. MCP pay stays Checkout-only. A guest can cancel an unpaid or failed order. The access token stays valid for later result downloads.
 
 ## Join host products to payment logs
 

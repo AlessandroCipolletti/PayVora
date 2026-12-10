@@ -1,5 +1,7 @@
 # Next.js App Router host
 
+Feature set: all
+
 Payvora does not publish a Next package. Copy `route.ts` to `app/payvora/[[...path]]/route.ts` and keep the webhook body raw. `server.ts` is the local stand-in: it serves a catalog page and forwards every other path to that route.
 
 ```bash
