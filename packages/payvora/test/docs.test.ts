@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
@@ -330,3 +331,171 @@ test('docs are linked from both agent indexes and markdown targets exist', () =>
   }
   assert.deepEqual(missing, [])
 })
+
+test('production evidence matches the manifest and the code', () => {
+  const rendered = spawnSync(process.execPath, ['--experimental-strip-types', join(root, 'scripts/readme-regions.ts'), '--check'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  assert.equal(rendered.status, 0, rendered.stderr || rendered.stdout)
+
+  const caps = JSON.parse(read('docs/agents/capabilities.json')) as {
+    descriptions: { liveStripeNetwork: string }
+    features: Record<string, string>
+    productionUsage: Array<{
+      project: string
+      relationship: string
+      since: string
+      stripeMode: string
+      features: string[]
+      channels: string[]
+      taxMode: string
+      verification: { method: string; lastVerified: string | null }
+    }>
+    productionVerified: Record<string, { since: string; projects: string[] }>
+    maintenance: { status: string; pinnedStripeApiVersion: string; supportedNode: string }
+  }
+  assert.equal(caps.features.liveStripeNetwork, 'unsupported')
+  assert.equal(
+    caps.descriptions.liveStripeNetwork,
+    'No automated test suite calls Stripe. See `productionUsage` for features running in live mode in production.',
+  )
+  assert.equal(['pre-1.0', 'active', 'maintenance'].includes(caps.maintenance.status), true)
+
+  const registryIds = registryFeatureIds()
+  const schema = JSON.parse(read('schemas/capabilities.schema.json')) as {
+    properties: { productionUsage: { items: { properties: { features: { items: { enum: string[] } } } } } }
+  }
+  assert.deepEqual(schema.properties.productionUsage.items.properties.features.items.enum, registryIds)
+
+  const knownChannels = new Set(['checkout', 'spt', 'mpp'])
+  const derived: Record<string, { since: string; projects: string[] }> = {}
+  for (const entry of caps.productionUsage) {
+    assert.equal(isIsoDate(entry.since), true, entry.since)
+    assert.equal(entry.stripeMode, 'live', entry.project)
+    assert.equal(entry.verification.method, 'endpoint', entry.project)
+    assert.equal(['maintainer', 'third_party'].includes(entry.relationship), true, entry.project)
+    assert.equal(['off', 'stripe_tax'].includes(entry.taxMode), true, entry.project)
+    if (entry.verification.lastVerified !== null) {
+      assert.equal(isIsoDate(entry.verification.lastVerified), true, entry.verification.lastVerified)
+      assert.equal(entry.since <= entry.verification.lastVerified, true, `${entry.project} since is after lastVerified`)
+    }
+    const seen = new Set<string>()
+    let previous = -1
+    for (const feature of entry.features) {
+      const index = registryIds.indexOf(feature)
+      assert.equal(index >= 0, true, feature)
+      assert.equal(seen.has(feature), false, feature)
+      assert.equal(index > previous, true, feature)
+      seen.add(feature)
+      previous = index
+      const projectId = usageProjectId(entry.project)
+      const current = derived[feature]
+      if (!current) {
+        derived[feature] = { since: entry.since, projects: [projectId] }
+        continue
+      }
+      if (entry.since < current.since) {
+        current.since = entry.since
+      }
+      if (!current.projects.includes(projectId)) {
+        current.projects.push(projectId)
+      }
+    }
+    for (const channel of entry.channels) {
+      assert.equal(knownChannels.has(channel), true, channel)
+    }
+  }
+  const ordered: Record<string, { since: string; projects: string[] }> = {}
+  for (const id of registryIds) {
+    const value = derived[id]
+    if (value) {
+      ordered[id] = value
+    }
+  }
+  assert.deepEqual(caps.productionVerified, ordered)
+
+  const pin = read('packages/payvora/src/stripe/version.ts').match(/export const STRIPE_API_VERSION = '([^']+)'/)
+  assert.ok(pin?.[1])
+  assert.equal(caps.maintenance.pinnedStripeApiVersion, pin[1])
+  const packageEngines = JSON.parse(read('packages/payvora/package.json')) as { engines: { node: string } }
+  const rootEngines = JSON.parse(read('package.json')) as { engines: { node: string } }
+  assert.equal(caps.maintenance.supportedNode, packageEngines.engines.node)
+  assert.equal(rootEngines.engines.node, packageEngines.engines.node)
+
+  const checklist = read('docs/agents/production-checklist.md')
+  for (const entry of caps.productionUsage) {
+    for (const feature of entry.features) {
+      assert.equal(checklist.includes(feature), true, feature)
+    }
+  }
+
+  const missingAdr: string[] = []
+  for (const file of markdownFiles(root)) {
+    const text = readFileSync(file, 'utf8')
+    for (const match of text.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)) {
+      const raw = match[1]?.split('#')[0]
+      if (!raw || !raw.includes('0002')) {
+        continue
+      }
+      const target = adr0002Target(file, raw)
+      if (!existsSync(target)) {
+        missingAdr.push(`${relative(root, file)} -> ${raw}`)
+      }
+    }
+  }
+  assert.deepEqual(missingAdr, [])
+})
+
+function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false
+  }
+  const [year, month, day] = value.split('-').map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
+function usageProjectId(project: string): string {
+  return project.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+}
+
+function registryFeatureIds(): string[] {
+  const ids: string[] = []
+  for (const match of read('packages/payvora/src/features/registry.ts').matchAll(/id: '([^']+)'/g)) {
+    const id = match[1]
+    if (id && id !== 'core') {
+      ids.push(id)
+    }
+  }
+  return ids
+}
+
+function markdownFiles(dir: string, out: string[] = []): string[] {
+  const skip = new Set(['node_modules', 'dist', 'test-dist', 'scripts-dist', 'examples-dist', '.git'])
+  for (const name of readdirSync(dir)) {
+    if (skip.has(name)) {
+      continue
+    }
+    const path = join(dir, name)
+    if (statSync(path).isDirectory()) {
+      markdownFiles(path, out)
+      continue
+    }
+    if (name.endsWith('.md') || name.endsWith('.txt')) {
+      out.push(path)
+    }
+  }
+  return out
+}
+
+function adr0002Target(file: string, raw: string): string {
+  if (raw.startsWith('http://') || raw.startsWith('https://')) {
+    const index = raw.indexOf('adr/0002')
+    if (index === -1) {
+      return join(root, 'missing-adr-0002')
+    }
+    return join(root, raw.slice(index).split('?')[0])
+  }
+  return resolve(dirname(file), raw)
+}

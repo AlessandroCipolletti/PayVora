@@ -8,6 +8,8 @@ There is no Payvora account, cloud, or fee. The merchant's Stripe account is the
 
 - [Install](#install)
 - [Fit / not a fit](#fit--not-a-fit)
+- [In production](#in-production)
+- [Maintenance](#maintenance)
 - [Compatibility](#compatibility)
 - [Features](#features)
 - [Smallest path](#smallest-path)
@@ -32,6 +34,26 @@ Public imports: `payvora/server`, `payvora/http`, `payvora/stripe`, `payvora/typ
 
 Capability status, including every `unsupported` flag, is the source of truth: [docs/agents/capabilities.json](docs/agents/capabilities.json). Choose a feature set from the decision table in [Features](docs/features.md). Stop conditions and path choice: [docs/integration-decision-tree.md](docs/integration-decision-tree.md). Limits: [docs/limitations.md](docs/limitations.md).
 
+<!-- production-usage:start -->
+## In production
+
+[Boostrad](https://boostrad.ai) is maintained by the same author, in live mode since 2026-12-20, on checkout, running Payvora 1.0.0, with catalog, credits, credit-reservations, credit-debt, subscriptions, auto-top-up, account-purchases, discounts, trials, and vouchers.
+
+Payvora was extracted from Boostrad's billing code ([ADR 0002](adr/0002-boostrad-billing-as-reference.md)).
+
+Features that are not listed have FakeStripe coverage and no production evidence ([capabilities](docs/agents/capabilities.json)).
+
+Running Payvora in production? [Add your project](CONTRIBUTING.md).
+<!-- production-usage:end -->
+
+<!-- maintenance:start -->
+## Maintenance
+
+Status is pre-1.0. Scope is security fixes, bug fixes, and Stripe API updates. There is one maintainer, and the response is best effort. Payvora is maintained because it powers [Boostrad](https://boostrad.ai) in production. Updates after 1.0 focus on that scope.
+
+The pinned Stripe API version is `2026-11-18.endive`. Node support is `>=22.13`.
+<!-- maintenance:end -->
+
 ## Compatibility
 
 | Requirement | Support |
@@ -46,7 +68,7 @@ Capability status, including every `unsupported` flag, is the source of truth: [
 | Channels | `checkout` by default. `spt` and `mpp` are opt-in. MPP needs a Stripe business profile id |
 | Filevora | Not a dependency. A host may install both; table prefixes differ |
 | Hosted control plane | Unsupported |
-| Live Stripe network claim | Unsupported. Tests use FakeStripe and a mocked Stripe HTTP client |
+| Live Stripe network claim | No automated Stripe suite. Production use is `productionUsage` in [capabilities.json](docs/agents/capabilities.json) |
 | Tax | Payvora never computes tax. Stripe Tax runs only when `stripe.tax.mode` is `stripe_tax`. Quotes keep the catalog amount and return `taxTreatment`. SPT and MPP charges are not taxed. Managed Payments is unsupported. See [Tax](docs/guides/tax.md) |
 
 Required env names are listed in the capability manifest (`PAYVORA_DATABASE_URL`, Stripe keys/mode/channels, optional business profile, `PAYVORA_LIVE_AUTHORIZED`). Details: [docs/compatibility.md](docs/compatibility.md), [docs/configuration.md](docs/configuration.md).

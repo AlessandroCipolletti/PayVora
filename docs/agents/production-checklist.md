@@ -10,3 +10,4 @@
 8. Guest cancel is allowed for an unpaid or failed order with no processing payment. Do not put payment secrets in MCP tools.
 9. Replace starter catalog amounts before live charges. `payvora worker run` needs `--register` so it loads handlers before it claims jobs.
 10. Confirm capabilities in `docs/agents/capabilities.json` before claiming a feature is tested. `liveStripeNetwork` stays `unsupported`.
+11. Boostrad runs catalog, credits, credit-reservations, credit-debt, subscriptions, auto-top-up, account-purchases, discounts, trials, and vouchers on Checkout, with tax off, since 2026-12-20, on Payvora 1.0.0. That record is `productionUsage`. For every other feature, run a Stripe test-mode pass before live charges.

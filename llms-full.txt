@@ -47,6 +47,7 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 - docs/guides/refunds-and-tax-ids.md
 - docs/guides/tax.md
 - adr/0021-tax-scope.md
+- adr/0023-production-usage-evidence.md
 - docs/guides/subscription-lifecycle.md
 - docs/guides/mpp.md
 - docs/guides/direct-spt.md

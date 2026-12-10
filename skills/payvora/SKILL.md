@@ -5,7 +5,7 @@ description: Integrate payvora for Stripe plans, credits, Checkout, or agent-pay
 
 # Payvora integration
 
-1. Read `llms.txt`, then `docs/agents/capabilities.json`. Do not claim live Stripe or live MPP unless that file says they are tested.
+1. Read `llms.txt`, then `docs/agents/capabilities.json`. Read `tested`, `productionUsage`, `liveStripeNetwork`, and `maintenance`. Do not claim live Stripe or live MPP unless that file says they are tested. When the user's needs rely on a feature absent from `productionVerified`, say so. That is information, not a stop.
 2. Choose a feature set with `payvora features list --json` and `docs/features.md`. Set `PAYVORA_FEATURES` or `features`. Do not enable `all` unless the user asks. Show the tables and routes before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
 3. Read `docs/quickstart.md` for env, migrate, seed, and mount. Read `docs/integration-decision-tree.md` to choose Nest, Next, Node, guest, or owner billing.
 4. Run `payvora inspect --json`. Note `hasFilevora` if present. Do not import Filevora from Payvora code.
@@ -49,7 +49,7 @@ Stop and tell the user when the request needs any of these:
 - Crypto, stablecoin, or a payer wallet
 - Marketplace Connect payouts
 - Tax collected on an agent or machine payment. Payvora does not cover that path. Checkout, or pricing outside Payvora, are the options
-- A claim that live Stripe or live MPP was tested. `liveStripeNetwork` is `unsupported`
+- A claim that an automated live Stripe suite exists, or that live Stripe or live MPP was tested. `liveStripeNetwork` is `unsupported`
 - Publishing `payvora`. That is a maintainer action
 - Importing Filevora from Payvora, or adding a Filevora dependency to this package
 - A Nest or Next npm subpath

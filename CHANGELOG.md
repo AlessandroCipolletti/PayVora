@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Production evidence
+
+The capability manifest records `productionUsage`, the derived `productionVerified` view, and a `maintenance` policy. Boostrad is the first entry: live Checkout since 2026-12-20 on Payvora 1.0.0, with `lastVerified` left null until the verification workflow writes it. `liveStripeNetwork` stays unsupported. `tested` still means automated coverage.
+
 ### Public usage endpoint
 
 `GET /v1/powered-by` stays off unless `publicUsageEndpoint.enabled` is true. The body is the library name and, by default, the major version only. `exact` sends the full package version. `none` omits the version. Publishing the exact version helps an attacker find installs with a known issue, which is why `major` is the default. The route is absent from OpenAPI while the flag is off.
