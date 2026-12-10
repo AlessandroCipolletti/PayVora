@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Tax lookup failures stay inside reconcile
+
+A Stripe price, subscription, or customer tax lookup that fails is skipped for that row. Reconcile still expires credits, vouchers, and drips. A price Stripe can no longer retrieve is reported as unspecified, so `--apply` can replace it. Doctor keeps that as a warning and still exits 0.
+
 ### Tax guide for agents
 
 The integration skill and the repository agent notes link the tax guide. ADR 0009 now points at the tax-scope decision instead of the retired `stripe.automaticTax` flag.

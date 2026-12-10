@@ -122,3 +122,110 @@ test('enabling tax on an existing subscription is a separate Stripe call', async
   const enabled = calls.filter((call) => call.url.includes('/subscriptions/sub_off') && call.method === 'POST').at(-1)
   assert.match(decodeURIComponent(enabled?.body ?? ''), /automatic_tax\[enabled\]=true/)
 })
+
+test('doctor ignores an old untaxed charge and an untaxed refund', async () => {
+  const clock = { now: new Date('2026-06-01T00:00:00.000Z') }
+  const { payvora } = await createTestPayvora({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'inclusive' }, channels: ['checkout'], now: () => clock.now })
+  await payvora.store.insertPayment({ accountId: 'ws_old', type: 'refund', amountCents: 100, currency: 'usd', taxStatus: 'untaxed' })
+  assert.equal((await payvora.doctor()).checks.some((check) => check.code === 'TAX_UNTAXED_CHARGE'), false)
+  await payvora.store.insertPayment({ accountId: 'ws_old', type: 'initial', amountCents: 100, currency: 'usd', taxStatus: 'untaxed' })
+  assert.equal((await payvora.doctor()).checks.some((check) => check.code === 'TAX_UNTAXED_CHARGE'), true)
+  clock.now = new Date('2026-07-02T00:00:00.000Z')
+  assert.equal((await payvora.doctor()).checks.some((check) => check.code === 'TAX_UNTAXED_CHARGE'), false)
+  await payvora.close()
+})
+
+test('doctor warns for an expired registration and names machine payments only when those channels are on', async () => {
+  const checkout = await createTestPayvora({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive' }, channels: ['checkout'] })
+  assert.equal((await checkout.payvora.doctor()).checks.some((check) => check.code === 'TAX_MACHINE_CHARGE_UNTAXED'), false)
+  await checkout.payvora.close()
+
+  const spt = await createTestPayvora({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive' }, channels: ['spt'] })
+  const machine = (await spt.payvora.doctor()).checks.find((check) => check.code === 'TAX_MACHINE_CHARGE_UNTAXED')
+  assert.match(machine?.detail ?? '', /SPT/)
+  assert.match(machine?.detail ?? '', /Checkout/)
+  assert.match(machine?.detail ?? '', /outside Payvora/)
+  spt.stripe.taxRegistrations = [{ id: 'taxreg_old', status: 'expired' }]
+  const report = await spt.payvora.doctor()
+  assert.equal(report.ok, true)
+  assert.equal(report.checks.find((check) => check.code === 'TAX_REGISTRATION_MISSING')?.level, 'warn')
+  await spt.payvora.close()
+})
+
+test('reconcile ignores a canceled subscription and a known tax location', async () => {
+  const { payvora, stripe } = await createTestPayvora({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive' }, channels: ['checkout'] })
+  const plan = await payvora.catalog.upsertPlan({ slug: 'starter', name: 'Starter', creditsPerPeriod: 100, displayOrder: 1, fullMonthlyListAmountCents: 1000, discountedMonthlyAmountCents: 1000, annualDisplayMonthlyAmountCents: 1000 })
+  await payvora.catalog.syncPlan(plan.id)
+  const session = await payvora.checkout.createSubscription({ accountId: 'ws_done', planId: plan.id, billingInterval: 'month', ...urls })
+  await payvora.webhooks.handleEvent(stripe.completeCheckout(session.id))
+  const account = await payvora.accounts.get('ws_done')
+  const subscriptionId = account?.stripeSubscriptionId ?? ''
+  const customerId = account?.stripeCustomerId ?? ''
+  stripe.subscriptions.get(subscriptionId)!.automaticTax = false
+  await payvora.store.updateAccount('ws_done', { status: 'canceled' })
+  stripe.customerTax.set(customerId, 'not_collecting')
+  const notCollecting = await payvora.reconcile({ dryRun: true })
+  assert.equal(notCollecting.findings.some((row) => row.code === 'SUBSCRIPTION_TAX_DISABLED'), false)
+  assert.equal(notCollecting.findings.some((row) => row.code === 'CUSTOMER_TAX_LOCATION_MISSING'), false)
+  stripe.customerTax.set(customerId, 'supported')
+  const supported = await payvora.reconcile({ dryRun: true })
+  assert.equal(supported.findings.some((row) => row.code === 'CUSTOMER_TAX_LOCATION_MISSING'), false)
+  await payvora.close()
+})
+
+test('a missing Stripe price is unspecified and a failed lookup does not stop reconcile', async () => {
+  const { payvora, stripe } = await createTestPayvora({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive' }, channels: ['checkout'] })
+  const plan = await payvora.catalog.upsertPlan({ slug: 'starter', name: 'Starter', creditsPerPeriod: 100, displayOrder: 1, fullMonthlyListAmountCents: 1000, discountedMonthlyAmountCents: 1000, annualDisplayMonthlyAmountCents: 1000 })
+  await payvora.catalog.syncPlan(plan.id)
+  const session = await payvora.checkout.createSubscription({ accountId: 'ws_missing', planId: plan.id, billingInterval: 'month', ...urls })
+  await payvora.webhooks.handleEvent(stripe.completeCheckout(session.id))
+  const account = await payvora.accounts.get('ws_missing')
+  const subscriptionId = account?.stripeSubscriptionId ?? ''
+  const synced = [...stripe.prices.values()].find((price) => price.active && price.lookupKey?.includes('month'))
+  assert.ok(synced)
+  stripe.prices.delete(synced.id)
+  const doctor = await payvora.doctor()
+  assert.equal(doctor.ok, true)
+  assert.equal(doctor.checks.find((check) => check.code === 'TAX_PRICE_UNSPECIFIED')?.level, 'warn')
+  const dry = await payvora.reconcile({ dryRun: true })
+  assert.ok(dry.findings.some((row) => row.code === 'PRICE_TAX_UNSPECIFIED' && row.detail === synced.id))
+  stripe.retrieveSubscription = async () => {
+    throw new Error('subscription down')
+  }
+  stripe.retrieveCustomerTax = async () => {
+    throw new Error('customer down')
+  }
+  const failed = await payvora.reconcile({ dryRun: false, enableTaxOnExistingSubscriptions: true })
+  assert.equal(failed.tax?.enableOnExistingSubscriptions, true)
+  assert.deepEqual(failed.tax?.enabledSubscriptionIds, [])
+  assert.equal(stripe.subscriptions.get(subscriptionId)?.automaticTax, true)
+  assert.equal(typeof failed.expiredLots, 'number')
+  await payvora.close()
+})
+
+test('apply replaces an unspecified contract price and leaves subscription tax off', async () => {
+  const { payvora, stripe } = await createTestPayvora({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive' }, channels: ['checkout'] })
+  const created = await payvora.admin.createCustomContract({
+    accountId: 'ws_contract',
+    name: 'Wire',
+    creditsPerPeriod: 50,
+    unitAmountMinor: 1000,
+    currency: 'usd',
+    interval: 'month',
+    collectionMethod: 'send_invoice',
+  })
+  const contract = created.contract as { id: string; stripePriceId: string; stripeSubscriptionId: string }
+  const price = stripe.prices.get(contract.stripePriceId)
+  assert.ok(price)
+  delete price.taxBehavior
+  const subscription = stripe.subscriptions.get(contract.stripeSubscriptionId)
+  assert.ok(subscription)
+  subscription.automaticTax = false
+  const applied = await payvora.reconcile({ dryRun: false })
+  assert.equal(stripe.subscriptions.get(contract.stripeSubscriptionId)?.automaticTax, false)
+  assert.deepEqual(applied.tax?.enabledSubscriptionIds, [])
+  const stored = await payvora.store.getCustomContract(contract.id)
+  assert.notEqual(stored?.stripePriceId, contract.stripePriceId)
+  assert.equal(stripe.prices.get(String(stored?.stripePriceId))?.taxBehavior, 'exclusive')
+  await payvora.close()
+})

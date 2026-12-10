@@ -176,8 +176,12 @@ async function unspecifiedPrices(host: ModuleHost) {
   const refs = await host.store.listSyncedPriceRefs()
   const found = []
   for (const ref of refs) {
-    const price = await stripe.retrievePrice(ref.stripePriceId)
-    if (price.taxBehavior === 'unspecified') found.push(ref)
+    try {
+      const price = await stripe.retrievePrice(ref.stripePriceId)
+      if (price.taxBehavior === 'unspecified') found.push(ref)
+    } catch {
+      found.push(ref)
+    }
   }
   return found
 }
@@ -193,22 +197,34 @@ async function reconcileTax(host: ModuleHost, input: { dryRun: boolean; enableTa
   for (const account of await host.store.listBillingAccounts()) {
     if (account.stripeCustomerId) customers.add(account.stripeCustomerId)
     if (!account.stripeSubscriptionId || !live.has(account.status)) continue
-    const subscription = await stripe.retrieveSubscription(account.stripeSubscriptionId)
-    if (subscription.status === 'canceled' || subscription.automaticTax === true) continue
-    disabled.push({ subscriptionId: account.stripeSubscriptionId })
-    findings.push({ code: 'SUBSCRIPTION_TAX_DISABLED', detail: account.stripeSubscriptionId })
+    try {
+      const subscription = await stripe.retrieveSubscription(account.stripeSubscriptionId)
+      if (subscription.status === 'canceled' || subscription.automaticTax === true) continue
+      disabled.push({ subscriptionId: account.stripeSubscriptionId })
+      findings.push({ code: 'SUBSCRIPTION_TAX_DISABLED', detail: account.stripeSubscriptionId })
+    } catch {
+      continue
+    }
   }
   for (const customerId of customers) {
-    const location = await stripe.retrieveCustomerTax(customerId)
-    if (location.status === 'unrecognized_location') findings.push({ code: 'CUSTOMER_TAX_LOCATION_MISSING', detail: customerId })
+    try {
+      const location = await stripe.retrieveCustomerTax(customerId)
+      if (location.status === 'unrecognized_location') findings.push({ code: 'CUSTOMER_TAX_LOCATION_MISSING', detail: customerId })
+    } catch {
+      continue
+    }
   }
   const unspecified = await unspecifiedPrices(host)
   for (const ref of unspecified) findings.push({ code: 'PRICE_TAX_UNSPECIFIED', detail: ref.stripePriceId })
   if (!input.dryRun && unspecified.length) await replaceUnspecifiedPrices(host, unspecified)
   if (input.enableTaxOnExistingSubscriptions) {
     for (const row of disabled) {
-      await stripe.enableSubscriptionAutomaticTax(row.subscriptionId)
-      enabledSubscriptionIds.push(row.subscriptionId)
+      try {
+        await stripe.enableSubscriptionAutomaticTax(row.subscriptionId)
+        enabledSubscriptionIds.push(row.subscriptionId)
+      } catch {
+        continue
+      }
     }
   }
   return { findings, enabledSubscriptionIds }
@@ -220,11 +236,15 @@ async function replaceUnspecifiedPrices(host: ModuleHost, refs: Awaited<ReturnTy
     const key = ref.kind === 'contract' ? `${ref.kind}:${ref.parentId}:${ref.field}` : `${ref.kind}:${ref.parentId}`
     if (seen.has(key)) continue
     seen.add(key)
-    if (ref.kind === 'plan') await host.catalog.syncPlan(ref.parentId)
-    else if (ref.kind === 'package') await host.catalog.syncCreditPackage(ref.parentId)
-    else if (ref.kind === 'one_time') await host.catalog.syncOneTimePrice(ref.parentId)
-    else if (ref.kind === 'addon') await host.catalog.syncAddon(ref.parentId)
-    else await replaceContractPrice(host, ref.parentId, ref.field)
+    try {
+      if (ref.kind === 'plan') await host.catalog.syncPlan(ref.parentId)
+      else if (ref.kind === 'package') await host.catalog.syncCreditPackage(ref.parentId)
+      else if (ref.kind === 'one_time') await host.catalog.syncOneTimePrice(ref.parentId)
+      else if (ref.kind === 'addon') await host.catalog.syncAddon(ref.parentId)
+      else await replaceContractPrice(host, ref.parentId, ref.field)
+    } catch {
+      continue
+    }
   }
 }
 
