@@ -17,7 +17,7 @@ Monthly plans use `saas`. Prepaid credits use `credits-only` or `saas-credits`. 
 
 ## What a preset installs
 
-Counts include core.
+Counts include core. `GET /v1/powered-by` is included in the route count and is mounted only when `publicUsageEndpoint.enabled` is true.
 
 | Preset | Features | Tables | Routes |
 | --- | --- | --- | --- |
