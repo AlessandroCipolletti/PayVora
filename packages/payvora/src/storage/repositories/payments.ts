@@ -100,3 +100,8 @@ export async function listPayments(ctx: StoreContext, query: ListQuery = {}): Pr
     return page(rows, limit, mapPayment, (row) => row.id)
   
 }
+
+export async function countUntaxedPayments(ctx: StoreContext, sinceIso: string): Promise<number> {
+  const row = await ctx.db.get<{ n?: number | string }>('SELECT COUNT(*) AS n FROM payvora_payment_logs WHERE tax_status=? AND type<>? AND created_at>=?', ['untaxed', 'refund', sinceIso])
+  return Number(row?.n ?? 0)
+}

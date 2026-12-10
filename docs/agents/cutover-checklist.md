@@ -26,5 +26,6 @@ This checklist does not change Boostrad. A later host project does the data migr
 - [Nest example](../../examples/nestjs/README.md) shows the mount a Nest host uses. Payvora does not ship a Nest package.
 - `accountId` is the host billing subject, returned by `authenticate`.
 - Moving existing subscribers, balances, and Stripe customer ids is host work. Payvora migrate only creates `payvora_*` tables.
+- Turning Stripe Tax on for subscribers that already exist is `payvora reconcile --enable-tax-on-existing-subscriptions`. Exclusive prices can change what those customers pay. `reconcile --apply` only replaces unspecified prices.
 
 See [Filevora coexistence](coexistence-filevora.md).

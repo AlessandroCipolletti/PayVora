@@ -555,8 +555,8 @@ export class Payvora {
     return runDoctor(this as unknown as ModuleHost, REQUIRED_SCHEMA_VERSION)
   }
 
-  async reconcile(input: { dryRun: boolean } = { dryRun: true }) {
-    return runReconcile(this as unknown as ModuleHost, input)
+  async reconcile(input: { dryRun?: boolean; enableTaxOnExistingSubscriptions?: boolean } = { dryRun: true }) {
+    return runReconcile(this as unknown as ModuleHost, { dryRun: input.dryRun !== false, enableTaxOnExistingSubscriptions: Boolean(input.enableTaxOnExistingSubscriptions) })
   }
 
   private async recoverAttempts(rows: Array<{ id: string; orderId: string; channel: string; paymentIntentId: string | null }>, dryRun: boolean): Promise<{ findings: Array<{ code: string; detail: string }>; recoveredAttempts: string[] }> {

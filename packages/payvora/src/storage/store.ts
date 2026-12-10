@@ -7,11 +7,11 @@ import { insertTrial, updateTrial, getTrial, getTrialBySetupIntent, findOpenTria
 import { insertOutbox, insertDomainEvent, listPendingOutbox, outboxCounts, claimOutbox, claimOutboxById, markOutboxPublished, failOutbox, resetOutbox, listDeadLetters, publishOutbox, insertJob, claimJob, updateJob, outboxStatus } from './repositories/outbox.js'
 import { upsertService, listServices, getService, insertQuote, getQuote, consumeQuote, insertOrder, getOrder, updateOrder, insertAttempt, listAttempts, updateAttempt, insertChallenge, getChallenge, latestChallenge, findOpenChallenge, updateChallenge, countStaleAttempts, findAttemptByPaymentIntent, listAttemptsWithIntent, expireStaleAttempts, insertPurchase, getPurchase, findOpenPurchase, findPurchaseByOrder, findPurchaseByIdempotency, findPurchaseByPaymentIntent, updatePurchase, listPurchasesWithIntent } from './repositories/orders.js'
 import { upsertDiscount, getDiscountByCode, getDiscount, listDiscounts, markDiscountStripe, clearDiscountStripe, deactivateDiscount, redemptionCount, insertRedemption, redemptionBySession, listRedemptions } from './repositories/discounts.js'
-import { insertPayment, getPayment, findPaymentByProvider, listPaymentsForOrder, setPaymentRefunded, setPaymentDispute, listPayments } from './repositories/payments.js'
+import { insertPayment, getPayment, findPaymentByProvider, listPaymentsForOrder, setPaymentRefunded, setPaymentDispute, listPayments, countUntaxedPayments } from './repositories/payments.js'
 import { listCreditLots, insertCreditLot, updateCreditLot, unfreezeCreditLots, refreshCreditBalance, sumDebitsSince, insertCreditMilestone, listDueCreditLots, listLedger, getLedger, insertLedger, addMeteredOverage, insertCreditReservation, getCreditReservation, getCreditReservationByKey, listDueCreditReservations, sumHeldReservations, updateCreditReservation, insertCreditDrip, getCreditDrip, getActiveCreditDrip, listDueCreditDrips, updateCreditDrip, cancelAccountCreditDrips } from './repositories/credits.js'
-import { findAccountByScheduleId, insertUpgradeAttempt, resolveUpgradeAttempts, listUpgradeAttempts, ensureAccount, getAccount, updateAccount, listAccounts, listAccountsDueDowngrade, lockAccount, listExpiredManualPlans, insertCustomContract, updateCustomContract, getCustomContract, findCustomProductId, upsertAccountAddon, getAccountAddon, listAccountAddons, removeAccountAddons } from './repositories/accounts.js'
+import { findAccountByScheduleId, insertUpgradeAttempt, resolveUpgradeAttempts, listUpgradeAttempts, ensureAccount, getAccount, updateAccount, listAccounts, listBillingAccounts, listAccountsDueDowngrade, lockAccount, listExpiredManualPlans, insertCustomContract, updateCustomContract, getCustomContract, findCustomProductId, upsertAccountAddon, getAccountAddon, listAccountAddons, removeAccountAddons } from './repositories/accounts.js'
 import { nextCatalogVersion, insertCatalog, getCatalog, updateCatalog, archiveOtherDefaults, publishedDefault, activeOverlay, insertCatalogEntry, updateCatalogEntry, getCatalogEntry, listCatalogEntries, deleteCatalog } from './repositories/catalogs.js'
-import { upsertPlan, upsertPriceRow, getPlanBySlug, getPlan, listPlans, markPlanStripe, findPlanPriceByStripePriceId, listPrices, markPriceSynced, upsertPackage, getPackage, getPackageBySlug, listPackages, markPackageStripe, upsertOneTime, getOneTime, getOneTimeBySlug, listOneTime, markOneTimeStripe, upsertPackagePrice, listPackagePrices, markPackagePriceSynced, upsertOneTimeAmount, listOneTimeAmounts, markOneTimeAmountSynced, upsertPlanTopUp, listPlanTopUps, markPlanTopUpSynced, markPlanMeter, upsertPlanOveragePrice, listPlanOveragePrices, markPlanOverageSynced, setPlanActive, setPackageActive, setOneTimeActive, upsertAddon, getAddon, getAddonBySlug, findAddonByStripePriceId, listAddons, markAddonStripe } from './repositories/catalog.js'
+import { upsertPlan, upsertPriceRow, getPlanBySlug, getPlan, listPlans, markPlanStripe, findPlanPriceByStripePriceId, listPrices, markPriceSynced, upsertPackage, getPackage, getPackageBySlug, listPackages, markPackageStripe, upsertOneTime, getOneTime, getOneTimeBySlug, listOneTime, markOneTimeStripe, upsertPackagePrice, listPackagePrices, markPackagePriceSynced, upsertOneTimeAmount, listOneTimeAmounts, markOneTimeAmountSynced, upsertPlanTopUp, listPlanTopUps, markPlanTopUpSynced, markPlanMeter, upsertPlanOveragePrice, listPlanOveragePrices, markPlanOverageSynced, setPlanActive, setPackageActive, setOneTimeActive, upsertAddon, getAddon, getAddonBySlug, findAddonByStripePriceId, listAddons, markAddonStripe, listSyncedPriceRefs } from './repositories/catalog.js'
 import type { SqlDriver } from './driver.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow } from './rows.js'
 export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow }
@@ -166,6 +166,9 @@ export class PayvoraStore {
   async listAccounts(query: ListQuery = {}): Promise<Page<AccountRow>> {
     return listAccounts(this.ctx, query)
   }
+  async listBillingAccounts(): Promise<AccountRow[]> {
+    return listBillingAccounts(this.ctx)
+  }
   async listAccountsDueDowngrade(nowIsoValue: string): Promise<AccountRow[]> {
     return listAccountsDueDowngrade(this.ctx, nowIsoValue)
   }
@@ -198,6 +201,9 @@ export class PayvoraStore {
   }
   async listPayments(query: ListQuery = {}): Promise<Page<any>> {
     return listPayments(this.ctx, query)
+  }
+  async countUntaxedPayments(sinceIso: string): Promise<number> {
+    return countUntaxedPayments(this.ctx, sinceIso)
   }
   async audit(input: { accountId?: string | null; actorType?: string; action: string; payload?: Record<string, unknown> }): Promise<void> {
     return audit(this.ctx, input)
@@ -634,6 +640,9 @@ export class PayvoraStore {
   }
   async markAddonStripe(id: string, patch: { stripeProductId?: string | null; stripePriceId?: string | null; syncedAmountCents?: number | null }): Promise<void> {
     return markAddonStripe(this.ctx, id, patch)
+  }
+  async listSyncedPriceRefs() {
+    return listSyncedPriceRefs(this.ctx)
   }
   async upsertAccountAddon(input: { accountId: string; addonId: string; stripeSubscriptionItemId?: string | null; quantity: number; status: AccountAddonStatus }): Promise<AccountAddonRow> {
     return upsertAccountAddon(this.ctx, input)

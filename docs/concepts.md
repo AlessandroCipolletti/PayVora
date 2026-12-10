@@ -40,4 +40,4 @@ Included plan credits land from the paid invoice webhook. `credits.tryDebit` spe
 
 Credits and order fulfillment run from the signed webhook, not from the browser return URL. `order.paid` is written once when a guest order is paid. Async jobs are claimed only by a process that has registered the handler.
 
-Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quote tax stays zero.
+Payvora never computes tax. Stripe Tax runs only when `stripe.tax.mode` is `stripe_tax`. Quotes keep the catalog amount and return `taxTreatment`. SPT and MPP charges, including guest orders, credit packs, and the first subscription period, are not taxed. Renewals after that first period are taxed. Managed Payments is unsupported. See [Tax](guides/tax.md).

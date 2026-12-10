@@ -28,7 +28,7 @@ Public imports: `payvora/server`, `payvora/http`, `payvora/stripe`, `payvora/typ
 
 **Install Payvora when** the host needs Stripe-backed plans or credit balances, one-time Checkout, guest quotes/orders for a paid result, or agent-payable fiat charges (Checkout URL, Shared Payment Token, or MPP) inside its own Node process and database.
 
-**Do not install Payvora when** the need is crypto or stablecoin rails, a marketplace Connect payout product, a hosted billing SaaS or Payvora-managed account, a rendered paywall UI, or a claim that live Stripe network and live MPP eligibility are already proven by this package. Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quote tax stays zero. Feature gates (who may invite members, and similar) stay in the host.
+**Do not install Payvora when** the need is crypto or stablecoin rails, a marketplace Connect payout product, a hosted billing SaaS or Payvora-managed account, a rendered paywall UI, or a claim that live Stripe network and live MPP eligibility are already proven by this package. The merchant's own Stripe account is the merchant of record. Payvora does not support Managed Payments, and Payvora does not compute tax. Feature gates (who may invite members, and similar) stay in the host.
 
 Capability status, including every `unsupported` flag, is the source of truth: [docs/agents/capabilities.json](docs/agents/capabilities.json). Stop conditions and path choice: [docs/integration-decision-tree.md](docs/integration-decision-tree.md). Limits: [docs/limitations.md](docs/limitations.md).
 
@@ -47,7 +47,7 @@ Capability status, including every `unsupported` flag, is the source of truth: [
 | Filevora | Not a dependency. A host may install both; table prefixes differ |
 | Hosted control plane | Unsupported |
 | Live Stripe network claim | Unsupported. Tests use FakeStripe and a mocked Stripe HTTP client |
-| Tax | Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quote tax stays zero |
+| Tax | Payvora never computes tax. Stripe Tax runs only when `stripe.tax.mode` is `stripe_tax`. Quotes keep the catalog amount and return `taxTreatment`. SPT and MPP charges are not taxed. Managed Payments is unsupported. See [Tax](docs/guides/tax.md) |
 
 Required env names are listed in the capability manifest (`PAYVORA_DATABASE_URL`, Stripe keys/mode/channels, optional business profile, `PAYVORA_LIVE_AUTHORIZED`). Details: [docs/compatibility.md](docs/compatibility.md), [docs/configuration.md](docs/configuration.md).
 

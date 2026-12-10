@@ -1,4 +1,4 @@
-import { redactConfig, type ResolvedConfig } from '../../config.js'
+import { effectiveTaxBehavior, redactConfig, type ResolvedConfig } from '../../config.js'
 import { nowIso } from '../../ids.js'
 import { STRIPE_API_VERSION } from '../../stripe/version.js'
 import type { SqlDriver } from '../../storage/driver.js'
@@ -50,6 +50,9 @@ export async function runDoctor(host: ModuleHost, requiredVersion: number) {
     code: mismatched.length ? 'STRIPE_WEBHOOK_VERSION_MISMATCH' : undefined,
     detail: mismatched.length ? mismatched.join(',') : pinned,
   })
+  if (host.config.stripe.tax.mode === 'stripe_tax') {
+    await appendTaxChecks(host, checks, version >= requiredVersion)
+  }
   return { ok: checks.every((check) => check.ok), checks, config: redactConfig(host.config as unknown as ResolvedConfig) }
 }
 
@@ -63,7 +66,9 @@ async function webhookApiVersions(db: SqlDriver): Promise<string[]> {
   return rows.flatMap((row) => (row.version ? [String(row.version)] : []))
 }
 
-export async function runReconcile(host: ModuleHost, input: { dryRun: boolean } = { dryRun: true }) {
+const TAX_EXCLUSIVE_NOTICE = 'Exclusive prices can change what existing customers pay.'
+
+export async function runReconcile(host: ModuleHost, input: { dryRun: boolean; enableTaxOnExistingSubscriptions?: boolean } = { dryRun: true }) {
   const store = await host.use()
   const cutoff = new Date(host.config.now().getTime() - 15 * 60 * 1000).toISOString()
   const stale = await store.countStaleAttempts(cutoff)
@@ -94,10 +99,167 @@ export async function runReconcile(host: ModuleHost, input: { dryRun: boolean } 
   if (dueReservations.length) findings.push({ code: 'DUE_CREDIT_RESERVATION', detail: `${dueReservations.length} credit reservations` })
   const dueDrips = await host.store.listDueCreditDrips(host.config.now().toISOString())
   if (dueDrips.length) findings.push({ code: 'DUE_CREDIT_DRIP', detail: `${dueDrips.length} credit drips` })
+  const tax = host.config.stripe.tax.mode === 'stripe_tax' ? await reconcileTax(host, input) : undefined
+  if (tax) findings.push(...tax.findings)
   const expiredReservations = input.dryRun ? 0 : (await host.credits.expireDueReservations()).expired
   const issuedDrips = input.dryRun ? 0 : (await host.credits.processDueDrips()).issued
   const expiredVouchers = input.dryRun ? 0 : (await host.vouchers.expireDue()).expired
   const expiredLots = input.dryRun ? 0 : (await host.credits.expireDueLots()).expired
   const expiredManualPlans = input.dryRun ? [] : (await host.accounts.expireDueManualPlans()).expired
-  return { dryRun: input.dryRun, findings, appliedDowngrades, expiredAttempts, recoveredAttempts: recovered.recoveredAttempts, recoveredPurchases: purchases.recoveredPurchases, expiredLots, expiredManualPlans, expiredVouchers, expiredReservations, issuedDrips }
+  return {
+    dryRun: input.dryRun,
+    findings,
+    appliedDowngrades,
+    expiredAttempts,
+    recoveredAttempts: recovered.recoveredAttempts,
+    recoveredPurchases: purchases.recoveredPurchases,
+    expiredLots,
+    expiredManualPlans,
+    expiredVouchers,
+    expiredReservations,
+    issuedDrips,
+    ...(tax ? { tax: { notice: TAX_EXCLUSIVE_NOTICE, enableOnExistingSubscriptions: Boolean(input.enableTaxOnExistingSubscriptions), enabledSubscriptionIds: tax.enabledSubscriptionIds } } : {}),
+  }
+}
+
+async function appendTaxChecks(host: ModuleHost, checks: Array<{ id: string; ok: boolean; level?: 'pass' | 'warn' | 'fail'; code?: string; detail?: string }>, schemaReady: boolean) {
+  if (!host.config.stripe.tax.defaultTaxBehavior) {
+    checks.push({ id: 'tax_behavior', ok: true, level: 'warn', code: 'TAX_BEHAVIOR_MISSING', detail: 'Set stripe.tax.defaultTaxBehavior to inclusive or exclusive.' })
+  }
+  const stripe = host.stripe
+  if (stripe) {
+    const settings = await stripe.retrieveTaxSettings()
+    if (settings.status !== 'active') {
+      checks.push({ id: 'tax_settings', ok: true, level: 'warn', code: 'TAX_SETTINGS_INACTIVE', detail: 'Activate Stripe Tax in the Stripe Dashboard.' })
+    } else {
+      checks.push({ id: 'tax_settings', ok: true, level: 'pass', detail: 'active' })
+    }
+    if (!settings.headOfficePresent) {
+      checks.push({ id: 'tax_head_office', ok: true, level: 'warn', code: 'TAX_HEAD_OFFICE_MISSING', detail: 'Add a head office address in Stripe Tax settings.' })
+    } else {
+      checks.push({ id: 'tax_head_office', ok: true, level: 'pass', detail: 'present' })
+    }
+    const registrations = (await stripe.listTaxRegistrations()).filter((row) => row.status === 'active')
+    if (registrations.length === 0) {
+      checks.push({ id: 'tax_registration', ok: true, level: 'warn', code: 'TAX_REGISTRATION_MISSING', detail: 'Add a tax registration in Stripe Tax settings.' })
+    } else {
+      checks.push({ id: 'tax_registration', ok: true, level: 'pass', detail: String(registrations.length) })
+    }
+    const unspecified = await unspecifiedPrices(host)
+    if (unspecified.length) {
+      checks.push({ id: 'tax_prices', ok: true, level: 'warn', code: 'TAX_PRICE_UNSPECIFIED', detail: 'Run payvora reconcile --apply to replace unspecified prices.' })
+    }
+    if (schemaReady) {
+      const since = new Date(host.config.now().getTime() - 30 * 24 * 60 * 60 * 1000).toISOString()
+      const untaxed = await host.store.countUntaxedPayments(since)
+      if (untaxed > 0) {
+        checks.push({ id: 'tax_untaxed_charges', ok: true, level: 'warn', code: 'TAX_UNTAXED_CHARGE', detail: 'Review untaxed charges from the last 30 days.' })
+      }
+    }
+  }
+  const machine = host.config.stripe.channels.filter((channel) => channel === 'spt' || channel === 'mpp')
+  if (machine.length) {
+    const names = machine.map((channel) => (channel === 'spt' ? 'SPT' : 'MPP')).join(' and ')
+    checks.push({
+      id: 'tax_machine_charges',
+      ok: true,
+      level: 'warn',
+      code: 'TAX_MACHINE_CHARGE_UNTAXED',
+      detail: `${names} charges, including guest orders, credit packs, and first subscription periods, are not taxed. Use Checkout, or collect tax outside Payvora.`,
+    })
+  }
+}
+
+async function unspecifiedPrices(host: ModuleHost) {
+  const stripe = host.stripe
+  if (!stripe) return []
+  const refs = await host.store.listSyncedPriceRefs()
+  const found = []
+  for (const ref of refs) {
+    const price = await stripe.retrievePrice(ref.stripePriceId)
+    if (price.taxBehavior === 'unspecified') found.push(ref)
+  }
+  return found
+}
+
+async function reconcileTax(host: ModuleHost, input: { dryRun: boolean; enableTaxOnExistingSubscriptions?: boolean }) {
+  const stripe = host.stripe
+  const findings: Array<{ code: string; detail: string }> = []
+  const enabledSubscriptionIds: string[] = []
+  if (!stripe) return { findings, enabledSubscriptionIds }
+  const live = new Set(['active', 'trialing', 'past_due', 'paused'])
+  const disabled: Array<{ subscriptionId: string }> = []
+  const customers = new Set<string>()
+  for (const account of await host.store.listBillingAccounts()) {
+    if (account.stripeCustomerId) customers.add(account.stripeCustomerId)
+    if (!account.stripeSubscriptionId || !live.has(account.status)) continue
+    const subscription = await stripe.retrieveSubscription(account.stripeSubscriptionId)
+    if (subscription.status === 'canceled' || subscription.automaticTax === true) continue
+    disabled.push({ subscriptionId: account.stripeSubscriptionId })
+    findings.push({ code: 'SUBSCRIPTION_TAX_DISABLED', detail: account.stripeSubscriptionId })
+  }
+  for (const customerId of customers) {
+    const location = await stripe.retrieveCustomerTax(customerId)
+    if (location.status === 'unrecognized_location') findings.push({ code: 'CUSTOMER_TAX_LOCATION_MISSING', detail: customerId })
+  }
+  const unspecified = await unspecifiedPrices(host)
+  for (const ref of unspecified) findings.push({ code: 'PRICE_TAX_UNSPECIFIED', detail: ref.stripePriceId })
+  if (!input.dryRun && unspecified.length) await replaceUnspecifiedPrices(host, unspecified)
+  if (input.enableTaxOnExistingSubscriptions) {
+    for (const row of disabled) {
+      await stripe.enableSubscriptionAutomaticTax(row.subscriptionId)
+      enabledSubscriptionIds.push(row.subscriptionId)
+    }
+  }
+  return { findings, enabledSubscriptionIds }
+}
+
+async function replaceUnspecifiedPrices(host: ModuleHost, refs: Awaited<ReturnType<typeof unspecifiedPrices>>) {
+  const seen = new Set<string>()
+  for (const ref of refs) {
+    const key = ref.kind === 'contract' ? `${ref.kind}:${ref.parentId}:${ref.field}` : `${ref.kind}:${ref.parentId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (ref.kind === 'plan') await host.catalog.syncPlan(ref.parentId)
+    else if (ref.kind === 'package') await host.catalog.syncCreditPackage(ref.parentId)
+    else if (ref.kind === 'one_time') await host.catalog.syncOneTimePrice(ref.parentId)
+    else if (ref.kind === 'addon') await host.catalog.syncAddon(ref.parentId)
+    else await replaceContractPrice(host, ref.parentId, ref.field)
+  }
+}
+
+async function replaceContractPrice(host: ModuleHost, contractId: string, field: 'price' | 'metered') {
+  const stripe = host.stripe
+  if (!stripe) return
+  const contract = await host.store.getCustomContract(contractId)
+  if (!contract?.stripeProductId) return
+  const behavior = effectiveTaxBehavior(host.config.stripe.tax, typeof contract.taxBehavior === 'string' ? contract.taxBehavior : null)
+  const interval = contract.interval as 'day' | 'week' | 'month' | 'year'
+  const intervalCount = Number(contract.intervalCount ?? 1)
+  if (field === 'price') {
+    const created = await stripe.ensureRecurringPrice({
+      productId: String(contract.stripeProductId),
+      unitAmount: Number(contract.unitAmountMinor),
+      currency: String(contract.currency),
+      interval,
+      intervalCount,
+      lookupKey: `contract:${contractId}:${contract.currency}:${contract.interval}:${intervalCount}:${contract.unitAmountMinor}`,
+      taxBehavior: behavior,
+    })
+    if (created.id !== contract.stripePriceId) await host.store.updateCustomContract(contractId, { stripePriceId: created.id })
+    return
+  }
+  const plan = contract.planId ? await host.store.getPlan(String(contract.planId)) : null
+  if (!plan?.stripeMeterId || contract.overageUnitAmountMinor == null) return
+  const created = await stripe.ensureMeteredRecurringPrice({
+    productId: String(contract.stripeProductId),
+    unitAmount: Number(contract.overageUnitAmountMinor),
+    currency: String(contract.currency),
+    interval,
+    intervalCount,
+    meterId: plan.stripeMeterId,
+    lookupKey: `contract:${contractId}:overage:${contract.overageUnitAmountMinor}`,
+    taxBehavior: behavior,
+  })
+  if (created.id !== contract.stripeMeteredPriceId) await host.store.updateCustomContract(contractId, { stripeMeteredPriceId: created.id })
 }

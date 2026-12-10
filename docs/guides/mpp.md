@@ -17,3 +17,7 @@ A pending confirm returns `PAYMENT_PENDING`. Retry the same challenge. `payvora 
 An open Checkout or SPT attempt on the same order returns `CHANNEL_CONFLICT`. Reconcile expires a Checkout attempt that is still `attempting` and has no PaymentIntent after 15 minutes, and expires that Stripe Checkout Session. Discovery reports MPP `configured` only when the channel is on and a business profile id is set. `enabledLive` stays false until live mode, the channel, the profile, and `PAYVORA_LIVE_AUTHORIZED=true` all agree.
 
 This is the Stripe fiat charge shape used by Payvora. It is not a crypto MPP session. MCP does not accept the payment credential.
+
+## Tax
+
+An MPP charge is a final amount. Payvora does not add tax to it. That includes a guest order, a credit pack, and the first subscription period. Later renewals use Stripe Tax when `stripe.tax.mode` is `stripe_tax`. Managed Payments is not supported. A host that needs tax on this charge uses Checkout, or prices and collects tax outside Payvora. See [Tax](tax.md).

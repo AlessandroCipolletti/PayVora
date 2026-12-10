@@ -207,6 +207,10 @@ export interface StripePort {
   retrieveCheckoutSession(sessionId: string): Promise<Record<string, any>>
   createPortalSession(input: { customerId: string; returnUrl: string; configurationId?: string; features?: PortalFeatures }): Promise<{ url: string; configurationId?: string }>
   retrieveSubscription(subscriptionId: string): Promise<StripeSubscription>
+  retrievePrice(priceId: string): Promise<{ id: string; taxBehavior: string; lookupKey: string | null }>
+  enableSubscriptionAutomaticTax(subscriptionId: string): Promise<StripeSubscription>
+  retrieveTaxSettings(): Promise<{ status: string; headOfficePresent: boolean }>
+  listTaxRegistrations(): Promise<Array<{ id: string; status: string }>>
   retrieveCustomerTax(customerId: string): Promise<{ status: 'supported' | 'unrecognized_location' | 'not_collecting' | 'failed' }>
   updateSubscription(input: UpdateSubscriptionInput): Promise<UpdateSubscriptionResult>
   addSubscriptionItem(input: { subscriptionId: string; priceId: string; quantity: number; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }>

@@ -44,6 +44,8 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 - docs/guides/private-plans-and-contracts.md
 - docs/guides/versioned-catalogs.md
 - docs/guides/refunds-and-tax-ids.md
+- docs/guides/tax.md
+- adr/0021-tax-scope.md
 - docs/guides/subscription-lifecycle.md
 - docs/guides/mpp.md
 - docs/guides/direct-spt.md
@@ -74,4 +76,4 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 
 Payvora and Filevora are independent. A host may run both. Payvora does not import Filevora.
 
-Both indexes cover the same features: lots, rollover, spending limits, reservations, debt, vouchers, trials, metered overage, private plans and contracts, versioned catalogs, refunds, disputes, invoices, tax IDs, and the subscription lifecycle. Checkout and subscriptions send Stripe Automatic Tax only when `stripe.automaticTax` is true, with `automaticTaxFallback` as the retry. Guest quote tax stays zero.
+Both indexes cover the same features: lots, rollover, spending limits, reservations, debt, vouchers, trials, metered overage, private plans and contracts, versioned catalogs, refunds, disputes, invoices, tax IDs, and the subscription lifecycle. Payvora never computes tax. Stripe Tax runs only when `stripe.tax.mode` is `stripe_tax`. Quotes keep the catalog amount and return `taxTreatment`. SPT and MPP charges are not taxed. Managed Payments is unsupported.

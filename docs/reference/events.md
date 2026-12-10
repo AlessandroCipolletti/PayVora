@@ -34,7 +34,7 @@ Checkout purchases settle from `checkout.session.completed`. A PaymentIntent web
 
 ## Domain events
 
-Billing changes write a typed `PayvoraDomainEvent` in the same database transaction as the mutation. A rolled-back transaction leaves no row and does not call listeners. After commit, `events.on(type, handler)` and `events.on('*', handler)` run in this process. `events.off` removes a handler.
+Billing changes write a typed `PayvoraDomainEvent` in the same database transaction as the mutation. `tax.charged_untaxed` and `tax.location_missing` are described in [Tax](../guides/tax.md). A rolled-back transaction leaves no row and does not call listeners. After commit, `events.on(type, handler)` and `events.on('*', handler)` run in this process. `events.off` removes a handler.
 
 | Event | When it is written |
 | --- | --- |

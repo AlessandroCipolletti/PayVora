@@ -75,6 +75,9 @@ export class FakeStripe implements StripePort {
   taxOutcome: 'ok' | 'fail' | 'inactive' = 'ok'
   taxErrorCode: string | null = null
   taxRateBps = 0
+  taxSettingsStatus = 'active'
+  taxHeadOfficePresent = true
+  taxRegistrations: Array<{ id: string; status: string }> = [{ id: 'taxreg_1', status: 'active' }]
   renewalTaxDisabledReason: string | null = null
   readonly countryRates = new Map<string, number>()
   readonly customerTax = new Map<string, CustomerTaxStatus>()
@@ -453,6 +456,27 @@ export class FakeStripe implements StripePort {
     const subscription = this.subscriptions.get(subscriptionId)
     if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId }, 'Subscription not found in fake Stripe')
     return structuredClone(subscription)
+  }
+
+  async retrievePrice(priceId: string): Promise<{ id: string; taxBehavior: string; lookupKey: string | null }> {
+    const price = this.prices.get(priceId)
+    if (!price) throw new PayvoraError('PRICE_NOT_FOUND', { priceId })
+    return { id: price.id, taxBehavior: price.taxBehavior ?? 'unspecified', lookupKey: price.lookupKey ?? null }
+  }
+
+  async enableSubscriptionAutomaticTax(subscriptionId: string): Promise<StripeSubscription> {
+    const subscription = this.subscriptions.get(subscriptionId)
+    if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId }, 'Subscription not found in fake Stripe')
+    subscription.automaticTax = true
+    return structuredClone(subscription)
+  }
+
+  async retrieveTaxSettings(): Promise<{ status: string; headOfficePresent: boolean }> {
+    return { status: this.taxSettingsStatus, headOfficePresent: this.taxHeadOfficePresent }
+  }
+
+  async listTaxRegistrations(): Promise<Array<{ id: string; status: string }>> {
+    return this.taxRegistrations.map((row) => ({ ...row }))
   }
 
   async updateSubscription(input: UpdateSubscriptionInput): Promise<{ subscription: StripeSubscription; invoiceEvent?: StripeEvent; requiresAction?: { clientSecret: string; paymentIntentId: string; invoiceId: string } }> {

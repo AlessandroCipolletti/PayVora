@@ -9,7 +9,7 @@ payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconc
 | Command | What it does |
 | --- | --- |
 | `info --json` | Package name and manifest version |
-| `doctor --json` | Schema, Stripe mode, pinned API version, SQLite driver, and channel checks. `node:sqlite` warns. Exit 1 when not ok |
+| `doctor --json` | Schema, Stripe mode, pinned API version, SQLite driver, and channel checks. When `stripe.tax.mode` is `stripe_tax`, it also warns about inactive Stripe Tax, a missing head office, no registration, an unspecified price, a recent untaxed charge, and SPT or MPP. Those warnings stay ok. `node:sqlite` warns. Exit 1 when not ok |
 | `migrate` | Apply `payvora_*` tables through the required schema |
 | `migrate status` | Applied version against the required version |
 | `migrate plan` | Whether apply is needed |
@@ -21,8 +21,9 @@ payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconc
 | `discovery export --json` | Payment capabilities for the current config |
 | `manifest --json` | `capabilities.json` |
 | `docs --topic <topic>` | A short guide. Topics include configuration, checkout, orders, credits, catalog, buyer, mcp, limitations |
-| `reconcile --json` | Dry run of stale attempts, processing PaymentIntents, and due downgrades |
-| `reconcile --apply` | Expire stale Checkout attempts, settle or release a terminal processing intent, and apply due downgrades |
+| `reconcile --json` | Dry run of stale attempts, processing PaymentIntents, due downgrades, untaxed subscriptions, unspecified prices, and unrecognized customer locations. `tax.notice` says that exclusive prices can change what existing customers pay |
+| `reconcile --apply` | Expire stale Checkout attempts, settle or release a terminal processing intent, apply due downgrades, and replace unspecified prices. It does not enable tax on an existing subscription |
+| `reconcile --enable-tax-on-existing-subscriptions` | Enable automatic tax on subscriptions that do not already have it. Exclusive prices can change what existing customers pay. This flag applies even when the rest of reconcile is a dry run |
 | `prune` | Delete handled webhook inbox rows, published outbox rows, expired challenges, and settled reservations older than the retention window |
 | `prune --dry-run` | Count those rows without deleting them |
 | `worker run --register <module>` | Load handlers, then claim async jobs. `--once` claims one job and exits |

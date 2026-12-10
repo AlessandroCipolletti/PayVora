@@ -1,6 +1,6 @@
 # Errors
 
-`PayvoraError` has `code`, `httpStatus`, `retryable`, `message`, and `details`. HTTP responses use `code`, `message`, `retryable`, and `correlation_id`.
+`PayvoraError` has `code`, `httpStatus`, `retryable`, `message`, and `details`. HTTP responses use `code`, `message`, `retryable`, and `correlation_id`. `TAX_LOCATION_MISSING` and `TAX_CALCULATION_FAILED` are explained in [Tax](../guides/tax.md).
 
 | Code | HTTP | Retry | Meaning |
 | --- | --- | --- | --- |

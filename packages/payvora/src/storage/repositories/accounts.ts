@@ -120,6 +120,11 @@ export async function listAccounts(ctx: StoreContext, query: ListQuery = {}): Pr
   
 }
 
+export async function listBillingAccounts(ctx: StoreContext): Promise<AccountRow[]> {
+  const rows = await ctx.db.all<any>('SELECT * FROM payvora_accounts WHERE stripe_subscription_id IS NOT NULL OR stripe_customer_id IS NOT NULL')
+  return rows.map(mapAccount)
+}
+
 export async function listAccountsDueDowngrade(ctx: StoreContext, nowIsoValue: string): Promise<AccountRow[]> {
     const rows = await ctx.db.all<any>(
       `SELECT * FROM payvora_accounts WHERE pending_downgrade_plan_id IS NOT NULL AND current_period_end IS NOT NULL AND current_period_end <= ?`,

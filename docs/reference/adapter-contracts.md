@@ -33,6 +33,8 @@ The port must implement:
 - `createCoupon`, `createPromotionCode`, `deactivatePromotionCode`
 - `verifySpt` before `confirmSptPayment`
 - `retrievePaymentIntent` for reconcile
+- `retrievePrice`, `retrieveTaxSettings`, and `listTaxRegistrations` for the tax doctor and reconcile
+- `enableSubscriptionAutomaticTax` is the only call that turns automatic tax on for a subscription that does not already have it
 - `refundPayment`
 - `createSubscriptionFromCharge` for a first period collected by SPT or MPP
 

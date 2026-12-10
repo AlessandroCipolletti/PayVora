@@ -17,3 +17,7 @@ Confirm and fulfillment run under the order lock. A second call with another ide
 FakeStripe checks amount, currency, expiry, and single use. RealStripe sends `payment_method_data[shared_payment_granted_token]` and does not re-check challenge or profile binding. Live SPT eligibility is a human decision. `enabledLive` stays false until live mode, the channel, and `PAYVORA_LIVE_AUTHORIZED=true` all agree. SPT does not require a business profile.
 
 Do not place the token in MCP arguments, logs, or query strings. The MCP `pay_order` tool returns a Checkout URL instead.
+
+## Tax
+
+An SPT charge is a final amount. Payvora does not add tax to it. That includes a guest order, a credit pack, and the first subscription period. Later renewals use Stripe Tax when `stripe.tax.mode` is `stripe_tax`. A host that needs tax on this charge uses Checkout, or prices and collects tax outside Payvora. See [Tax](tax.md).

@@ -2,14 +2,35 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/AlessandroCipolletti/Payvora/schemas/capabilities.schema.json",
   "type": "object",
-  "required": ["schemaVersion", "name", "package", "version", "hostedControlPlane", "imports", "cli", "env", "features"],
+  "required": ["schemaVersion", "name", "package", "version", "hostedControlPlane", "imports", "cli", "env", "features", "computesTax", "managedPayments", "taxCoverage"],
   "additionalProperties": true,
   "properties": {
     "schemaVersion": { "type": "integer" },
     "name": { "const": "payvora" },
     "package": { "const": "payvora" },
     "hostedControlPlane": { "const": "unsupported" },
+    "computesTax": { "const": "unsupported" },
+    "managedPayments": { "const": "unsupported" },
     "cli": { "type": "array", "items": { "type": "string" } },
-    "features": { "type": "object", "additionalProperties": { "enum": ["tested", "supported", "unsupported"] } }
+    "features": { "type": "object", "additionalProperties": { "enum": ["tested", "supported", "unsupported"] } },
+    "taxCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checkout", "renewalsUpgradesDowngrades", "offSessionPacks", "autoTopUp", "trialConversion", "customContracts", "meteredOverage", "spt", "mpp", "machineChargeFirstPeriod", "renewalsAfterMachineCharge", "managedPayments"],
+      "properties": {
+        "checkout": { "enum": ["supported", "unsupported"] },
+        "renewalsUpgradesDowngrades": { "enum": ["supported", "unsupported"] },
+        "offSessionPacks": { "enum": ["supported", "unsupported"] },
+        "autoTopUp": { "enum": ["supported", "unsupported"] },
+        "trialConversion": { "enum": ["supported", "unsupported"] },
+        "customContracts": { "enum": ["supported", "unsupported"] },
+        "meteredOverage": { "enum": ["supported", "unsupported"] },
+        "spt": { "enum": ["supported", "unsupported"] },
+        "mpp": { "enum": ["supported", "unsupported"] },
+        "machineChargeFirstPeriod": { "enum": ["supported", "unsupported"] },
+        "renewalsAfterMachineCharge": { "enum": ["supported", "unsupported"] },
+        "managedPayments": { "enum": ["supported", "unsupported"] }
+      }
+    }
   }
 }

@@ -2,7 +2,7 @@
 
 `createPayvoraHandler` serves these routes. The static document is `schemas/openapi.json`. `GET /openapi.json` returns the same shape at runtime.
 
-Quotes return `taxTreatment`: `included`, `added_at_checkout`, or `none`. Quote amounts stay the catalog price. Account billing state, order status, and the order receipt include `subtotalMinor`, `discountMinor`, `taxMinor`, `taxBehavior`, and `taxStatus`. Invoice list and invoice get include `subtotal`, `discount`, `tax`, `total`, and `taxStatus`. `taxStatus` is `taxed`, `untaxed`, `not_applicable`, or `unknown`.
+Quotes return `taxTreatment`: `included`, `added_at_checkout`, or `none`. Quote amounts stay the catalog price. Payvora does not compute that tax. See [Tax](../guides/tax.md). Account billing state, order status, and the order receipt include `subtotalMinor`, `discountMinor`, `taxMinor`, `taxBehavior`, and `taxStatus`. Invoice list and invoice get include `subtotal`, `discount`, `tax`, `total`, and `taxStatus`. `taxStatus` is `taxed`, `untaxed`, `not_applicable`, or `unknown`.
 
 Auth:
 

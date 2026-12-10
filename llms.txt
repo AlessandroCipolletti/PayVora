@@ -39,6 +39,8 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Private plans and contracts](docs/guides/private-plans-and-contracts.md)
 - [Versioned catalogs](docs/guides/versioned-catalogs.md)
 - [Refunds and tax IDs](docs/guides/refunds-and-tax-ids.md) — refunds, disputes, invoices, and tax IDs.
+- [Tax](docs/guides/tax.md) — Stripe Tax scope, quotes, reconcile, and doctor.
+- [Tax scope](adr/0021-tax-scope.md)
 - [Subscription lifecycle](docs/guides/subscription-lifecycle.md)
 - [Discounts and portal](docs/guides/discounts-portal.md)
 - [Webhooks](docs/guides/webhooks.md)

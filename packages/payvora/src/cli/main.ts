@@ -12,7 +12,8 @@ function option(argv: string[], name: string): string | undefined {
 
 const HELP = [
   'payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconcile|prune|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp',
-  'Flags: --json --apply --force --once --dry-run --register module --recipe nest|next|node --cwd dir --topic name --scenario name --base-url url',
+  'Flags: --json --apply --enable-tax-on-existing-subscriptions --force --once --dry-run --register module --recipe nest|next|node --cwd dir --topic name --scenario name --base-url url',
+  '--enable-tax-on-existing-subscriptions enables automatic tax on subscriptions that do not already have it. Exclusive prices can change what existing customers pay.',
   'Buy flags: --access-token --account-token --account-id --token --credential --service-id --one-time-price-id --package-id --plan-id --channel --billing-interval --currency --quote-id --order-id --idempotency-key --success-url --cancel-url --challenge-id --reason --amount-minor --input json',
   'Catalog: upsert-plan|upsert-pack|upsert-one-time|set-price|sync --all|seed --starter',
 ].join('\n')
@@ -49,7 +50,7 @@ export async function main(argv: string[]): Promise<number> {
       return print(result, failed ? 1 : 0, json)
     }
     if (command === 'docs') return print(docsCommand(option(args, '--topic') ?? 'configuration'), 0, flag(args, '--json'))
-    if (command === 'reconcile') return print(await reconcileCommand(process.env, { apply: flag(args, '--apply') }), 0, json)
+    if (command === 'reconcile') return print(await reconcileCommand(process.env, { apply: flag(args, '--apply'), enableTaxOnExistingSubscriptions: flag(args, '--enable-tax-on-existing-subscriptions') }), 0, json)
     if (command === 'prune') return print(await pruneCommand(process.env, { dryRun: flag(args, '--dry-run') }), 0, json)
     if (command === 'manifest') return print((await import('../manifest/index.js')).readManifest(), 0, true)
     if (command === 'config' && args[1] === 'validate') {

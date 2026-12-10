@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Tax doctor and reconcile
+
+`payvora reconcile --json` reports active subscriptions with automatic tax disabled, synced prices whose Stripe tax behavior is unspecified, and customers whose tax location is unrecognized. `--apply` replaces an unspecified price by creating a new price and moving the lookup key. It does not enable tax on an existing subscription. `--enable-tax-on-existing-subscriptions` is the only flag that does. Its help text and JSON notice say that exclusive prices can change what existing customers pay. When tax mode is `stripe_tax`, `payvora doctor` warns with `TAX_SETTINGS_INACTIVE`, `TAX_HEAD_OFFICE_MISSING`, `TAX_REGISTRATION_MISSING`, `TAX_BEHAVIOR_MISSING`, `TAX_PRICE_UNSPECIFIED`, `TAX_UNTAXED_CHARGE`, and `TAX_MACHINE_CHARGE_UNTAXED`. Those warnings do not fail the report. SPT and MPP charges stay untaxed. Managed Payments stays unsupported. Payvora does not compute tax.
+
 ### Tax records and quotes
 
 Payment logs, orders, and purchases store subtotal, discount, tax, total, tax behavior, and tax status. A successful Stripe Tax calculation is `taxed`, including a zero amount when the location is not collecting. An untaxed retry or a Stripe-disabled tax result is `untaxed`. Tax mode `off` is `not_applicable`. Null on older rows means `unknown`. Reporting currency converts both the total and the tax. Quotes keep the catalog amount and return `taxTreatment`: `included`, `added_at_checkout`, or `none`. `subscription.created` carries the same breakdown as a renewal. A Checkout payment that settles from the PaymentIntent still stores the session breakdown. Custom-contract checkout and a paid send-invoice contract store it too. An SPT or MPP charge is a final amount with no tax added. Invoice refunds keep the Refunds API and add a credit note that references the refund. Checkout payments with no invoice refund the PaymentIntent only. Refunded tax comes from the Stripe object when it is present, and otherwise a proportional estimate is stored and marked estimated. The required schema version is 3.

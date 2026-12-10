@@ -15,7 +15,7 @@
 | Filevora | Not a dependency. A host may install both. Table prefixes differ |
 | Hosted control plane | Unsupported |
 | Live Stripe network claim | Unsupported. Tests use FakeStripe and a mocked Stripe HTTP client |
-| Tax | Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quote tax stays zero |
+| Tax | Payvora never computes tax. Stripe Tax runs only when `stripe.tax.mode` is `stripe_tax`. Quotes keep the catalog amount and return `taxTreatment`. SPT and MPP charges are not taxed. Managed Payments is unsupported. See [Tax](guides/tax.md) |
 
 Public imports: `payvora/server`, `payvora/http`, `payvora/stripe`, `payvora/types`, `payvora/testing`, `payvora/manifest`, `payvora/buyer`, `payvora/mcp`.
 

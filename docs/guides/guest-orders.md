@@ -27,6 +27,10 @@ While that attempt is fresh, another pay call returns the same URL and does not 
 
 `payvora reconcile --apply` sets `attempting` attempts with no PaymentIntent that are still open after 15 minutes to `expired` and expires the Stripe Checkout Session, so the old URL can no longer be paid. A `processing` attempt with a PaymentIntent is retrieved from Stripe. A succeeded intent settles the order. A terminal failure releases the channel so another payment can start. A still-processing intent is reported and left in place. A dry run reports the stale attempt and leaves the session open. `POST /v1/orders/{id}/cancel` cancels an unpaid or failed order that is not processing and expires an open Checkout session. `GET /v1/orders/{id}/receipt` returns the amount, currency, channel, and provider ids. The access token stays valid, so a fulfilled result can be downloaded again. A refund accepts `amountMinor` up to the amount still collected.
 
+## Tax
+
+Checkout for a guest order is covered when `stripe.tax.mode` is `stripe_tax`. The quote keeps the catalog amount and returns `taxTreatment`. The order and the receipt store the Checkout breakdown after payment. An SPT or MPP payment of the same order is a final amount with no tax added. See [Tax](tax.md).
+
 ## Fulfillment
 
 The `checkout.session.completed` webhook sets `paymentStatus` to `paid`, sets `orderStatus` to `paid`, and writes `order.paid` once. A failed handler does not remove that event. A repeated webhook does not run fulfillment again.

@@ -55,7 +55,7 @@ import { createPayvoraHandler } from 'payvora/http'
 
 `registerService` / `defineService`. `services.list`, `services.get`. `fulfillment.runOnce` claims one async job in the current process. The CLI worker loads handlers from `--register` before it claims.
 
-`webhooks.handleRaw` verifies `stripe-signature`. `webhooks.handleEvent` is for a trusted event, including FakeStripe. `discovery.paymentCapabilities`, `discovery.merchantLlms`, `discovery.openapi`. `reconcile({ dryRun })`.
+`webhooks.handleRaw` verifies `stripe-signature`. `webhooks.handleEvent` is for a trusted event, including FakeStripe. `discovery.paymentCapabilities`, `discovery.merchantLlms`, `discovery.openapi`. `reconcile({ dryRun, enableTaxOnExistingSubscriptions })`. The tax flag is the only call that enables automatic tax on a subscription that does not already have it. The result `tax.notice` says that exclusive prices can change what existing customers pay. `dryRun: false` replaces unspecified prices and does not enable that tax.
 
 `events.on(type | '*', handler)` and `events.off` register post-commit listeners. `outbox.processBatch`, `outbox.listDeadLetters`, and `outbox.replay` deliver the durable outbox. See [Events](events.md).
 

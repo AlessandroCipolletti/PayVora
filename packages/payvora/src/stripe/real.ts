@@ -317,6 +317,29 @@ export class RealStripe implements StripePort {
     return mapSubscription(await this.request('GET', `/subscriptions/${subscriptionId}`), '')
   }
 
+  async retrievePrice(priceId: string): Promise<{ id: string; taxBehavior: string; lookupKey: string | null }> {
+    const price = await this.request('GET', `/prices/${priceId}`)
+    return { id: String(price.id), taxBehavior: String(price.tax_behavior ?? 'unspecified'), lookupKey: typeof price.lookup_key === 'string' ? price.lookup_key : null }
+  }
+
+  async enableSubscriptionAutomaticTax(subscriptionId: string): Promise<StripeSubscription> {
+    const updated = await this.request('POST', `/subscriptions/${subscriptionId}`, { automatic_tax: { enabled: true } })
+    const customer = typeof updated.customer === 'string' ? updated.customer : ''
+    return mapSubscription(updated, customer)
+  }
+
+  async retrieveTaxSettings(): Promise<{ status: string; headOfficePresent: boolean }> {
+    const settings = await this.request('GET', '/tax/settings')
+    const address = settings.head_office?.address
+    const headOfficePresent = Boolean(address && (address.country || address.line1 || address.postal_code))
+    return { status: String(settings.status ?? 'pending'), headOfficePresent }
+  }
+
+  async listTaxRegistrations(): Promise<Array<{ id: string; status: string }>> {
+    const listed = await this.request('GET', '/tax/registrations?limit=100')
+    return (listed.data ?? []).map((row: { id?: string; status?: string }) => ({ id: String(row.id ?? ''), status: String(row.status ?? 'active') }))
+  }
+
   async updateSubscription(input: UpdateSubscriptionInput): Promise<UpdateSubscriptionResult> {
     const current = await this.retrieveSubscription(input.subscriptionId)
     const body: Record<string, unknown> = {

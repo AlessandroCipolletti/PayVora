@@ -286,11 +286,11 @@ function readDoc(relative: string): string | null {
   return null
 }
 
-export async function reconcileCommand(env: NodeJS.ProcessEnv = process.env, options: { apply?: boolean } = {}) {
+export async function reconcileCommand(env: NodeJS.ProcessEnv = process.env, options: { apply?: boolean; enableTaxOnExistingSubscriptions?: boolean } = {}) {
   const config = resolveConfig(configFromEnv(env))
   const payvora = new Payvora({ storage: { databaseUrl: config.databaseUrl }, stripe: config.stripe, now: config.now })
   try {
-    return { ...(await payvora.reconcile({ dryRun: !options.apply })), config: redactConfig(config) }
+    return { ...(await payvora.reconcile({ dryRun: !options.apply, enableTaxOnExistingSubscriptions: Boolean(options.enableTaxOnExistingSubscriptions) })), config: redactConfig(config) }
   } finally {
     await payvora.close()
   }
