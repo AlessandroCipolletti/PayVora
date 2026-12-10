@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { effectiveTaxBehavior, effectiveTaxCode } from '../../config.js'
 import { PayvoraError } from '../../errors.js'
 import type { AccountRow, CatalogEntryRow, CatalogOverage, CatalogPrice, CatalogRow, CatalogTopUp, PlanRow } from '../../storage/store.js'
 import type { ModuleHost } from './host.js'
@@ -17,6 +18,7 @@ type EntryInput = {
   discountRules?: { codes: string[] } | null
   trialConfig?: { trialPeriodDays?: number } | null
   annualCreditReleaseMode?: 'upfront' | 'monthly_drip'
+  taxCode?: string | null
 }
 
 export function createCatalogs(host: ModuleHost) {
@@ -188,7 +190,7 @@ async function syncEntry(host: ModuleHost, entry: CatalogEntryRow): Promise<Cata
   const stripe = host.requireStripe()
   const plan = await store.getPlan(entry.planId)
   if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
-  const product = await stripe.ensureProduct({ name: plan.name, existingId: plan.stripeProductId, metadata: { plan_id: plan.id, slug: plan.slug } })
+  const product = await stripe.ensureProduct({ name: plan.name, existingId: plan.stripeProductId, metadata: { plan_id: plan.id, slug: plan.slug }, taxCode: effectiveTaxCode(host.config.stripe.tax, entry.taxCode || plan.taxCode) })
   if (product.id !== plan.stripeProductId) await store.markPlanStripe(plan.id, { stripeProductId: product.id })
   const prices: CatalogPrice[] = []
   for (const price of entry.prices) {
@@ -200,8 +202,9 @@ async function syncEntry(host: ModuleHost, entry: CatalogEntryRow): Promise<Cata
       interval,
       intervalCount: price.intervalCount,
       lookupKey: `${plan.id}:${price.currency}:${interval}:${price.intervalCount}:${price.promotionalAmountCents}`,
+      taxBehavior: effectiveTaxBehavior(host.config.stripe.tax, price.taxBehavior),
     })
-    prices.push({ ...price, interval, stripePriceId: created.id })
+    prices.push({ ...price, interval, taxBehavior: effectiveTaxBehavior(host.config.stripe.tax, price.taxBehavior) ?? null, stripePriceId: created.id })
   }
   let overage = entry.overage
   if (overage?.mode === 'metered' && overage.prices?.length) {
@@ -218,8 +221,9 @@ async function syncEntry(host: ModuleHost, entry: CatalogEntryRow): Promise<Cata
         interval,
         meterId: meter.id,
         lookupKey: `${plan.id}:overage:${price.currency}:${interval}:${price.unitAmountMinor}`,
+        taxBehavior: effectiveTaxBehavior(host.config.stripe.tax, price.taxBehavior),
       })
-      overagePrices.push({ ...price, interval, stripePriceId: created.id })
+      overagePrices.push({ ...price, interval, taxBehavior: effectiveTaxBehavior(host.config.stripe.tax, price.taxBehavior) ?? null, stripePriceId: created.id })
     }
     overage = { ...overage, prices: overagePrices }
   }
@@ -230,10 +234,12 @@ async function syncEntry(host: ModuleHost, entry: CatalogEntryRow): Promise<Cata
       unitAmount: topup.amountCents,
       currency: topup.currency,
       lookupKey: `${plan.id}:topup:${topup.currency}:${topup.amountCents}`,
+      taxBehavior: effectiveTaxBehavior(host.config.stripe.tax, topup.taxBehavior),
     })
-    topup = { ...topup, stripePriceId: created.id }
+    topup = { ...topup, taxBehavior: effectiveTaxBehavior(host.config.stripe.tax, topup.taxBehavior) ?? null, stripePriceId: created.id }
   }
-  return { ...entry, prices, overage, topup }
+  const taxCode = host.config.stripe.tax.mode === 'stripe_tax' ? (entry.taxCode || plan.taxCode || host.config.stripe.tax.defaultTaxCode) : null
+  return { ...entry, taxCode, prices, overage, topup }
 }
 
 function priced(catalog: CatalogRow, entry: CatalogEntryRow, interval: string, currency: string) {
@@ -253,6 +259,7 @@ function priced(catalog: CatalogRow, entry: CatalogEntryRow, interval: string, c
 
 function normalizeEntry(plan: PlanRow, input: EntryInput): Omit<CatalogEntryRow, 'id' | 'catalogId' | 'configHash' | 'createdAt'> {
   if (!Number.isSafeInteger(input.creditsPerPeriod) || input.creditsPerPeriod < 0) throw new PayvoraError('INVALID_AMOUNT', { amount: input.creditsPerPeriod })
+  if (input.taxCode != null && !/^txcd_[0-9]+$/.test(input.taxCode)) throw new PayvoraError('INVALID_INPUT', { field: 'taxCode' })
   if (!Array.isArray(input.prices) || input.prices.length === 0) throw new PayvoraError('INVALID_INPUT', { field: 'prices' })
   const prices = input.prices.map((price) => {
     const interval = price.interval
@@ -261,7 +268,9 @@ function normalizeEntry(plan: PlanRow, input: EntryInput): Omit<CatalogEntryRow,
     if (!Number.isSafeInteger(intervalCount) || intervalCount < 1 || intervalCount > 365) throw new PayvoraError('INVALID_INPUT', { field: 'intervalCount' })
     if (!Number.isSafeInteger(price.promotionalAmountCents) || price.promotionalAmountCents < 0) throw new PayvoraError('INVALID_AMOUNT', { amount: price.promotionalAmountCents })
     if (!Number.isSafeInteger(price.listAmountCents) || price.listAmountCents < 0) throw new PayvoraError('INVALID_AMOUNT', { amount: price.listAmountCents })
-    return { currency: price.currency.toLowerCase(), interval, intervalCount, promotionalAmountCents: price.promotionalAmountCents, listAmountCents: price.listAmountCents }
+    const taxBehavior = price.taxBehavior ?? null
+    if (taxBehavior !== null && taxBehavior !== 'inclusive' && taxBehavior !== 'exclusive') throw new PayvoraError('INVALID_INPUT', { field: 'taxBehavior' })
+    return { currency: price.currency.toLowerCase(), interval, intervalCount, promotionalAmountCents: price.promotionalAmountCents, listAmountCents: price.listAmountCents, taxBehavior }
   })
   const visibility = input.visibility ?? plan.visibility
   if (visibility !== 'public' && visibility !== 'private') throw new PayvoraError('INVALID_INPUT', { field: 'visibility' })
@@ -277,6 +286,7 @@ function normalizeEntry(plan: PlanRow, input: EntryInput): Omit<CatalogEntryRow,
     discountRules: input.discountRules ? { codes: [...input.discountRules.codes].map((code) => code.trim()).filter(Boolean).sort() } : null,
     trialConfig: input.trialConfig ?? null,
     annualCreditReleaseMode: releaseMode(input.annualCreditReleaseMode ?? plan.annualCreditReleaseMode),
+    taxCode: input.taxCode === undefined ? null : input.taxCode,
   }
 }
 
@@ -299,22 +309,23 @@ function commercial(entry: CatalogEntryRow) {
     discountRules: entry.discountRules,
     trialConfig: entry.trialConfig,
     annualCreditReleaseMode: entry.annualCreditReleaseMode,
+    taxCode: entry.taxCode ?? null,
   }
 }
 
 function stripPrices(prices: CatalogPrice[]): CatalogPrice[] {
-  return prices.map(({ stripePriceId: _stripePriceId, ...price }) => price)
+  return prices.map(({ stripePriceId: _stripePriceId, ...price }) => ({ ...price, taxBehavior: price.taxBehavior ?? null }))
 }
 
 function stripOverage(overage: CatalogOverage | null): CatalogOverage | null {
   if (!overage) return null
-  return { ...overage, prices: overage.prices?.map(({ stripePriceId: _stripePriceId, ...price }) => price) }
+  return { ...overage, prices: overage.prices?.map(({ stripePriceId: _stripePriceId, ...price }) => ({ ...price, taxBehavior: price.taxBehavior ?? null })) }
 }
 
 function stripTopup(topup: CatalogTopUp | null): CatalogTopUp | null {
   if (!topup) return null
   const { stripePriceId: _stripePriceId, ...rest } = topup
-  return rest
+  return { ...rest, taxBehavior: rest.taxBehavior ?? null }
 }
 
 function sha256(value: unknown): string {

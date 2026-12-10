@@ -41,7 +41,19 @@
         "businessProfileId": { "type": "string" },
         "mode": { "enum": ["fake", "test", "live"] },
         "channels": { "type": "array", "items": { "enum": ["checkout", "spt", "mpp"] } },
-        "apiVersion": { "type": "string", "pattern": "^(?!.*\\.preview$)[0-9]{4}-[0-9]{2}-[0-9]{2}\\.[a-z]+$" }
+        "apiVersion": { "type": "string", "pattern": "^(?!.*\\.preview$)[0-9]{4}-[0-9]{2}-[0-9]{2}\\.[a-z]+$" },
+        "tax": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": { "enum": ["off", "stripe_tax"] },
+            "defaultTaxBehavior": { "enum": ["inclusive", "exclusive"] },
+            "defaultTaxCode": { "type": "string", "pattern": "^txcd_[0-9]+$" },
+            "billingAddressCollection": { "enum": ["auto", "required"] },
+            "collectTaxIds": { "type": "boolean" },
+            "onCalculationError": { "enum": ["fail", "charge_untaxed"] }
+          }
+        }
       }
     }
   }

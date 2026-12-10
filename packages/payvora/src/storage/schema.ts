@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS payvora_plans (
   visibility TEXT NOT NULL DEFAULT 'public',
   annual_credit_release_mode TEXT NOT NULL DEFAULT 'upfront',
   credits_scale_with_seats INTEGER NOT NULL DEFAULT 0,
+  tax_code TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS payvora_plan_prices (
   stripe_price_id TEXT,
   synced_amount_cents INTEGER,
   active INTEGER NOT NULL DEFAULT 1,
+  tax_behavior TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(plan_id, currency, interval)
@@ -56,6 +58,7 @@ CREATE TABLE IF NOT EXISTS payvora_plan_overage_prices (
   stripe_price_id TEXT,
   synced_amount_minor INTEGER,
   active INTEGER NOT NULL DEFAULT 1,
+  tax_behavior TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(plan_id, currency, interval)
@@ -77,6 +80,7 @@ CREATE TABLE IF NOT EXISTS payvora_custom_contracts (
   custom_fields_json TEXT,
   send_invoice_email INTEGER NOT NULL DEFAULT 0,
   auto_convert_to_card INTEGER NOT NULL DEFAULT 0,
+  tax_behavior TEXT,
   stripe_product_id TEXT,
   stripe_price_id TEXT,
   stripe_metered_price_id TEXT,
@@ -100,6 +104,8 @@ CREATE TABLE IF NOT EXISTS payvora_credit_packages (
   stripe_product_id TEXT,
   stripe_price_id TEXT,
   synced_amount_cents INTEGER,
+  tax_code TEXT,
+  tax_behavior TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -114,6 +120,8 @@ CREATE TABLE IF NOT EXISTS payvora_one_time_prices (
   stripe_product_id TEXT,
   stripe_price_id TEXT,
   synced_amount_cents INTEGER,
+  tax_code TEXT,
+  tax_behavior TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -392,6 +400,7 @@ CREATE TABLE IF NOT EXISTS payvora_credit_package_prices (
   stripe_price_id TEXT,
   synced_amount_cents INTEGER,
   active INTEGER NOT NULL DEFAULT 1,
+  tax_behavior TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(package_id, currency)
@@ -405,6 +414,7 @@ CREATE TABLE IF NOT EXISTS payvora_one_time_amounts (
   stripe_price_id TEXT,
   synced_amount_cents INTEGER,
   active INTEGER NOT NULL DEFAULT 1,
+  tax_behavior TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(offer_id, currency)
@@ -418,6 +428,7 @@ CREATE TABLE IF NOT EXISTS payvora_plan_topup_prices (
   stripe_price_id TEXT,
   synced_amount_cents INTEGER,
   active INTEGER NOT NULL DEFAULT 1,
+  tax_behavior TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(plan_id, currency)
@@ -506,6 +517,7 @@ CREATE TABLE IF NOT EXISTS payvora_catalog_entries (
   trial_config_json TEXT,
   config_hash TEXT,
   annual_credit_release_mode TEXT NOT NULL DEFAULT 'upfront',
+  tax_code TEXT,
   created_at TEXT NOT NULL,
   UNIQUE(catalog_id, plan_id)
 );
@@ -601,6 +613,8 @@ CREATE TABLE IF NOT EXISTS payvora_addons (
   stripe_product_id TEXT,
   stripe_price_id TEXT,
   synced_amount_cents INTEGER,
+  tax_code TEXT,
+  tax_behavior TEXT,
   is_active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL

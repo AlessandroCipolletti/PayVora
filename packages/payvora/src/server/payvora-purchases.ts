@@ -185,8 +185,8 @@ export async function checkoutPurchase(host: ModuleHost, purchase: any, priced: 
     subscriptionMetadata: input.kind === 'subscription' ? { accountId: account.accountId, planId: priced.targetId, billingInterval: input.billingInterval ?? 'month' } : undefined,
     promotionCodeId: priced.discount?.stripePromotionCodeId ?? undefined,
     ...(input.kind === 'subscription' ? await overageLine(await host.use(), account, (await (await host.use()).getPlan(priced.targetId))!, input.billingInterval ?? 'month', priced.currency) : {}),
-    automaticTax: host.config.stripe.automaticTax,
-    automaticTaxFallback: host.config.stripe.automaticTaxFallback,
+    automaticTax: host.config.stripe.tax.mode === 'stripe_tax',
+    automaticTaxFallback: host.config.stripe.tax.onCalculationError === 'charge_untaxed',
     idempotencyKey: input.idempotencyKey,
   })
   await (await host.use()).updatePurchase(purchase.id, { checkoutSessionId: session.id, checkoutUrl: session.url })

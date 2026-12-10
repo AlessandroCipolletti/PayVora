@@ -107,6 +107,7 @@ export function mapPlan(row: any): PlanRow {
     visibility: row.visibility === 'private' ? 'private' : 'public',
     annualCreditReleaseMode: row.annual_credit_release_mode === 'monthly_drip' ? 'monthly_drip' : 'upfront',
     creditsScaleWithSeats: bit(row.credits_scale_with_seats),
+    taxCode: row.tax_code ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -123,6 +124,7 @@ export function mapPrice(row: any): PriceRow {
     listAmountCents: Number(row.list_amount_cents),
     stripePriceId: row.stripe_price_id,
     syncedAmountCents: row.synced_amount_cents == null ? null : Number(row.synced_amount_cents),
+    taxBehavior: row.tax_behavior ?? null,
     active: bit(row.active),
   }
 }
@@ -140,6 +142,8 @@ export function mapPackage(row: any): PackageRow {
     stripeProductId: row.stripe_product_id,
     stripePriceId: row.stripe_price_id,
     syncedAmountCents: row.synced_amount_cents == null ? null : Number(row.synced_amount_cents),
+    taxCode: row.tax_code ?? null,
+    taxBehavior: row.tax_behavior ?? null,
   }
 }
 
@@ -155,6 +159,8 @@ export function mapOneTime(row: any): OneTimeRow {
     stripeProductId: row.stripe_product_id,
     stripePriceId: row.stripe_price_id,
     syncedAmountCents: row.synced_amount_cents == null ? null : Number(row.synced_amount_cents),
+    taxCode: row.tax_code ?? null,
+    taxBehavior: row.tax_behavior ?? null,
   }
 }
 
@@ -231,6 +237,7 @@ export function mapCatalogEntry(row: any): CatalogEntryRow {
     discountRules: parseJson(row.discount_rules_json),
     trialConfig: parseJson(row.trial_config_json),
     annualCreditReleaseMode: row.annual_credit_release_mode === 'monthly_drip' ? 'monthly_drip' : 'upfront',
+    taxCode: row.tax_code ?? null,
     configHash: row.config_hash ?? null,
     createdAt: row.created_at,
   }
@@ -417,6 +424,8 @@ export function mapAddon(row: any): AddonRow {
     stripeProductId: row.stripe_product_id ?? null,
     stripePriceId: row.stripe_price_id ?? null,
     syncedAmountCents: row.synced_amount_cents == null ? null : Number(row.synced_amount_cents),
+    taxCode: row.tax_code ?? null,
+    taxBehavior: row.tax_behavior ?? null,
     isActive: bit(row.is_active),
     createdAt: row.created_at,
     updatedAt: row.updated_at,

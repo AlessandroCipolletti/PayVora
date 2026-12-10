@@ -7,12 +7,12 @@ import { schemaSql } from '../dist/storage/schema.js'
 import { PayvoraStore } from '../dist/storage/store.js'
 
 const SCHEMA_SQL_SHA256 = {
-  sqlite: '683b2d72930d1bfd5dff2d7157751cf1aa77127ba7cefe77acc54860a56086ad',
-  postgres: 'f5343621bb510deaf6a5ee547c9dc2f009c7bce416837dd88551b4c1edd0f211',
-  mysql: 'e196af858c9153a4125786ea601bd827a049bddb6c202ab9d90dd59fd48179bd',
+  sqlite: '3a38ef3ef77876ff62d7b6b8a8165fab39c9b5fec29994c9355466152a4e9019',
+  postgres: 'deaa7d3119cae755ea21fb8b1d216bd8c7b6f81e181a923937e12a0727f0a7da',
+  mysql: '46c06af7985edc4d6a84993452c8872c460ba4f8ba0106810fd58b14f7287052',
 }
 
-const SQLITE_MASTER_SHA256 = '4266400278422f54ede9ec552cda068c951241c075b3f9edda7ab365bd8b5868'
+const SQLITE_MASTER_SHA256 = '4acb2f29aa6ddb2f8c3ac05d986e6f086fb22e9f0390a54dcad5f5badbd7ba70'
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex')

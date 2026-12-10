@@ -121,7 +121,7 @@ export interface PaymentIntentResult {
 }
 
 export interface StripePort {
-  ensureProduct(input: { name: string; existingId?: string | null; metadata?: Record<string, string> }): Promise<{ id: string }>
+  ensureProduct(input: { name: string; existingId?: string | null; metadata?: Record<string, string>; taxCode?: string }): Promise<{ id: string }>
   ensureRecurringPrice(input: {
     productId: string
     unitAmount: number
@@ -129,8 +129,9 @@ export interface StripePort {
     interval: 'day' | 'week' | 'month' | 'year'
     intervalCount?: number
     lookupKey: string
+    taxBehavior?: 'inclusive' | 'exclusive'
   }): Promise<CreatedPrice>
-  ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string }): Promise<CreatedPrice>
+  ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string; taxBehavior?: 'inclusive' | 'exclusive' }): Promise<CreatedPrice>
   ensureMeter(input: { displayName: string; eventName: string; existingId?: string | null }): Promise<{ id: string; eventName: string }>
   ensureMeteredRecurringPrice(input: {
     productId: string
@@ -140,6 +141,7 @@ export interface StripePort {
     intervalCount?: number
     meterId: string
     lookupKey: string
+    taxBehavior?: 'inclusive' | 'exclusive'
   }): Promise<CreatedPrice>
   recordMeterEvent(input: { eventName: string; customerId: string; value: number; identifier: string; timestamp?: number }): Promise<{ identifier: string }>
   createSendInvoiceSubscription(input: {

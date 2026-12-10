@@ -9,6 +9,7 @@
 | `STORAGE_DRIVER_MISSING` | 500 | no | `pg` or `mysql2` is not installed |
 | `INVALID_AMOUNT` | 422 | no | Amount is not a positive safe integer |
 | `INVALID_INPUT` | 422 | no | Validation failed |
+| `INVALID_CONFIG` | 422 | no | Configuration is invalid, including retired `stripe.automaticTax` keys |
 | `PLAN_NOT_FOUND` | 404 | no | Plan id or slug is missing |
 | `CATALOG_NOT_FOUND` | 404 | no | Catalog id is missing |
 | `VOUCHER_NOT_FOUND` | 404 | no | Voucher code or batch is missing |

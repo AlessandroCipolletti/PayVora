@@ -50,16 +50,17 @@ export class RealStripe implements StripePort {
     return json
   }
 
-  async ensureProduct(input: { name: string; existingId?: string | null; metadata?: Record<string, string> }): Promise<{ id: string }> {
+  async ensureProduct(input: { name: string; existingId?: string | null; metadata?: Record<string, string>; taxCode?: string }): Promise<{ id: string }> {
+    const body = { name: input.name, metadata: input.metadata, ...(input.taxCode ? { tax_code: input.taxCode } : {}) }
     if (input.existingId) {
-      const product = await this.request('POST', `/products/${input.existingId}`, { name: input.name, metadata: input.metadata })
+      const product = await this.request('POST', `/products/${input.existingId}`, body)
       return { id: product.id }
     }
-    const product = await this.request('POST', '/products', { name: input.name, metadata: input.metadata })
+    const product = await this.request('POST', '/products', body)
     return { id: product.id }
   }
 
-  private async reusablePrice(lookupKey: string, productId: string, unitAmount: number, currency: string, interval?: 'day' | 'week' | 'month' | 'year'): Promise<CreatedPrice | null> {
+  private async reusablePrice(lookupKey: string, productId: string, unitAmount: number, currency: string, interval?: 'day' | 'week' | 'month' | 'year', taxBehavior?: 'inclusive' | 'exclusive'): Promise<CreatedPrice | null> {
     const query = new URLSearchParams({ active: 'true', limit: '1' })
     query.append('lookup_keys[]', lookupKey)
     const listed = await this.request('GET', `/prices?${query.toString()}`)
@@ -67,14 +68,19 @@ export class RealStripe implements StripePort {
     if (!price) return null
     const product = typeof price.product === 'string' ? price.product : price.product?.id
     const intervalMatches = interval ? price.recurring?.interval === interval : !price.recurring
-    if (product === productId && Number(price.unit_amount) === unitAmount && String(price.currency).toLowerCase() === currency.toLowerCase() && intervalMatches) {
+    const samePrice = product === productId && Number(price.unit_amount) === unitAmount && String(price.currency).toLowerCase() === currency.toLowerCase() && intervalMatches
+    if (samePrice && taxBehavior !== undefined && price.tax_behavior !== taxBehavior) {
+      await this.deactivatePrice(price.id)
+      return null
+    }
+    if (samePrice) {
       return { id: price.id, unitAmount }
     }
     return null
   }
 
-  async ensureRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; lookupKey: string }): Promise<CreatedPrice> {
-    const existing = await this.reusablePrice(input.lookupKey, input.productId, input.unitAmount, input.currency, input.interval)
+  async ensureRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; lookupKey: string; taxBehavior?: 'inclusive' | 'exclusive' }): Promise<CreatedPrice> {
+    const existing = await this.reusablePrice(input.lookupKey, input.productId, input.unitAmount, input.currency, input.interval, input.taxBehavior)
     if (existing) return existing
     const price = await this.request('POST', '/prices', {
       product: input.productId,
@@ -82,13 +88,14 @@ export class RealStripe implements StripePort {
       currency: input.currency,
       lookup_key: input.lookupKey,
       transfer_lookup_key: true,
+      ...(input.taxBehavior ? { tax_behavior: input.taxBehavior } : {}),
       recurring: { interval: input.interval, interval_count: input.intervalCount ?? 1 },
     })
     return { id: price.id, unitAmount: input.unitAmount }
   }
 
-  async ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string }): Promise<CreatedPrice> {
-    const existing = await this.reusablePrice(input.lookupKey, input.productId, input.unitAmount, input.currency)
+  async ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string; taxBehavior?: 'inclusive' | 'exclusive' }): Promise<CreatedPrice> {
+    const existing = await this.reusablePrice(input.lookupKey, input.productId, input.unitAmount, input.currency, undefined, input.taxBehavior)
     if (existing) return existing
     const price = await this.request('POST', '/prices', {
       product: input.productId,
@@ -97,6 +104,7 @@ export class RealStripe implements StripePort {
       lookup_key: input.lookupKey,
       transfer_lookup_key: true,
       nickname: input.nickname,
+      ...(input.taxBehavior ? { tax_behavior: input.taxBehavior } : {}),
     })
     return { id: price.id, unitAmount: input.unitAmount }
   }
@@ -117,8 +125,8 @@ export class RealStripe implements StripePort {
     return { id: created.id, eventName: input.eventName }
   }
 
-  async ensureMeteredRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; meterId: string; lookupKey: string }): Promise<CreatedPrice> {
-    const existing = await this.reusablePrice(input.lookupKey, input.productId, input.unitAmount, input.currency, input.interval)
+  async ensureMeteredRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; meterId: string; lookupKey: string; taxBehavior?: 'inclusive' | 'exclusive' }): Promise<CreatedPrice> {
+    const existing = await this.reusablePrice(input.lookupKey, input.productId, input.unitAmount, input.currency, input.interval, input.taxBehavior)
     if (existing) return existing
     const price = await this.request('POST', '/prices', {
       product: input.productId,
@@ -126,6 +134,7 @@ export class RealStripe implements StripePort {
       currency: input.currency,
       lookup_key: input.lookupKey,
       transfer_lookup_key: true,
+      ...(input.taxBehavior ? { tax_behavior: input.taxBehavior } : {}),
       recurring: { interval: input.interval, interval_count: input.intervalCount ?? 1, usage_type: 'metered', meter: input.meterId },
     })
     return { id: price.id, unitAmount: input.unitAmount }

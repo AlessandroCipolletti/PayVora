@@ -4,6 +4,29 @@ import { isStripeApiVersion, STRIPE_API_VERSION } from './stripe/version.js'
 export type PaymentChannel = 'checkout' | 'spt' | 'mpp'
 export type StripeMode = 'fake' | 'test' | 'live'
 export type BillingInterval = 'month' | 'year'
+export type TaxMode = 'off' | 'stripe_tax'
+export type TaxBehavior = 'inclusive' | 'exclusive'
+export type TaxOnError = 'fail' | 'charge_untaxed'
+
+const TAX_CODE = /^txcd_[0-9]+$/
+
+export interface TaxConfigInput {
+  mode?: TaxMode
+  defaultTaxBehavior?: TaxBehavior | null
+  defaultTaxCode?: string | null
+  billingAddressCollection?: 'auto' | 'required'
+  collectTaxIds?: boolean
+  onCalculationError?: TaxOnError
+}
+
+export interface ResolvedTax {
+  mode: TaxMode
+  defaultTaxBehavior: TaxBehavior | null
+  defaultTaxCode: string | null
+  billingAddressCollection: 'auto' | 'required'
+  collectTaxIds: boolean
+  onCalculationError: TaxOnError
+}
 
 export interface LockAdapter {
   withLock<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T>
@@ -48,6 +71,7 @@ export interface PayvoraConfigInput {
     channels?: PaymentChannel[]
     automaticTax?: boolean
     automaticTaxFallback?: boolean
+    tax?: TaxConfigInput
     fetchImpl?: typeof fetch
     requestMetadataTag?: RequestMetadataTag
     apiVersion?: string
@@ -89,8 +113,7 @@ export interface ResolvedConfig {
     businessProfileId?: string
     mode: StripeMode
     channels: PaymentChannel[]
-    automaticTax: boolean
-    automaticTaxFallback: boolean
+    tax: ResolvedTax
     fetchImpl: typeof fetch
     requestMetadataTag?: RequestMetadataTag
     apiVersion: string
@@ -131,6 +154,80 @@ function asChannels(values: string[] | PaymentChannel[] | undefined, fallback: P
   return channels
 }
 
+function rejectRetiredTaxKeys(stripe: PayvoraConfigInput['stripe']): void {
+  if (stripe?.automaticTax === undefined && stripe?.automaticTaxFallback === undefined) {
+    return
+  }
+  throw new PayvoraError(
+    'INVALID_CONFIG',
+    { field: 'stripe.tax' },
+    'stripe.automaticTax and stripe.automaticTaxFallback were removed. Set stripe.tax.mode to stripe_tax when automaticTax was true, and stripe.tax.onCalculationError to charge_untaxed when automaticTaxFallback was true. stripe.tax.mode stripe_tax requires stripe.tax.defaultTaxBehavior.',
+  )
+}
+
+function resolveTax(stripe: PayvoraConfigInput['stripe']): ResolvedTax {
+  rejectRetiredTaxKeys(stripe)
+  const tax = stripe?.tax
+  const mode = tax?.mode ?? 'off'
+  if (mode !== 'off' && mode !== 'stripe_tax') {
+    throw new PayvoraError('INVALID_CONFIG', { field: 'stripe.tax.mode' }, 'stripe.tax.mode must be off or stripe_tax.')
+  }
+  if (mode === 'stripe_tax' && tax?.defaultTaxBehavior !== 'inclusive' && tax?.defaultTaxBehavior !== 'exclusive') {
+    throw new PayvoraError('INVALID_CONFIG', { field: 'stripe.tax.defaultTaxBehavior' }, 'stripe.tax.mode stripe_tax requires stripe.tax.defaultTaxBehavior.')
+  }
+  if (tax?.defaultTaxCode != null && !TAX_CODE.test(tax.defaultTaxCode)) {
+    throw new PayvoraError('INVALID_CONFIG', { field: 'stripe.tax.defaultTaxCode' }, 'stripe.tax.defaultTaxCode must match txcd_ followed by digits.')
+  }
+  const billingAddressCollection = tax?.billingAddressCollection ?? 'required'
+  if (billingAddressCollection !== 'auto' && billingAddressCollection !== 'required') {
+    throw new PayvoraError('INVALID_CONFIG', { field: 'stripe.tax.billingAddressCollection' }, 'stripe.tax.billingAddressCollection must be auto or required.')
+  }
+  const onCalculationError = tax?.onCalculationError ?? 'fail'
+  if (onCalculationError !== 'fail' && onCalculationError !== 'charge_untaxed') {
+    throw new PayvoraError('INVALID_CONFIG', { field: 'stripe.tax.onCalculationError' }, 'stripe.tax.onCalculationError must be fail or charge_untaxed.')
+  }
+  return {
+    mode,
+    defaultTaxBehavior: mode === 'stripe_tax' ? tax!.defaultTaxBehavior! : tax?.defaultTaxBehavior ?? null,
+    defaultTaxCode: tax?.defaultTaxCode ?? null,
+    billingAddressCollection,
+    collectTaxIds: tax?.collectTaxIds !== false,
+    onCalculationError,
+  }
+}
+
+function taxFromEnv(env: NodeJS.ProcessEnv): TaxConfigInput | undefined {
+  if (env.PAYVORA_TAX_MODE === undefined && env.PAYVORA_TAX_BEHAVIOR === undefined && env.PAYVORA_TAX_CODE === undefined && env.PAYVORA_TAX_ON_ERROR === undefined) {
+    return undefined
+  }
+  const mode = env.PAYVORA_TAX_MODE
+  const behavior = env.PAYVORA_TAX_BEHAVIOR
+  const onError = env.PAYVORA_TAX_ON_ERROR
+  return {
+    ...(mode === 'off' || mode === 'stripe_tax' ? { mode } : mode !== undefined ? { mode: mode as TaxMode } : {}),
+    ...(behavior === 'inclusive' || behavior === 'exclusive' ? { defaultTaxBehavior: behavior } : behavior !== undefined ? { defaultTaxBehavior: behavior as TaxBehavior } : {}),
+    ...(env.PAYVORA_TAX_CODE ? { defaultTaxCode: env.PAYVORA_TAX_CODE } : {}),
+    ...(onError === 'fail' || onError === 'charge_untaxed' ? { onCalculationError: onError } : onError !== undefined ? { onCalculationError: onError as TaxOnError } : {}),
+  }
+}
+
+export function effectiveTaxBehavior(tax: ResolvedTax, override?: string | null): TaxBehavior | undefined {
+  if (tax.mode !== 'stripe_tax') {
+    return undefined
+  }
+  if (override === 'inclusive' || override === 'exclusive') {
+    return override
+  }
+  return tax.defaultTaxBehavior ?? undefined
+}
+
+export function effectiveTaxCode(tax: ResolvedTax, override?: string | null): string | undefined {
+  if (tax.mode !== 'stripe_tax') {
+    return undefined
+  }
+  return override || tax.defaultTaxCode || undefined
+}
+
 export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
   if (!input.storage?.databaseUrl) {
     throw new PayvoraError('INVALID_INPUT', { field: 'storage.databaseUrl' }, 'storage.databaseUrl is required')
@@ -144,6 +241,7 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
   if (!isStripeApiVersion(apiVersion)) {
     throw new PayvoraError('INVALID_INPUT', { field: 'stripe.apiVersion' })
   }
+  const tax = resolveTax(input.stripe)
   return {
     databaseUrl: input.storage.databaseUrl,
     sqliteDriver,
@@ -179,8 +277,7 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
       businessProfileId: input.stripe?.businessProfileId,
       mode,
       channels: asChannels(input.stripe?.channels, mode === 'fake' ? ['checkout'] : input.stripe?.secretKey ? ['checkout'] : []),
-      automaticTax: input.stripe?.automaticTax === true,
-      automaticTaxFallback: input.stripe?.automaticTaxFallback === true,
+      tax,
       fetchImpl: input.stripe?.fetchImpl ?? fetch,
       requestMetadataTag: input.stripe?.requestMetadataTag,
       apiVersion,
@@ -223,6 +320,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): PayvoraConf
       businessProfileId: env.PAYVORA_STRIPE_BUSINESS_PROFILE_ID,
       mode,
       channels,
+      tax: taxFromEnv(env),
       ...(env.PAYVORA_STRIPE_API_VERSION !== undefined ? { apiVersion: env.PAYVORA_STRIPE_API_VERSION } : {}),
     },
   }
@@ -239,6 +337,10 @@ export function validateConfigEnv(env: NodeJS.ProcessEnv = process.env): { ok: b
   if (env.PAYVORA_CURRENCY && !/^[A-Za-z]{3}$/.test(env.PAYVORA_CURRENCY)) issues.push('PAYVORA_CURRENCY must be a 3-letter code')
   if (env.PAYVORA_STRIPE_MODE && !['fake', 'test', 'live'].includes(env.PAYVORA_STRIPE_MODE)) issues.push('PAYVORA_STRIPE_MODE must be fake, test, or live')
   if (env.PAYVORA_STRIPE_API_VERSION !== undefined && !isStripeApiVersion(env.PAYVORA_STRIPE_API_VERSION)) issues.push('PAYVORA_STRIPE_API_VERSION must be YYYY-MM-DD.lettername and must not be a preview')
+  if (env.PAYVORA_TAX_MODE !== undefined && env.PAYVORA_TAX_MODE !== 'off' && env.PAYVORA_TAX_MODE !== 'stripe_tax') issues.push('PAYVORA_TAX_MODE must be off or stripe_tax')
+  if (env.PAYVORA_TAX_BEHAVIOR !== undefined && env.PAYVORA_TAX_BEHAVIOR !== 'inclusive' && env.PAYVORA_TAX_BEHAVIOR !== 'exclusive') issues.push('PAYVORA_TAX_BEHAVIOR must be inclusive or exclusive')
+  if (env.PAYVORA_TAX_CODE !== undefined && env.PAYVORA_TAX_CODE !== '' && !TAX_CODE.test(env.PAYVORA_TAX_CODE)) issues.push('PAYVORA_TAX_CODE must match txcd_ followed by digits')
+  if (env.PAYVORA_TAX_ON_ERROR !== undefined && env.PAYVORA_TAX_ON_ERROR !== 'fail' && env.PAYVORA_TAX_ON_ERROR !== 'charge_untaxed') issues.push('PAYVORA_TAX_ON_ERROR must be fail or charge_untaxed')
   if (env.PAYVORA_LIVE_AUTHORIZED && !['true', 'false'].includes(env.PAYVORA_LIVE_AUTHORIZED)) issues.push('PAYVORA_LIVE_AUTHORIZED must be true or false')
   if (env.PAYVORA_RETENTION_AUTO_PRUNE && !['true', 'false'].includes(env.PAYVORA_RETENTION_AUTO_PRUNE)) issues.push('PAYVORA_RETENTION_AUTO_PRUNE must be true or false')
   const channels = (env.PAYVORA_CHANNELS ?? 'checkout').split(',').map((part) => part.trim()).filter(Boolean)
@@ -271,8 +373,7 @@ export function redactConfig(config: ResolvedConfig): Record<string, unknown> {
     stripe: {
       mode: config.stripe.mode,
       channels: config.stripe.channels,
-      automaticTax: config.stripe.automaticTax,
-      automaticTaxFallback: config.stripe.automaticTaxFallback,
+      tax: config.stripe.tax,
       hasSecretKey: Boolean(config.stripe.secretKey),
       hasWebhookSecret: Boolean(config.stripe.webhookSecret),
       hasRequestMetadataTag: Boolean(config.stripe.requestMetadataTag),

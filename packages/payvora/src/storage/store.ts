@@ -58,11 +58,11 @@ export class PayvoraStore {
     })
   }
   // Compatibility surface. Callers keep using these methods; each one delegates to a repository.
-  async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'annualCreditReleaseMode' | 'creditsScaleWithSeats' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility']; annualCreditReleaseMode?: PlanRow['annualCreditReleaseMode']; creditsScaleWithSeats?: boolean }): Promise<PlanRow> {
+  async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'annualCreditReleaseMode' | 'creditsScaleWithSeats' | 'taxCode' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility']; annualCreditReleaseMode?: PlanRow['annualCreditReleaseMode']; creditsScaleWithSeats?: boolean; taxCode?: string | null }): Promise<PlanRow> {
     return upsertPlan(this.ctx, input)
   }
-  async upsertPriceRow(planId: string, currency: string, interval: string, promotional: number, list: number, intervalCount = 1): Promise<void> {
-    return upsertPriceRow(this.ctx, planId, currency, interval, promotional, list, intervalCount)
+  async upsertPriceRow(planId: string, currency: string, interval: string, promotional: number, list: number, intervalCount = 1, taxBehavior?: string | null): Promise<void> {
+    return upsertPriceRow(this.ctx, planId, currency, interval, promotional, list, intervalCount, taxBehavior)
   }
   async getPlanBySlug(slug: string): Promise<PlanRow | null> {
     return getPlanBySlug(this.ctx, slug)
@@ -124,7 +124,7 @@ export class PayvoraStore {
   async markPriceSynced(priceId: string, stripePriceId: string, syncedAmountCents: number): Promise<void> {
     return markPriceSynced(this.ctx, priceId, stripePriceId, syncedAmountCents)
   }
-  async upsertPackage(input: Omit<PackageRow, 'id' | 'stripeProductId' | 'stripePriceId' | 'syncedAmountCents'>): Promise<PackageRow> {
+  async upsertPackage(input: Omit<PackageRow, 'id' | 'stripeProductId' | 'stripePriceId' | 'syncedAmountCents' | 'taxCode' | 'taxBehavior'> & { taxCode?: string | null; taxBehavior?: string | null }): Promise<PackageRow> {
     return upsertPackage(this.ctx, input)
   }
   async getPackage(id: string): Promise<PackageRow | null> {
@@ -139,7 +139,7 @@ export class PayvoraStore {
   async markPackageStripe(id: string, stripeProductId: string, stripePriceId: string, syncedAmountCents: number): Promise<void> {
     return markPackageStripe(this.ctx, id, stripeProductId, stripePriceId, syncedAmountCents)
   }
-  async upsertOneTime(input: Omit<OneTimeRow, 'id' | 'stripeProductId' | 'stripePriceId' | 'syncedAmountCents'>): Promise<OneTimeRow> {
+  async upsertOneTime(input: Omit<OneTimeRow, 'id' | 'stripeProductId' | 'stripePriceId' | 'syncedAmountCents' | 'taxCode' | 'taxBehavior'> & { taxCode?: string | null; taxBehavior?: string | null }): Promise<OneTimeRow> {
     return upsertOneTime(this.ctx, input)
   }
   async getOneTime(id: string): Promise<OneTimeRow | null> {
@@ -361,8 +361,8 @@ export class PayvoraStore {
   async close(): Promise<void> {
     await this.db.close()
   }
-  async upsertPackagePrice(packageId: string, currency: string, amountCents: number): Promise<CurrencyPriceRow> {
-    return upsertPackagePrice(this.ctx, packageId, currency, amountCents)
+  async upsertPackagePrice(packageId: string, currency: string, amountCents: number, taxBehavior?: string | null): Promise<CurrencyPriceRow> {
+    return upsertPackagePrice(this.ctx, packageId, currency, amountCents, taxBehavior)
   }
   async listPackagePrices(packageId: string): Promise<CurrencyPriceRow[]> {
     return listPackagePrices(this.ctx, packageId)
@@ -370,8 +370,8 @@ export class PayvoraStore {
   async markPackagePriceSynced(id: string, stripePriceId: string, syncedAmountCents: number): Promise<void> {
     return markPackagePriceSynced(this.ctx, id, stripePriceId, syncedAmountCents)
   }
-  async upsertOneTimeAmount(offerId: string, currency: string, amountCents: number, creditsGranted = 0): Promise<CurrencyPriceRow> {
-    return upsertOneTimeAmount(this.ctx, offerId, currency, amountCents, creditsGranted)
+  async upsertOneTimeAmount(offerId: string, currency: string, amountCents: number, creditsGranted = 0, taxBehavior?: string | null): Promise<CurrencyPriceRow> {
+    return upsertOneTimeAmount(this.ctx, offerId, currency, amountCents, creditsGranted, taxBehavior)
   }
   async listOneTimeAmounts(offerId: string): Promise<CurrencyPriceRow[]> {
     return listOneTimeAmounts(this.ctx, offerId)
@@ -379,8 +379,8 @@ export class PayvoraStore {
   async markOneTimeAmountSynced(id: string, stripePriceId: string, syncedAmountCents: number): Promise<void> {
     return markOneTimeAmountSynced(this.ctx, id, stripePriceId, syncedAmountCents)
   }
-  async upsertPlanTopUp(planId: string, currency: string, amountCents: number, credits: number): Promise<CurrencyPriceRow> {
-    return upsertPlanTopUp(this.ctx, planId, currency, amountCents, credits)
+  async upsertPlanTopUp(planId: string, currency: string, amountCents: number, credits: number, taxBehavior?: string | null): Promise<CurrencyPriceRow> {
+    return upsertPlanTopUp(this.ctx, planId, currency, amountCents, credits, taxBehavior)
   }
   async listPlanTopUps(planId: string): Promise<CurrencyPriceRow[]> {
     return listPlanTopUps(this.ctx, planId)
@@ -485,8 +485,8 @@ export class PayvoraStore {
   async deleteCatalog(id: string): Promise<void> {
     return deleteCatalog(this.ctx, id)
   }
-  async upsertPlanOveragePrice(planId: string, currency: string, interval: string, unitAmountMinor: number): Promise<OveragePriceRow> {
-    return upsertPlanOveragePrice(this.ctx, planId, currency, interval, unitAmountMinor)
+  async upsertPlanOveragePrice(planId: string, currency: string, interval: string, unitAmountMinor: number, taxBehavior?: string | null): Promise<OveragePriceRow> {
+    return upsertPlanOveragePrice(this.ctx, planId, currency, interval, unitAmountMinor, taxBehavior)
   }
   async listPlanOveragePrices(planId: string): Promise<OveragePriceRow[]> {
     return listPlanOveragePrices(this.ctx, planId)
@@ -617,7 +617,7 @@ export class PayvoraStore {
   async cancelAccountCreditDrips(accountId: string): Promise<number> {
     return cancelAccountCreditDrips(this.ctx, accountId)
   }
-  async upsertAddon(input: { id?: string; slug: string; name: string; description?: string | null; creditsPerPeriod: number; currency: string; amountCents: number; interval: string; intervalCount?: number; visibility?: 'public' | 'private'; isActive?: boolean }): Promise<AddonRow> {
+  async upsertAddon(input: { id?: string; slug: string; name: string; description?: string | null; creditsPerPeriod: number; currency: string; amountCents: number; interval: string; intervalCount?: number; visibility?: 'public' | 'private'; isActive?: boolean; taxCode?: string | null; taxBehavior?: string | null }): Promise<AddonRow> {
     return upsertAddon(this.ctx, input)
   }
   async getAddon(id: string): Promise<AddonRow | null> {

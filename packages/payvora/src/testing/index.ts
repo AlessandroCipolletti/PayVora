@@ -1,3 +1,4 @@
+import type { TaxConfigInput } from '../config.js'
 import { createPayvora, type Payvora } from '../server/payvora.js'
 import { FakeStripe } from '../stripe/fake.js'
 import { signStripeHeader } from '../stripe/webhook.js'
@@ -7,8 +8,7 @@ export interface TestPayvoraOptions {
   now?: () => Date
   channels?: Array<'checkout' | 'spt' | 'mpp'>
   businessProfileId?: string
-  automaticTax?: boolean
-  automaticTaxFallback?: boolean
+  tax?: TaxConfigInput
   reportingCurrency?: string
   fxRateProvider?: (from: string, to: string, date: string) => number | null
   creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full'
@@ -48,8 +48,7 @@ export async function createTestPayvora(options: TestPayvoraOptions = {}): Promi
         webhookSecret: 'whsec_test',
         businessProfileId: options.businessProfileId ?? 'profile_test',
         channels: options.channels ?? ['checkout', 'spt', 'mpp'],
-        automaticTax: options.automaticTax,
-        automaticTaxFallback: options.automaticTaxFallback,
+        tax: options.tax,
       },
     },
     { stripe },

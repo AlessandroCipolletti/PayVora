@@ -93,8 +93,8 @@ export function createOrders(host: ModuleHost) {
         successUrl: input.successUrl,
         cancelUrl: input.cancelUrl,
         metadata: { kind: 'order', orderId: order.id, attemptId: attempt.id },
-        automaticTax: host.config.stripe.automaticTax === true,
-        automaticTaxFallback: host.config.stripe.automaticTaxFallback === true,
+        automaticTax: host.config.stripe.tax.mode === 'stripe_tax',
+        automaticTaxFallback: host.config.stripe.tax.onCalculationError === 'charge_untaxed',
         idempotencyKey: input.idempotencyKey,
       })
       await (await host.use()).updateAttempt(attempt.id, { checkoutSessionId: session.id, checkoutUrl: session.url })

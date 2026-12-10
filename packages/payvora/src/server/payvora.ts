@@ -98,7 +98,7 @@ export interface ServiceDefinition {
   version: string
   description: string
   inputSchema: Record<string, any>
-  pricing: { type: 'fixed'; amountMinor: number; currency: string } | { type: 'dynamic'; currency: string; quote: (input: Record<string, unknown>) => Promise<{ amountMinor: number; taxMinor?: number }> | { amountMinor: number; taxMinor?: number } }
+  pricing: { type: 'fixed'; amountMinor: number; currency: string; taxBehavior?: 'inclusive' | 'exclusive'; taxCode?: string } | { type: 'dynamic'; currency: string; taxBehavior?: 'inclusive' | 'exclusive'; taxCode?: string; quote: (input: Record<string, unknown>) => Promise<{ amountMinor: number; taxMinor?: number }> | { amountMinor: number; taxMinor?: number } }
   fulfillment: { mode: 'sync' | 'async'; handler: (input: Record<string, unknown>, context: { orderId: string }) => Promise<unknown> | unknown }
 }
 
@@ -107,7 +107,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 1
+export const REQUIRED_SCHEMA_VERSION = 2
 
 
 export class Payvora {
@@ -447,10 +447,11 @@ export class Payvora {
   }
 
   async registerService(definition: ServiceDefinition): Promise<void> {
+    if (definition.pricing) assertServiceTax(definition.pricing)
     this.handlers.set(definition.id, definition)
     const pricing = definition.pricing.type === 'fixed'
-      ? { type: 'fixed', amountMinor: definition.pricing.amountMinor, currency: definition.pricing.currency }
-      : { type: 'dynamic', currency: definition.pricing.currency }
+      ? { type: 'fixed' as const, amountMinor: definition.pricing.amountMinor, currency: definition.pricing.currency, taxBehavior: definition.pricing.taxBehavior, taxCode: definition.pricing.taxCode }
+      : { type: 'dynamic' as const, currency: definition.pricing.currency, taxBehavior: definition.pricing.taxBehavior, taxCode: definition.pricing.taxCode }
     await this.ready
     await this.use()
     await this.store.upsertService({
@@ -478,8 +479,8 @@ export class Payvora {
     return prepareOrderCheckout(this as unknown as ModuleHost, order)
   }
 
-  private async ensureOrderPrice(order: { id: string; totalMinor: number; currency: string }): Promise<string> {
-    return ensureOrderPrice(this as unknown as ModuleHost, order)
+  private async ensureOrderPrice(order: { id: string; totalMinor: number; currency: string }, pricing?: { taxBehavior?: string | null; taxCode?: string | null }): Promise<string> {
+    return ensureOrderPrice(this as unknown as ModuleHost, order, pricing)
   }
 
   private async reserveAttempt(order: { id: string; totalMinor: number; currency: string; paymentStatus: string }, channel: string, idempotencyKey: string): Promise<any> {
@@ -740,7 +741,17 @@ export function createPayvora(input: PayvoraConfigInput, deps?: PayvoraDeps): Pa
   return new Payvora(input, deps)
 }
 
+function assertServiceTax(pricing: ServiceDefinition['pricing']): void {
+  if (pricing.taxBehavior !== undefined && pricing.taxBehavior !== 'inclusive' && pricing.taxBehavior !== 'exclusive') {
+    throw new PayvoraError('INVALID_INPUT', { field: 'taxBehavior' })
+  }
+  if (pricing.taxCode !== undefined && !/^txcd_[0-9]+$/.test(pricing.taxCode)) {
+    throw new PayvoraError('INVALID_INPUT', { field: 'taxCode' })
+  }
+}
+
 export function defineService(definition: ServiceDefinition): ServiceDefinition {
+  if (definition.pricing) assertServiceTax(definition.pricing)
   if (!definition.id || !definition.version || !definition.description) {
     throw new PayvoraError('INVALID_INPUT', { field: 'service' }, 'Service id, version, and description are required')
   }

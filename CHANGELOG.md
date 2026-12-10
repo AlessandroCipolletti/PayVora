@@ -2,13 +2,17 @@
 
 ## 0.1.0
 
+### Tax configuration
+
+`stripe.automaticTax` and `stripe.automaticTaxFallback` are rejected. Checkout and off-session invoices follow `stripe.tax.mode` (`off` or `stripe_tax`) and retry without tax only when `stripe.tax.onCalculationError` is `charge_untaxed`. `stripe_tax` requires `stripe.tax.defaultTaxBehavior`. Prices can store a tax behavior and a tax code. A behavior change creates a new Stripe price and moves the lookup key. The required schema version is 2. A database already at version 1 gains the nullable tax columns on the next `payvora migrate`.
+
 ### Single schema migration
 
 `payvora migrate` creates every table in one step. The required version is 1. The earlier numbered steps are gone because no host database was migrated with them.
 
 ### Documentation
 
-The README, compatibility page, and AGENTS.md point at `payvora migrate status` for the required schema. Checkout and subscriptions send Stripe Automatic Tax only when `stripe.automaticTax` is true, with `automaticTaxFallback` as the retry. Guest quote tax stays zero. Guides cover lots, rollover, spending limits, reservations, debt, vouchers, trials, metered overage, private plans and contracts, versioned catalogs, refunds, tax IDs, and the subscription lifecycle. Reference pages name the public SDK methods, HTTP routes, CLI commands, domain events, and error codes.
+The README, compatibility page, and AGENTS.md point at `payvora migrate status` for the required schema. Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quote tax stays zero. Guides cover lots, rollover, spending limits, reservations, debt, vouchers, trials, metered overage, private plans and contracts, versioned catalogs, refunds, tax IDs, and the subscription lifecycle. Reference pages name the public SDK methods, HTTP routes, CLI commands, domain events, and error codes.
 
 ### Stripe API version
 

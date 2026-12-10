@@ -1,3 +1,4 @@
+import type { ResolvedTax } from '../../config.js'
 import type { PayvoraStore } from '../../storage/store.js'
 import type { StripePort } from '../../stripe/types.js'
 
@@ -27,7 +28,7 @@ export interface ModuleHost {
       batchSize: number
       autoPruneInWorker: boolean
     }
-    stripe: { secretKey?: string; webhookSecret?: string; businessProfileId?: string; mode: string; channels: string[]; automaticTax?: boolean; automaticTaxFallback?: boolean; apiVersion?: string }
+    stripe: { secretKey?: string; webhookSecret?: string; businessProfileId?: string; mode: string; channels: string[]; tax: ResolvedTax; apiVersion?: string }
   }
   stripe: StripePort | null
   catalog: { syncPlan(id: string): Promise<{ id?: string } | null | undefined>; upsertPlan(input: any): Promise<any>; syncCreditPackage(id: string): Promise<{ id?: string } | null | undefined>; syncOneTimePrice(id: string): Promise<{ id?: string } | null | undefined>; syncAddon(id: string): Promise<{ id?: string; stripePriceId?: string | null } | null | undefined>; listPublicPlans(): Promise<any[]>; listCreditPackages(publicOnly?: boolean): Promise<any[]>; listOneTimePrices(publicOnly?: boolean): Promise<any[]> }
@@ -39,7 +40,7 @@ export interface ModuleHost {
   use(): Promise<PayvoraStore>
   requireStripe(): StripePort
   channelEnabled(channel: string): boolean
-  ensureOrderPrice(order: { id: string; totalMinor: number; currency: string }): Promise<string>
+  ensureOrderPrice(order: { id: string; totalMinor: number; currency: string }, pricing?: { taxBehavior?: string | null; taxCode?: string | null }): Promise<string>
   withLock<T>(key: string, fn: () => Promise<T>): Promise<T>
   buildOpenApi(): unknown
   [extra: string]: any

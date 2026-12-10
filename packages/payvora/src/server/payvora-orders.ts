@@ -1,3 +1,4 @@
+import { effectiveTaxBehavior, effectiveTaxCode } from '../config.js'
 import type { ModuleHost } from './modules/host.js'
 import { applyChargeRefund, applyDispute } from './modules/money.js'
 import { isPayvoraError, PayvoraError } from '../errors.js'
@@ -22,16 +23,17 @@ export async function prepareOrderCheckout(host: ModuleHost, order: { id: string
     customerId = await host.ensureCustomer(account)
   }
   if (!priceId) {
-    priceId = await host.ensureOrderPrice(order)
+    const service = quote?.serviceId ? await store.getService(quote.serviceId) : null
+    priceId = await host.ensureOrderPrice(order, service?.pricing)
     if (!customerId) customerId = (await host.requireStripe().createCustomer({ accountId: `order:${order.id}` })).id
   }
   return { customerId, priceId }
 }
 
-export async function ensureOrderPrice(host: ModuleHost, order: { id: string; totalMinor: number; currency: string }): Promise<string> {
+export async function ensureOrderPrice(host: ModuleHost, order: { id: string; totalMinor: number; currency: string }, pricing?: { taxBehavior?: string | null; taxCode?: string | null }): Promise<string> {
   const stripe = host.requireStripe()
-  const product = await stripe.ensureProduct({ name: `Order ${order.id}`, metadata: { order_id: order.id } })
-  const price = await stripe.ensureOneTimePrice({ productId: product.id, unitAmount: order.totalMinor, currency: order.currency, lookupKey: `order:${order.id}:${order.totalMinor}` })
+  const product = await stripe.ensureProduct({ name: `Order ${order.id}`, metadata: { order_id: order.id }, taxCode: effectiveTaxCode(host.config.stripe.tax, pricing?.taxCode) })
+  const price = await stripe.ensureOneTimePrice({ productId: product.id, unitAmount: order.totalMinor, currency: order.currency, lookupKey: `order:${order.id}:${order.totalMinor}`, taxBehavior: effectiveTaxBehavior(host.config.stripe.tax, pricing?.taxBehavior) })
   return price.id
 }
 

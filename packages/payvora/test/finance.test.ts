@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PayvoraError } from '../dist/errors.js'
 import { createPayvoraHandler } from '../dist/http/index.js'
+import { configValidateCommand } from '../dist/cli/commands.js'
+import { createPayvora, defineService } from '../dist/server/index.js'
 import { RealStripe } from '../dist/stripe/real.js'
 import { createTestPayvora } from '../dist/testing/index.js'
 
@@ -104,13 +106,13 @@ test('reporting currency, automatic tax, and discount rules', async () => {
   assert.equal(renewal.reportingAmountCents, renewal.amountCents * 2)
   await fx.payvora.close()
 
-  const taxed = await subscribed({ automaticTax: true }, 'ws_tax')
+  const taxed = await subscribed({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive' } }, 'ws_tax')
   const session = [...taxed.stripe.sessions.values()].at(-1)
   assert.equal(session?.automaticTaxApplied, true)
   taxed.stripe.taxOutcome = 'fail'
   await assert.rejects(() => taxed.payvora.checkout.createSubscription({ accountId: 'ws_tax_fail', planId: taxed.plan.id, billingInterval: 'month', ...urls }))
   await taxed.payvora.close()
-  const fallback = await subscribed({ automaticTax: true, automaticTaxFallback: true }, 'ws_tax_fallback')
+  const fallback = await subscribed({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive', onCalculationError: 'charge_untaxed' } }, 'ws_tax_fallback')
   fallback.stripe.taxOutcome = 'fail'
   const recovered = await fallback.payvora.checkout.createSubscription({ accountId: 'ws_tax_ok', planId: fallback.plan.id, billingInterval: 'month', ...urls })
   assert.equal(fallback.stripe.sessions.get(recovered.id)?.automaticTaxApplied, false)
@@ -176,4 +178,113 @@ test('real stripe sends automatic tax, repeating coupons, invoice queries, and t
   assert.match(calls[0]?.body ?? '', /duration_in_months=3/)
   assert.match(calls[1]?.body ?? '', /automatic_tax%5Benabled%5D=true/)
   assert.match(calls[1]?.body ?? '', /allow_promotion_codes=true/)
+})
+
+test('retired tax keys, a missing behavior, and a malformed tax code are rejected', async () => {
+  const storage = { databaseUrl: 'sqlite::memory:' }
+  assert.throws(() => createPayvora({ storage, stripe: { automaticTax: true } }), (error: PayvoraError) => error.code === 'INVALID_CONFIG' && /stripe\.tax\.mode/.test(error.message) && /stripe\.tax\.onCalculationError/.test(error.message) && /defaultTaxBehavior/.test(error.message))
+  assert.throws(() => createPayvora({ storage, stripe: { tax: { mode: 'stripe_tax' } } }), (error: PayvoraError) => error.code === 'INVALID_CONFIG' && /defaultTaxBehavior/.test(error.message))
+  assert.throws(() => createPayvora({ storage, stripe: { tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive', defaultTaxCode: 'sales-tax' } } }), (error: PayvoraError) => error.code === 'INVALID_CONFIG' && /defaultTaxCode/.test(error.message))
+})
+
+test('a tax behavior change creates a new price and an unspecified price is replaced', async () => {
+  const ctx = await createTestPayvora({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive' } })
+  const plan = await ctx.payvora.catalog.upsertPlan({
+    slug: 'taxed',
+    name: 'Taxed',
+    creditsPerPeriod: 100,
+    displayOrder: 1,
+    fullMonthlyListAmountCents: 4000,
+    discountedMonthlyAmountCents: 3000,
+    annualDisplayMonthlyAmountCents: 2000,
+  })
+  await ctx.payvora.catalog.syncPlan(plan.id)
+  const month = () => ctx.payvora.catalog.listPlanPrices(plan.id).then((prices) => prices.find((price) => price.interval === 'month'))
+  const first = await month()
+  assert.equal([...ctx.stripe.prices.values()].find((price) => price.id === first?.stripePriceId)?.taxBehavior, 'exclusive')
+  await ctx.payvora.catalog.upsertPlanPrice({
+    planId: plan.id,
+    currency: 'usd',
+    interval: 'month',
+    promotionalAmountCents: first!.promotionalAmountCents,
+    listAmountCents: first!.listAmountCents,
+    taxBehavior: 'inclusive',
+  })
+  await ctx.payvora.catalog.syncPlan(plan.id)
+  const second = await month()
+  assert.notEqual(second?.stripePriceId, first?.stripePriceId)
+  assert.equal([...ctx.stripe.prices.values()].find((price) => price.id === second?.stripePriceId)?.taxBehavior, 'inclusive')
+  const current = [...ctx.stripe.prices.values()].find((price) => price.id === second?.stripePriceId)
+  if (current) current.taxBehavior = undefined
+  await ctx.payvora.catalog.syncPlan(plan.id)
+  const third = await month()
+  assert.notEqual(third?.stripePriceId, second?.stripePriceId)
+  assert.equal([...ctx.stripe.prices.values()].find((price) => price.id === third?.stripePriceId)?.taxBehavior, 'inclusive')
+  await ctx.payvora.catalog.upsertPlan({ ...plan, taxCode: 'txcd_10000000' })
+  await ctx.payvora.catalog.upsertPlanPrice({ planId: plan.id, currency: 'usd', interval: 'week', promotionalAmountCents: 700, listAmountCents: 900, taxBehavior: 'inclusive' })
+  await ctx.payvora.catalog.syncPlan(plan.id)
+  const week = (await ctx.payvora.catalog.listPlanPrices(plan.id)).find((price) => price.interval === 'week')
+  assert.equal(week?.taxBehavior, 'inclusive')
+  assert.equal([...ctx.stripe.prices.values()].find((price) => price.id === week?.stripePriceId)?.taxBehavior, 'inclusive')
+  const taxedPlan = await ctx.payvora.catalog.getPlan(plan.id)
+  assert.equal([...ctx.stripe.products.values()].find((product) => product.id === taxedPlan?.stripeProductId)?.taxCode, 'txcd_10000000')
+  await ctx.payvora.close()
+})
+
+test('Stripe price creation sends tax_behavior and skips an unspecified match', async () => {
+  const calls: Array<{ url: string; body: string }> = []
+  let listed = { data: [{ id: 'price_old', product: 'prod_1', unit_amount: 2900, currency: 'usd', recurring: { interval: 'month' }, tax_behavior: 'unspecified', active: true }] }
+  const stripe = new RealStripe({
+    secretKey: 'sk_test_mock',
+    fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+      const target = String(url)
+      const body = typeof init?.body === 'string' ? init.body : ''
+      calls.push({ url: target, body })
+      if ((init?.method ?? 'GET') === 'GET' && target.includes('/prices?')) return new Response(JSON.stringify(listed), { status: 200 })
+      if (init?.method === 'POST' && target.endsWith('/prices')) {
+        listed = { data: [{ id: 'price_new', product: 'prod_1', unit_amount: 2900, currency: 'usd', recurring: { interval: 'month' }, tax_behavior: 'exclusive', active: true }] }
+        return new Response(JSON.stringify({ id: 'price_new', unit_amount: 2900 }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ id: 'prod_1' }), { status: 200 })
+    }) as typeof fetch,
+  })
+  const input = { productId: 'prod_1', unitAmount: 2900, currency: 'usd', interval: 'month' as const, lookupKey: 'plan:usd:month:1:2900', taxBehavior: 'exclusive' as const }
+  assert.equal((await stripe.ensureRecurringPrice(input)).id, 'price_new')
+  assert.match(calls.find((call) => call.body.includes('tax_behavior'))?.body ?? '', /tax_behavior=exclusive/)
+  assert.match(calls.find((call) => call.url.includes('/prices/price_old'))?.body ?? '', /active=false/)
+  assert.equal((await stripe.ensureRecurringPrice(input)).id, 'price_new')
+})
+
+test('config validate rejects stripe tax without a behavior, and a service price keeps its tax override', async () => {
+  const env = { PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
+  const missing = configValidateCommand({ ...env, PAYVORA_TAX_MODE: 'stripe_tax' })
+  assert.equal(missing.ok, false)
+  assert.match(missing.issues.join('\n'), /defaultTaxBehavior/)
+  const malformed = configValidateCommand({ ...env, PAYVORA_TAX_MODE: 'stripe_tax', PAYVORA_TAX_BEHAVIOR: 'exclusive', PAYVORA_TAX_CODE: 'sales-tax' })
+  assert.equal(malformed.ok, false)
+  assert.match(malformed.issues.join('\n'), /PAYVORA_TAX_CODE/)
+  assert.throws(() => defineService({
+    id: 'bad-tax',
+    version: '1',
+    description: 'Bad tax',
+    inputSchema: { type: 'object' },
+    pricing: { type: 'fixed', amountMinor: 100, currency: 'usd', taxCode: 'sales-tax' },
+    fulfillment: { mode: 'sync', handler: async () => ({}) },
+  }), (error: PayvoraError) => error.code === 'INVALID_INPUT')
+
+  const ctx = await createTestPayvora({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive', defaultTaxCode: 'txcd_10000000' } })
+  await ctx.payvora.registerService(defineService({
+    id: 'taxed-doc',
+    version: '1',
+    description: 'Taxed document',
+    inputSchema: { type: 'object' },
+    pricing: { type: 'fixed', amountMinor: 500, currency: 'usd', taxBehavior: 'inclusive', taxCode: 'txcd_20000000' },
+    fulfillment: { mode: 'sync', handler: async () => ({ ok: true }) },
+  }))
+  const quote = await ctx.payvora.quotes.create({ serviceId: 'taxed-doc', input: {} })
+  const order = await ctx.payvora.orders.create({ quoteId: quote.id, idempotencyKey: 'tax-order' })
+  await ctx.payvora.orders.payCheckout({ orderId: order.orderId, accessToken: order.accessToken!, ...urls, idempotencyKey: 'tax-pay' })
+  assert.equal([...ctx.stripe.products.values()].some((product) => product.taxCode === 'txcd_20000000'), true)
+  assert.equal([...ctx.stripe.prices.values()].some((price) => price.taxBehavior === 'inclusive' && price.unitAmount === 500), true)
+  await ctx.payvora.close()
 })

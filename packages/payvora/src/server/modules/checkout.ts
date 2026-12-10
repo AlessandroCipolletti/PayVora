@@ -120,8 +120,8 @@ function checkoutExtras(host: ModuleHost, allowPromotionCodes?: boolean, promoti
   if (promotionCodeId && allowPromotionCodes) throw new PayvoraError('INVALID_INPUT', { field: 'allowPromotionCodes' }, 'allowPromotionCodes cannot be combined with a promotion code')
   return {
     allowPromotionCodes: Boolean(allowPromotionCodes) && !promotionCodeId,
-    automaticTax: host.config.stripe.automaticTax === true,
-    automaticTaxFallback: host.config.stripe.automaticTaxFallback === true,
+    automaticTax: host.config.stripe.tax.mode === 'stripe_tax',
+    automaticTaxFallback: host.config.stripe.tax.onCalculationError === 'charge_untaxed',
   }
 }
 

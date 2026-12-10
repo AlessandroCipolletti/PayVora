@@ -4,7 +4,7 @@ import { quoteIdent } from '../sql.js'
 import type { StoreContext } from '../context.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AddonRow, CurrencyPriceRow } from '../rows.js'
 
-export async function upsertPlan(ctx: StoreContext, input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'annualCreditReleaseMode' | 'creditsScaleWithSeats' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility']; annualCreditReleaseMode?: PlanRow['annualCreditReleaseMode']; creditsScaleWithSeats?: boolean }): Promise<PlanRow> {
+export async function upsertPlan(ctx: StoreContext, input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'annualCreditReleaseMode' | 'creditsScaleWithSeats' | 'taxCode' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility']; annualCreditReleaseMode?: PlanRow['annualCreditReleaseMode']; creditsScaleWithSeats?: boolean; taxCode?: string | null }): Promise<PlanRow> {
     const existing = await ctx.db.get<any>('SELECT * FROM payvora_plans WHERE slug = ?', [input.slug])
     const ts = ctx.iso()
     if (!existing) {
@@ -39,6 +39,9 @@ export async function upsertPlan(ctx: StoreContext, input: Omit<PlanRow, 'id' | 
     if (input.creditsScaleWithSeats !== undefined) {
       await ctx.db.run('UPDATE payvora_plans SET credits_scale_with_seats=?, updated_at=? WHERE id=?', [input.creditsScaleWithSeats ? 1 : 0, ctx.iso(), (await ctx.getPlanBySlug(input.slug))!.id])
     }
+    if (input.taxCode !== undefined) {
+      await ctx.db.run('UPDATE payvora_plans SET tax_code=?, updated_at=? WHERE id=?', [input.taxCode, ctx.iso(), (await ctx.getPlanBySlug(input.slug))!.id])
+    }
     const plan = (await ctx.getPlanBySlug(input.slug))!
     await ctx.upsertPriceRow(plan.id, plan.currency, 'month', plan.discountedMonthlyAmountCents, plan.fullMonthlyListAmountCents)
     await ctx.upsertPriceRow(plan.id, plan.currency, 'year', plan.annualDisplayMonthlyAmountCents * 12, plan.fullMonthlyListAmountCents * 12)
@@ -49,7 +52,7 @@ export async function upsertPlan(ctx: StoreContext, input: Omit<PlanRow, 'id' | 
   
 }
 
-export async function upsertPriceRow(ctx: StoreContext, planId: string, currency: string, interval: string, promotional: number, list: number, intervalCount = 1): Promise<void> {
+export async function upsertPriceRow(ctx: StoreContext, planId: string, currency: string, interval: string, promotional: number, list: number, intervalCount = 1, taxBehavior?: string | null): Promise<void> {
     const intervalCol = quoteIdent(ctx.db, 'interval')
     const existing = await ctx.db.get<any>(`SELECT * FROM payvora_plan_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
     const ts = ctx.iso()
@@ -59,12 +62,16 @@ export async function upsertPriceRow(ctx: StoreContext, planId: string, currency
          VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
         [createId('prc'), planId, currency, interval, intervalCount, promotional, list, ts, ts],
       )
-      return
+    } else {
+      await ctx.db.run(
+        `UPDATE payvora_plan_prices SET promotional_amount_cents=?, list_amount_cents=?, interval_count=?, updated_at=? WHERE id=?`,
+        [promotional, list, intervalCount, ts, existing.id],
+      )
     }
-    await ctx.db.run(
-      `UPDATE payvora_plan_prices SET promotional_amount_cents=?, list_amount_cents=?, interval_count=?, updated_at=? WHERE id=?`,
-      [promotional, list, intervalCount, ts, existing.id],
-    )
+    if (taxBehavior !== undefined) {
+      const row = existing ?? await ctx.db.get<any>(`SELECT id FROM payvora_plan_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
+      await ctx.db.run('UPDATE payvora_plan_prices SET tax_behavior=?, updated_at=? WHERE id=?', [taxBehavior, ctx.iso(), row.id])
+    }
   
 }
 
@@ -125,7 +132,7 @@ export async function markPriceSynced(ctx: StoreContext, priceId: string, stripe
   
 }
 
-export async function upsertPackage(ctx: StoreContext, input: Omit<PackageRow, 'id' | 'stripeProductId' | 'stripePriceId' | 'syncedAmountCents'>): Promise<PackageRow> {
+export async function upsertPackage(ctx: StoreContext, input: Omit<PackageRow, 'id' | 'stripeProductId' | 'stripePriceId' | 'syncedAmountCents' | 'taxCode' | 'taxBehavior'> & { taxCode?: string | null; taxBehavior?: string | null }): Promise<PackageRow> {
     const existing = await ctx.db.get<any>('SELECT * FROM payvora_credit_packages WHERE slug=?', [input.slug])
     const ts = ctx.iso()
     if (!existing) {
@@ -141,8 +148,14 @@ export async function upsertPackage(ctx: StoreContext, input: Omit<PackageRow, '
       )
     }
     const pack = (await ctx.getPackageBySlug(input.slug))!
-    await ctx.upsertPackagePrice(pack.id, pack.currency, pack.amountCents)
-    return pack
+    if (input.taxCode !== undefined) {
+      await ctx.db.run('UPDATE payvora_credit_packages SET tax_code=?, updated_at=? WHERE id=?', [input.taxCode, ctx.iso(), pack.id])
+    }
+    if (input.taxBehavior !== undefined) {
+      await ctx.db.run('UPDATE payvora_credit_packages SET tax_behavior=?, updated_at=? WHERE id=?', [input.taxBehavior, ctx.iso(), pack.id])
+    }
+    await ctx.upsertPackagePrice(pack.id, pack.currency, pack.amountCents, input.taxBehavior)
+    return (await ctx.getPackageBySlug(input.slug))!
   
 }
 
@@ -169,7 +182,7 @@ export async function markPackageStripe(ctx: StoreContext, id: string, stripePro
   
 }
 
-export async function upsertOneTime(ctx: StoreContext, input: Omit<OneTimeRow, 'id' | 'stripeProductId' | 'stripePriceId' | 'syncedAmountCents'>): Promise<OneTimeRow> {
+export async function upsertOneTime(ctx: StoreContext, input: Omit<OneTimeRow, 'id' | 'stripeProductId' | 'stripePriceId' | 'syncedAmountCents' | 'taxCode' | 'taxBehavior'> & { taxCode?: string | null; taxBehavior?: string | null }): Promise<OneTimeRow> {
     const existing = await ctx.db.get<any>('SELECT * FROM payvora_one_time_prices WHERE slug=?', [input.slug])
     const ts = ctx.iso()
     if (!existing) {
@@ -184,8 +197,14 @@ export async function upsertOneTime(ctx: StoreContext, input: Omit<OneTimeRow, '
       )
     }
     const offer = (await ctx.getOneTimeBySlug(input.slug))!
-    await ctx.upsertOneTimeAmount(offer.id, offer.currency, offer.amountCents, offer.creditsGranted)
-    return offer
+    if (input.taxCode !== undefined) {
+      await ctx.db.run('UPDATE payvora_one_time_prices SET tax_code=?, updated_at=? WHERE id=?', [input.taxCode, ctx.iso(), offer.id])
+    }
+    if (input.taxBehavior !== undefined) {
+      await ctx.db.run('UPDATE payvora_one_time_prices SET tax_behavior=?, updated_at=? WHERE id=?', [input.taxBehavior, ctx.iso(), offer.id])
+    }
+    await ctx.upsertOneTimeAmount(offer.id, offer.currency, offer.amountCents, offer.creditsGranted, input.taxBehavior)
+    return (await ctx.getOneTimeBySlug(input.slug))!
   
 }
 
@@ -212,8 +231,8 @@ export async function markOneTimeStripe(ctx: StoreContext, id: string, stripePro
   
 }
 
-export async function upsertPackagePrice(ctx: StoreContext, packageId: string, currency: string, amountCents: number): Promise<CurrencyPriceRow> {
-    return upsertCurrencyPrice(ctx, 'payvora_credit_package_prices', 'package_id', 'pkgp', packageId, currency, amountCents, 0)
+export async function upsertPackagePrice(ctx: StoreContext, packageId: string, currency: string, amountCents: number, taxBehavior?: string | null): Promise<CurrencyPriceRow> {
+    return upsertCurrencyPrice(ctx, 'payvora_credit_package_prices', 'package_id', 'pkgp', packageId, currency, amountCents, 0, taxBehavior)
   
 }
 
@@ -227,8 +246,8 @@ export async function markPackagePriceSynced(ctx: StoreContext, id: string, stri
   
 }
 
-export async function upsertOneTimeAmount(ctx: StoreContext, offerId: string, currency: string, amountCents: number, creditsGranted = 0): Promise<CurrencyPriceRow> {
-    return upsertCurrencyPrice(ctx, 'payvora_one_time_amounts', 'offer_id', 'otpa', offerId, currency, amountCents, creditsGranted)
+export async function upsertOneTimeAmount(ctx: StoreContext, offerId: string, currency: string, amountCents: number, creditsGranted = 0, taxBehavior?: string | null): Promise<CurrencyPriceRow> {
+    return upsertCurrencyPrice(ctx, 'payvora_one_time_amounts', 'offer_id', 'otpa', offerId, currency, amountCents, creditsGranted, taxBehavior)
   
 }
 
@@ -242,8 +261,8 @@ export async function markOneTimeAmountSynced(ctx: StoreContext, id: string, str
   
 }
 
-export async function upsertPlanTopUp(ctx: StoreContext, planId: string, currency: string, amountCents: number, credits: number): Promise<CurrencyPriceRow> {
-    return upsertCurrencyPrice(ctx, 'payvora_plan_topup_prices', 'plan_id', 'ptop', planId, currency, amountCents, credits)
+export async function upsertPlanTopUp(ctx: StoreContext, planId: string, currency: string, amountCents: number, credits: number, taxBehavior?: string | null): Promise<CurrencyPriceRow> {
+    return upsertCurrencyPrice(ctx, 'payvora_plan_topup_prices', 'plan_id', 'ptop', planId, currency, amountCents, credits, taxBehavior)
   
 }
 
@@ -262,7 +281,7 @@ export async function markPlanMeter(ctx: StoreContext, planId: string, stripeMet
   
 }
 
-export async function upsertPlanOveragePrice(ctx: StoreContext, planId: string, currency: string, interval: string, unitAmountMinor: number): Promise<OveragePriceRow> {
+export async function upsertPlanOveragePrice(ctx: StoreContext, planId: string, currency: string, interval: string, unitAmountMinor: number, taxBehavior?: string | null): Promise<OveragePriceRow> {
     const intervalCol = quoteIdent(ctx.db, 'interval')
     const existing = await ctx.db.get<any>(`SELECT * FROM payvora_plan_overage_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
     const ts = ctx.iso()
@@ -274,6 +293,10 @@ export async function upsertPlanOveragePrice(ctx: StoreContext, planId: string, 
       )
     } else {
       await ctx.db.run(`UPDATE payvora_plan_overage_prices SET unit_amount_minor=?, active=1, updated_at=? WHERE id=?`, [unitAmountMinor, ts, existing.id])
+    }
+    if (taxBehavior !== undefined) {
+      const row = existing ?? await ctx.db.get<any>(`SELECT id FROM payvora_plan_overage_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
+      await ctx.db.run('UPDATE payvora_plan_overage_prices SET tax_behavior=? WHERE id=?', [taxBehavior, row.id])
     }
     return (await ctx.listPlanOveragePrices(planId)).find((price) => price.currency === currency && price.interval === interval)!
   
@@ -289,6 +312,7 @@ export async function listPlanOveragePrices(ctx: StoreContext, planId: string): 
       unitAmountMinor: Number(row.unit_amount_minor),
       stripePriceId: row.stripe_price_id ?? null,
       syncedAmountMinor: row.synced_amount_minor == null ? null : Number(row.synced_amount_minor),
+      taxBehavior: row.tax_behavior ?? null,
       active: bit(row.active),
     }))
   
@@ -314,7 +338,7 @@ export async function setOneTimeActive(ctx: StoreContext, id: string, active: bo
   
 }
 
-async function upsertCurrencyPrice(ctx: StoreContext, table: string, parentColumn: string, prefix: string, parentId: string, currency: string, amountCents: number, creditsGranted: number): Promise<CurrencyPriceRow> {
+async function upsertCurrencyPrice(ctx: StoreContext, table: string, parentColumn: string, prefix: string, parentId: string, currency: string, amountCents: number, creditsGranted: number, taxBehavior?: string | null): Promise<CurrencyPriceRow> {
     const existing = await ctx.db.get<any>(`SELECT * FROM ${table} WHERE ${parentColumn}=? AND currency=?`, [parentId, currency])
     const ts = ctx.iso()
     const creditColumn = table === 'payvora_plan_topup_prices' ? 'credits' : table === 'payvora_one_time_amounts' ? 'credits_granted' : null
@@ -336,6 +360,10 @@ async function upsertCurrencyPrice(ctx: StoreContext, table: string, parentColum
     } else {
       await ctx.db.run(`UPDATE ${table} SET amount_cents=?, active=1, updated_at=? WHERE id=?`, [amountCents, ts, existing.id])
     }
+    if (taxBehavior !== undefined) {
+      const row = existing ?? await ctx.db.get<any>(`SELECT id FROM ${table} WHERE ${parentColumn}=? AND currency=?`, [parentId, currency])
+      await ctx.db.run(`UPDATE ${table} SET tax_behavior=? WHERE id=?`, [taxBehavior, row.id])
+    }
     const rows = await listCurrencyPrices(ctx, table, parentColumn, parentId)
     return rows.find((row) => row.currency === currency)!
   
@@ -344,7 +372,7 @@ async function upsertCurrencyPrice(ctx: StoreContext, table: string, parentColum
 async function listCurrencyPrices(ctx: StoreContext, table: string, parentColumn: string, parentId: string): Promise<CurrencyPriceRow[]> {
     const creditColumn = table === 'payvora_plan_topup_prices' ? 'credits' : table === 'payvora_one_time_amounts' ? 'credits_granted' : null
     const creditSelect = creditColumn ? `${creditColumn} AS credits_granted` : '0 AS credits_granted'
-    const rows = await ctx.db.all<any>(`SELECT id, ${parentColumn} AS parent_id, currency, amount_cents, ${creditSelect}, stripe_price_id, synced_amount_cents, active FROM ${table} WHERE ${parentColumn}=? ORDER BY currency`, [parentId])
+    const rows = await ctx.db.all<any>(`SELECT id, ${parentColumn} AS parent_id, currency, amount_cents, ${creditSelect}, stripe_price_id, synced_amount_cents, tax_behavior, active FROM ${table} WHERE ${parentColumn}=? ORDER BY currency`, [parentId])
     return rows.map((row) => ({
       id: row.id,
       parentId: row.parent_id,
@@ -353,6 +381,7 @@ async function listCurrencyPrices(ctx: StoreContext, table: string, parentColumn
       creditsGranted: Number(row.credits_granted ?? 0),
       stripePriceId: row.stripe_price_id,
       syncedAmountCents: row.synced_amount_cents == null ? null : Number(row.synced_amount_cents),
+      taxBehavior: row.tax_behavior ?? null,
       active: bit(row.active),
     }))
   
@@ -363,7 +392,7 @@ async function markCurrencyPriceSynced(ctx: StoreContext, table: string, id: str
   
 }
 
-export async function upsertAddon(ctx: StoreContext, input: { id?: string; slug: string; name: string; description?: string | null; creditsPerPeriod: number; currency: string; amountCents: number; interval: string; intervalCount?: number; visibility?: 'public' | 'private'; isActive?: boolean }): Promise<AddonRow> {
+export async function upsertAddon(ctx: StoreContext, input: { id?: string; slug: string; name: string; description?: string | null; creditsPerPeriod: number; currency: string; amountCents: number; interval: string; intervalCount?: number; visibility?: 'public' | 'private'; isActive?: boolean; taxCode?: string | null; taxBehavior?: string | null }): Promise<AddonRow> {
     const intervalCol = quoteIdent(ctx.db, 'interval')
     const existing = await ctx.getAddonBySlug(input.slug)
     const now = ctx.iso()
@@ -380,6 +409,13 @@ export async function upsertAddon(ctx: StoreContext, input: { id?: string; slug:
         `UPDATE payvora_addons SET name=?, description=?, credits_per_period=?, currency=?, amount_cents=?, ${intervalCol}=?, interval_count=?, visibility=?, is_active=?, updated_at=? WHERE id=?`,
         [input.name, input.description === undefined ? existing.description : input.description, input.creditsPerPeriod, input.currency, input.amountCents, input.interval, intervalCount, visibility, input.isActive === undefined ? (existing.isActive ? 1 : 0) : input.isActive ? 1 : 0, now, existing.id],
       )
+    }
+    const saved = (await ctx.getAddonBySlug(input.slug))!
+    if (input.taxCode !== undefined) {
+      await ctx.db.run('UPDATE payvora_addons SET tax_code=?, updated_at=? WHERE id=?', [input.taxCode, ctx.iso(), saved.id])
+    }
+    if (input.taxBehavior !== undefined) {
+      await ctx.db.run('UPDATE payvora_addons SET tax_behavior=?, updated_at=? WHERE id=?', [input.taxBehavior, ctx.iso(), saved.id])
     }
     return (await ctx.getAddonBySlug(input.slug))!
   

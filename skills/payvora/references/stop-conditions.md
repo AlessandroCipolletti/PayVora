@@ -5,7 +5,7 @@ Stop and tell the user when the request needs any of these:
 - A Payvora-hosted account, cloud, or control plane
 - Crypto, stablecoin, or a payer wallet
 - Marketplace Connect payouts
-- Checkout and subscriptions send Stripe Automatic Tax only when `stripe.automaticTax` is true, with `automaticTaxFallback` as the retry. Guest quote tax stays zero. Payvora is not a tax product.
+- Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quote tax stays zero. Payvora is not a tax product.
 - A claim that live Stripe or live MPP was tested. `liveStripeNetwork` is `unsupported`
 - Publishing `payvora`. That is a maintainer action
 - Importing Filevora from Payvora, or adding a Filevora dependency to this package

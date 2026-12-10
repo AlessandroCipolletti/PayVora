@@ -22,8 +22,8 @@ export function createPurchases(host: ModuleHost) {
           quantity: 1,
           metadata: { accountId: account.accountId, kind: 'credit_package', packageId: pack.id },
           idempotencyKey: `offsession-pack:${input.idempotencyKey}`,
-          automaticTax: host.config.stripe.automaticTax === true,
-          automaticTaxFallback: host.config.stripe.automaticTaxFallback === true,
+          automaticTax: host.config.stripe.tax.mode === 'stripe_tax',
+          automaticTaxFallback: host.config.stripe.tax.onCalculationError === 'charge_untaxed',
         })
       } catch {
         paid = { status: 'failed' }

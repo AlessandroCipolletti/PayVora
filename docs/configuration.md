@@ -14,12 +14,18 @@ Pass options to `createPayvora` or use environment variables via `configFromEnv`
 | `PAYVORA_VERIFIED_CHANNELS` | Channels this merchant has verified. Discovery only. |
 | `PAYVORA_CURRENCY` | Default currency, lowercase. Default `usd` |
 | `PAYVORA_LIVE_AUTHORIZED` | Must be `true` before live mode will charge or sync |
+| `PAYVORA_TAX_MODE` | `off` or `stripe_tax`. Default `off` |
+| `PAYVORA_TAX_BEHAVIOR` | `inclusive` or `exclusive`. Required when mode is `stripe_tax` |
+| `PAYVORA_TAX_CODE` | Optional product tax code matching `txcd_` plus digits |
+| `PAYVORA_TAX_ON_ERROR` | `fail` or `charge_untaxed`. Default `fail` |
 | `PAYVORA_RETENTION_AUTO_PRUNE` | `true` or `false`. The worker prunes operational rows only when this is `true` |
 | `PAYVORA_RETENTION_WEBHOOK_INBOX_DAYS` | Handled webhook inbox retention. Default 30 |
 | `PAYVORA_RETENTION_PUBLISHED_OUTBOX_DAYS` | Published outbox retention. Default 30 |
 | `PAYVORA_RETENTION_EXPIRED_CHALLENGES_DAYS` | Expired challenge retention. Default 7 |
 | `PAYVORA_RETENTION_SETTLED_RESERVATIONS_DAYS` | Settled reservation retention. Default 90 |
 | `PAYVORA_RETENTION_BATCH_SIZE` | Rows deleted per batch. Default 1000 |
+
+`stripe.tax.mode` is `off` or `stripe_tax`. `stripe_tax` requires `defaultTaxBehavior` of `inclusive` or `exclusive`. `defaultTaxCode` is optional. `billingAddressCollection` is `auto` or `required` and defaults to `required`. `collectTaxIds` defaults to true. `onCalculationError` is `fail` or `charge_untaxed` and defaults to `fail`. `stripe.automaticTax` and `stripe.automaticTaxFallback` are rejected. `automaticTax: true` means `stripe.tax.mode` of `stripe_tax`. `automaticTaxFallback: true` means `onCalculationError` of `charge_untaxed`. Checkout and off-session invoices use this block. Address collection and tax ID collection on Checkout stay as they are until a later change.
 
 `redactConfig` / `payvora.redactedConfig()` omit secret values. `allowNegativeCreditBalance` defaults to false. `blockDebitWhenInDebt` defaults to true. `retention.autoPruneInWorker` defaults to false. `payvora prune` deletes only handled webhooks, published outbox rows, expired challenges, and settled reservations. Ledger, payment, order, purchase, and audit rows stay.
 

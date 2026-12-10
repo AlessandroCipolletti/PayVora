@@ -184,6 +184,7 @@ export async function updateCustomContract(ctx: StoreContext, id: string, patch:
       checkoutUrl: 'checkout_url',
       hostedInvoiceUrl: 'hosted_invoice_url',
       status: 'status',
+      taxBehavior: 'tax_behavior',
     }
     const sets: string[] = []
     const values: unknown[] = []
@@ -220,6 +221,7 @@ export async function getCustomContract(ctx: StoreContext, id: string): Promise<
       customFields: row.custom_fields_json ? JSON.parse(row.custom_fields_json) : [],
       sendInvoiceEmail: bit(row.send_invoice_email),
       autoConvertToCard: bit(row.auto_convert_to_card),
+      taxBehavior: row.tax_behavior ?? null,
       stripeProductId: row.stripe_product_id,
       stripePriceId: row.stripe_price_id,
       stripeMeteredPriceId: row.stripe_metered_price_id,

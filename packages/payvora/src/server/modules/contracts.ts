@@ -1,3 +1,4 @@
+import { effectiveTaxBehavior, effectiveTaxCode } from '../../config.js'
 import { PayvoraError } from '../../errors.js'
 import type { ModuleHost } from './host.js'
 
@@ -18,6 +19,7 @@ export interface CustomContractInput {
   customFields?: Array<{ name: string; value: string }>
   sendInvoiceEmail?: boolean
   autoConvertToCardOnPay?: boolean
+  taxBehavior?: 'inclusive' | 'exclusive'
   successUrl?: string
   cancelUrl?: string
 }
@@ -31,6 +33,7 @@ export async function createCustomContract(host: ModuleHost, input: CustomContra
   if (!Number.isSafeInteger(input.creditsPerPeriod) || input.creditsPerPeriod <= 0) throw new PayvoraError('INVALID_AMOUNT', { amount: input.creditsPerPeriod })
   if (!Number.isSafeInteger(input.unitAmountMinor) || input.unitAmountMinor <= 0) throw new PayvoraError('INVALID_AMOUNT', { amount: input.unitAmountMinor })
   if (input.interval !== 'day' && input.interval !== 'week' && input.interval !== 'month' && input.interval !== 'year') throw new PayvoraError('INVALID_INPUT', { field: 'interval' })
+  if (input.taxBehavior !== undefined && input.taxBehavior !== 'inclusive' && input.taxBehavior !== 'exclusive') throw new PayvoraError('INVALID_INPUT', { field: 'taxBehavior' })
   const intervalCount = input.intervalCount ?? 1
   if (!Number.isInteger(intervalCount) || intervalCount < 1 || intervalCount > 365) throw new PayvoraError('INVALID_INPUT', { field: 'intervalCount' })
   if (input.collectionMethod !== 'checkout' && input.collectionMethod !== 'send_invoice') throw new PayvoraError('INVALID_INPUT', { field: 'collectionMethod' })
@@ -89,7 +92,8 @@ export async function createCustomContract(host: ModuleHost, input: CustomContra
     visibility: 'private',
     overageMode: input.overageUnitAmountMinor ? 'metered' : 'none',
   })
-  const product = await stripe.ensureProduct({ name: 'Payvora custom contracts', existingId: await store.findCustomProductId(), metadata: { kind: 'custom_contract' } })
+  const behavior = effectiveTaxBehavior(host.config.stripe.tax, input.taxBehavior)
+  const product = await stripe.ensureProduct({ name: 'Payvora custom contracts', existingId: await store.findCustomProductId(), metadata: { kind: 'custom_contract' }, taxCode: effectiveTaxCode(host.config.stripe.tax) })
   const price = await stripe.ensureRecurringPrice({
     productId: product.id,
     unitAmount: input.unitAmountMinor,
@@ -97,6 +101,7 @@ export async function createCustomContract(host: ModuleHost, input: CustomContra
     interval: input.interval,
     intervalCount,
     lookupKey: `contract:${contractId}:${currency}:${input.interval}:${intervalCount}:${input.unitAmountMinor}`,
+    taxBehavior: behavior,
   })
   let meteredPriceId: string | undefined
   if (input.overageUnitAmountMinor) {
@@ -111,6 +116,7 @@ export async function createCustomContract(host: ModuleHost, input: CustomContra
       intervalCount,
       meterId: meter.id,
       lookupKey: `contract:${contractId}:overage:${input.overageUnitAmountMinor}`,
+      taxBehavior: behavior,
     })
     meteredPriceId = metered.id
   }
@@ -145,7 +151,7 @@ export async function createCustomContract(host: ModuleHost, input: CustomContra
       idempotencyKey: `contract:${contractId}`,
     })
     url = session.url
-    await store.updateCustomContract(contractId, { planId: plan.id, stripeProductId: product.id, stripePriceId: price.id, stripeMeteredPriceId: meteredPriceId ?? null, checkoutUrl: url })
+    await store.updateCustomContract(contractId, { planId: plan.id, stripeProductId: product.id, stripePriceId: price.id, stripeMeteredPriceId: meteredPriceId ?? null, checkoutUrl: url, taxBehavior: input.taxBehavior ?? null })
   } else {
     const created = await stripe.createSendInvoiceSubscription({
       customerId,

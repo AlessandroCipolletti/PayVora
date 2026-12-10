@@ -80,8 +80,8 @@ export function createCredits(host: ModuleHost) {
           quantity: packs,
           metadata: { accountId: account.accountId, kind: 'auto_top_up', currency },
           idempotencyKey: `topup:${input.idempotencyKey}`,
-          automaticTax: host.config.stripe.automaticTax === true,
-          automaticTaxFallback: host.config.stripe.automaticTaxFallback === true,
+          automaticTax: host.config.stripe.tax.mode === 'stripe_tax',
+          automaticTaxFallback: host.config.stripe.tax.onCalculationError === 'charge_untaxed',
         })
         if (paid.status !== 'paid') throw new PayvoraError('INSUFFICIENT_CREDITS_RECOVERABLE', { reasonCode: 'TOP_UP_FAILED' })
         await host.mutateCredits({

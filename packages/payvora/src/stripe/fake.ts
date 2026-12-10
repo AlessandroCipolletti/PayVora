@@ -51,10 +51,11 @@ interface FakePrice {
   nickname?: string
   metered?: boolean
   meterId?: string
+  taxBehavior?: 'inclusive' | 'exclusive'
 }
 
 export class FakeStripe implements StripePort {
-  readonly products = new Map<string, { id: string; name: string }>()
+  readonly products = new Map<string, { id: string; name: string; taxCode?: string }>()
   readonly prices = new Map<string, FakePrice>()
   readonly customers = new Map<string, { id: string; accountId: string; email?: string; name?: string }>()
   readonly sessions = new Map<string, FakeSession>()
@@ -95,25 +96,26 @@ export class FakeStripe implements StripePort {
     this.failOnceKeys.add(idempotencyKey)
   }
 
-  async ensureProduct(input: { name: string; existingId?: string | null }): Promise<{ id: string }> {
+  async ensureProduct(input: { name: string; existingId?: string | null; taxCode?: string }): Promise<{ id: string }> {
     if (input.existingId && this.products.has(input.existingId)) {
       const product = this.products.get(input.existingId)!
       product.name = input.name
+      if (input.taxCode) product.taxCode = input.taxCode
       return { id: product.id }
     }
     const id = createId('prod')
-    this.products.set(id, { id, name: input.name })
+    this.products.set(id, { id, name: input.name, ...(input.taxCode ? { taxCode: input.taxCode } : {}) })
     return { id }
   }
 
-  async ensureRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; lookupKey: string }): Promise<CreatedPrice> {
+  async ensureRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; lookupKey: string; taxBehavior?: 'inclusive' | 'exclusive' }): Promise<CreatedPrice> {
     const created = this.ensurePrice({ ...input, interval: input.interval })
     const price = this.prices.get(created.id)
     if (price) price.intervalCount = input.intervalCount ?? 1
     return created
   }
 
-  async ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string }): Promise<CreatedPrice> {
+  async ensureOneTimePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; nickname?: string; taxBehavior?: 'inclusive' | 'exclusive' }): Promise<CreatedPrice> {
     return this.ensurePrice(input)
   }
 
@@ -122,7 +124,7 @@ export class FakeStripe implements StripePort {
     return { id: `mtr_${input.eventName}`, eventName: input.eventName }
   }
 
-  async ensureMeteredRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; meterId: string; lookupKey: string }): Promise<CreatedPrice> {
+  async ensureMeteredRecurringPrice(input: { productId: string; unitAmount: number; currency: string; interval: 'day' | 'week' | 'month' | 'year'; intervalCount?: number; meterId: string; lookupKey: string; taxBehavior?: 'inclusive' | 'exclusive' }): Promise<CreatedPrice> {
     const created = this.ensurePrice({ ...input, interval: input.interval })
     const price = this.prices.get(created.id)
     if (price) {
@@ -245,17 +247,18 @@ export class FakeStripe implements StripePort {
     }
   }
 
-  private ensurePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; interval?: 'day' | 'week' | 'month' | 'year'; nickname?: string }): CreatedPrice {
+  private ensurePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; interval?: 'day' | 'week' | 'month' | 'year'; nickname?: string; taxBehavior?: 'inclusive' | 'exclusive' }): CreatedPrice {
     for (const price of this.prices.values()) {
       if (price.lookupKey !== input.lookupKey || !price.active) continue
-      if (price.unitAmount === input.unitAmount && price.currency === input.currency && price.productId === input.productId) {
+      const behaviorMatches = input.taxBehavior === undefined || price.taxBehavior === input.taxBehavior
+      if (behaviorMatches && price.unitAmount === input.unitAmount && price.currency === input.currency && price.productId === input.productId) {
         return { id: price.id, unitAmount: price.unitAmount }
       }
       price.active = false
       price.lookupKey = `${price.lookupKey}:moved:${price.id}`
     }
     const id = createId('price')
-    this.prices.set(id, { id, productId: input.productId, unitAmount: input.unitAmount, currency: input.currency, interval: input.interval, active: true, lookupKey: input.lookupKey, nickname: input.nickname })
+    this.prices.set(id, { id, productId: input.productId, unitAmount: input.unitAmount, currency: input.currency, interval: input.interval, active: true, lookupKey: input.lookupKey, nickname: input.nickname, ...(input.taxBehavior ? { taxBehavior: input.taxBehavior } : {}) })
     return { id, unitAmount: input.unitAmount }
   }
 

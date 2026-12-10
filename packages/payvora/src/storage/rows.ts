@@ -22,6 +22,7 @@ export interface PlanRow {
   visibility: 'public' | 'private'
   annualCreditReleaseMode: 'upfront' | 'monthly_drip'
   creditsScaleWithSeats: boolean
+  taxCode: string | null
   createdAt: string
   updatedAt: string
 }
@@ -34,6 +35,7 @@ export interface OveragePriceRow {
   unitAmountMinor: number
   stripePriceId: string | null
   syncedAmountMinor: number | null
+  taxBehavior: string | null
   active: boolean
 }
 
@@ -47,6 +49,7 @@ export interface PriceRow {
   listAmountCents: number
   stripePriceId: string | null
   syncedAmountCents: number | null
+  taxBehavior: string | null
   active: boolean
 }
 
@@ -62,6 +65,8 @@ export interface PackageRow {
   stripeProductId: string | null
   stripePriceId: string | null
   syncedAmountCents: number | null
+  taxCode: string | null
+  taxBehavior: string | null
 }
 
 export interface OneTimeRow {
@@ -75,6 +80,8 @@ export interface OneTimeRow {
   stripeProductId: string | null
   stripePriceId: string | null
   syncedAmountCents: number | null
+  taxCode: string | null
+  taxBehavior: string | null
 }
 
 export interface AccountRow {
@@ -167,6 +174,8 @@ export interface AddonRow {
   stripeProductId: string | null
   stripePriceId: string | null
   syncedAmountCents: number | null
+  taxCode: string | null
+  taxBehavior: string | null
   isActive: boolean
   createdAt: string
   updatedAt: string
@@ -283,19 +292,21 @@ export interface CatalogPrice {
   intervalCount: number
   promotionalAmountCents: number
   listAmountCents: number
+  taxBehavior?: string | null
   stripePriceId?: string | null
 }
 
 export interface CatalogOverage {
   mode: 'none' | 'auto_top_up' | 'metered'
   billingThresholdMinor?: number | null
-  prices?: { currency: string; interval: string; unitAmountMinor: number; stripePriceId?: string | null }[]
+  prices?: { currency: string; interval: string; unitAmountMinor: number; taxBehavior?: string | null; stripePriceId?: string | null }[]
 }
 
 export interface CatalogTopUp {
   currency: string
   amountCents: number
   credits: number
+  taxBehavior?: string | null
   stripePriceId?: string | null
 }
 
@@ -328,6 +339,7 @@ export interface CatalogEntryRow {
   discountRules: { codes: string[] } | null
   trialConfig: { trialPeriodDays?: number } | null
   annualCreditReleaseMode: 'upfront' | 'monthly_drip'
+  taxCode: string | null
   configHash: string | null
   createdAt: string
 }
@@ -353,6 +365,7 @@ export interface CurrencyPriceRow {
   creditsGranted: number
   stripePriceId: string | null
   syncedAmountCents: number | null
+  taxBehavior: string | null
   active: boolean
 }
 

@@ -160,3 +160,28 @@ test('empty drafts cannot be published and checkout accepts a cohort catalog ove
   assert.equal(buyer?.credits.available, 150)
   await ctx.payvora.close()
 })
+
+test('a published catalog hash follows the snapshotted tax behavior', async () => {
+  const ctx = await createTestPayvora({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive', defaultTaxCode: 'txcd_10000000' } })
+  const plan = await ctx.payvora.catalog.upsertPlan({
+    slug: 'catalog-tax',
+    name: 'Catalog Tax',
+    creditsPerPeriod: 100,
+    displayOrder: 1,
+    fullMonthlyListAmountCents: 4000,
+    discountedMonthlyAmountCents: 3000,
+    annualDisplayMonthlyAmountCents: 2000,
+    taxCode: 'txcd_20000000',
+  })
+  const exclusive = await ctx.payvora.catalogs.createDraft({ name: 'exclusive' })
+  await ctx.payvora.catalogs.upsertEntry(exclusive.catalog!.id, entry(plan.id, 80, 3000))
+  const first = await ctx.payvora.catalogs.publish(exclusive.catalog!.id)
+  const inclusive = await ctx.payvora.catalogs.createDraft({ name: 'inclusive' })
+  const priced = entry(plan.id, 80, 3000)
+  await ctx.payvora.catalogs.upsertEntry(inclusive.catalog!.id, { ...priced, prices: priced.prices.map((price) => ({ ...price, taxBehavior: 'inclusive' as const })) })
+  const second = await ctx.payvora.catalogs.publish(inclusive.catalog!.id)
+  assert.notEqual(second?.configHash, first?.configHash)
+  const again = await ctx.payvora.catalogs.publish((await ctx.payvora.catalogs.createDraft({ name: 'inclusive copy', fromCatalogId: second!.id })).catalog!.id)
+  assert.equal(again?.configHash, second?.configHash)
+  await ctx.payvora.close()
+})

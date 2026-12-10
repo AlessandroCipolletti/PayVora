@@ -33,7 +33,7 @@ description: Integrate payvora for Stripe plans, credits, Checkout, or agent-pay
 | Hide a plan from the public catalog | `visibility: 'private'` | Set it on the plan or add-on |
 | Negotiated or comped access | `createCustomContract` or `assignManualPlan` | Admin call |
 | Freeze prices for a cohort | `catalogs.createDraft` and `publish` | Publish a catalog |
-| Refund a charge or store a tax ID | `admin.refund`, `orders.requestRefund`, `accounts.addTaxId` | Checkout and subscriptions send Stripe Automatic Tax only when `stripe.automaticTax` is true, with `automaticTaxFallback` as the retry. Guest quote tax stays zero |
+| Refund a charge or store a tax ID | `admin.refund`, `orders.requestRefund`, `accounts.addTaxId` | Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quote tax stays zero |
 | Change, pause, or cancel a subscription | `subscriptions.change`, `pause`, `resume`, `cancel` | On by default for an active subscription |
 | Delete old inbox and outbox rows | `maintenance.prune` | The worker prunes only when `retention.autoPruneInWorker` is true |
 | Live charges | `PAYVORA_LIVE_AUTHORIZED=true` plus live mode | Stays off until that flag is set |
@@ -44,7 +44,7 @@ Stop and tell the user when the request needs any of these:
 - A Payvora-hosted account, cloud, or control plane
 - Crypto, stablecoin, or a payer wallet
 - Marketplace Connect payouts
-- Checkout and subscriptions send Stripe Automatic Tax only when `stripe.automaticTax` is true, with `automaticTaxFallback` as the retry. Guest quote tax stays zero. Payvora is not a tax product
+- Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quote tax stays zero. Payvora is not a tax product
 - A claim that live Stripe or live MPP was tested. `liveStripeNetwork` is `unsupported`
 - Publishing `payvora`. That is a maintainer action
 - Importing Filevora from Payvora, or adding a Filevora dependency to this package
