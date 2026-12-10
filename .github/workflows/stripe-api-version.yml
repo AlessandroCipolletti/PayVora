@@ -1,0 +1,33 @@
+# The npm latest tag is the stable stripe release, not a preview.
+# ApiVersion is the Stripe-Version header that package sends.
+name: stripe-api-version
+
+on:
+  schedule:
+    - cron: "0 10 1 * *"
+  workflow_dispatch:
+
+concurrency:
+  group: stripe-api-version
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Compare the pinned Stripe API version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --experimental-strip-types scripts/stripe-api-version.ts

@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Stripe API version
+
+Once a month, the pinned Stripe API version is compared with the ApiVersion published by the latest stable stripe package. A newer version opens one issue, and the pin stays unchanged.
+
 ### Dependencies
 
 Dependency updates come from Dependabot. Patch and minor updates auto-merge after CI passes, and major updates stay open for review.
