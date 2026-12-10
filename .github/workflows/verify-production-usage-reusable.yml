@@ -1,0 +1,53 @@
+name: verify-production-usage-reusable
+
+on:
+  workflow_call:
+    inputs:
+      event_name:
+        description: schedule or workflow_dispatch
+        required: true
+        type: string
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download the previous scheduled streak
+        if: inputs.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p previous
+          id=$(gh run list --workflow verify-production-usage.yml --event schedule --limit 20 --json databaseId,status --jq '[.[] | select(.status == "completed")][0].databaseId')
+          if [ -n "$id" ] && [ "$id" != "null" ]; then
+            gh run download "$id" --name production-verification-streak --dir previous || true
+          fi
+          found=$(find previous -name verify-streak.json -print -quit || true)
+          if [ -n "$found" ] && [ "$found" != "previous/verify-streak.json" ]; then
+            mv "$found" previous/verify-streak.json
+          fi
+
+      - name: Verify production endpoints
+        run: node --experimental-strip-types scripts/verify-production-usage.ts --event "${{ inputs.event_name }}" --previous previous/verify-streak.json --streak-out verify-streak.json --result-out verify-result.json
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.event_name == 'schedule'
+        with:
+          name: production-verification-streak
+          path: verify-streak.json
+
+      - name: Open a pull request or an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --experimental-strip-types scripts/verify-production-usage.ts --publish verify-result.json --event "${{ inputs.event_name }}"

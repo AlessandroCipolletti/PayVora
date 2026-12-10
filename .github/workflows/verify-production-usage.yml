@@ -1,0 +1,21 @@
+name: verify-production-usage
+
+on:
+  schedule:
+    - cron: "0 8 1 * *"
+  workflow_dispatch:
+
+concurrency:
+  group: verify-production-usage
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    permissions:
+      actions: read
+      contents: write
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/verify-production-usage-reusable.yml
+    with:
+      event_name: ${{ github.event_name }}
