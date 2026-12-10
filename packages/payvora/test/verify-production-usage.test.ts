@@ -136,6 +136,40 @@ test('a scheduled success clears the failure streak and writes only the verifica
   assert.deepEqual(decision.issues, [])
 })
 
+test('a manual failure does not count and does not open an issue', () => {
+  const original = entry()
+  const decision = run({
+    event: 'workflow_dispatch',
+    runDate: '2027-03-01',
+    previous: { projects: { boostrad: { consecutiveFailures: 1 } } },
+    results: [{ project: 'Boostrad', ok: false }],
+    manifest: { productionUsage: [original] },
+  })
+  assert.deepEqual(decision.manifest.productionUsage[0], original)
+  assert.equal(decision.streak.projects.boostrad?.consecutiveFailures, 1)
+  assert.deepEqual(decision.issues, [])
+})
+
+test('the library name decides the check and the version is ignored', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'payvora-library-'))
+  const cases = [
+    { body: { library: 'payvora', version: '9.9.9' }, accepted: true },
+    { body: { library: 'payvora' }, accepted: true },
+    { body: { library: 'other', version: 'payvora' }, accepted: false },
+    { body: { version: 'payvora' }, accepted: false },
+    { body: [], accepted: false },
+  ]
+  for (const item of cases) {
+    const file = join(dir, 'body.json')
+    writeFileSync(file, JSON.stringify(item.body))
+    const result = spawnSync(process.execPath, ['--experimental-strip-types', join(root, 'scripts/verify-production-usage.ts'), '--classify', file], {
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr || result.stdout)
+    assert.equal(result.stdout.trim(), item.accepted ? 'true' : 'false')
+  }
+})
+
 test('an empty productionUsage list opens nothing', () => {
   const decision = run({
     event: 'schedule',

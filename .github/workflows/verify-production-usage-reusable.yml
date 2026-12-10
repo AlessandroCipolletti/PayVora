@@ -29,10 +29,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p previous
-          id=$(gh run list --workflow verify-production-usage.yml --event schedule --limit 20 --json databaseId,status --jq '[.[] | select(.status == "completed")][0].databaseId')
-          if [ -n "$id" ] && [ "$id" != "null" ]; then
-            gh run download "$id" --name production-verification-streak --dir previous || true
-          fi
+          ids=$(gh run list --workflow verify-production-usage.yml --event schedule --limit 20 --json databaseId,status --jq '.[] | select(.status == "completed") | .databaseId')
+          for id in $ids; do
+            rm -rf previous
+            mkdir -p previous
+            if gh run download "$id" --name production-verification-streak --dir previous; then
+              break
+            fi
+          done
           found=$(find previous -name verify-streak.json -print -quit || true)
           if [ -n "$found" ] && [ "$found" != "previous/verify-streak.json" ]; then
             mv "$found" previous/verify-streak.json

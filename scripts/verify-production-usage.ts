@@ -101,6 +101,13 @@ export function decide(input: DecideInput): VerificationDecision {
   return { changed, issues, streak, verified, manifest }
 }
 
+export function acceptsLibrary(body: unknown): boolean {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return false
+  }
+  return (body as { library?: unknown }).library === 'payvora'
+}
+
 async function fetchLibrary(url: string): Promise<boolean> {
   try {
     const response = await fetch(url, {
@@ -111,8 +118,7 @@ async function fetchLibrary(url: string): Promise<boolean> {
     if (!response.ok) {
       return false
     }
-    const body = await response.json() as { library?: unknown }
-    return body.library === 'payvora'
+    return acceptsLibrary(await response.json())
   } catch {
     return false
   }
@@ -199,7 +205,7 @@ function publish(decision: VerificationDecision, event: string): void {
       '',
       'The productionUsage entry was left unchanged.',
     ].join('\n')
-    const listed = gh(['issue', 'list', '--state', 'open', '--limit', '50', '--json', 'number,title'])
+    const listed = gh(['issue', 'list', '--state', 'open', '--limit', '20', '--search', `${title} in:title`, '--json', 'number,title'])
     if (listed.status !== 0) {
       throw new Error(listed.stderr || 'gh issue list failed')
     }
@@ -220,6 +226,11 @@ function publish(decision: VerificationDecision, event: string): void {
 }
 
 async function main(): Promise<void> {
+  const classifyPath = arg('--classify')
+  if (classifyPath) {
+    process.stdout.write(acceptsLibrary(readJson<unknown>(classifyPath)) ? 'true\n' : 'false\n')
+    return
+  }
   const fixturePath = arg('--fixture')
   if (fixturePath) {
     const fixture = readJson<DecideInput>(fixturePath)
