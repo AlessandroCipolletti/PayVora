@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { ERRORS } from '../dist/errors.js'
+import { FEATURES, type FeatureId } from '../dist/features/registry.js'
 import { HTTP_ROUTES, REQUIRED_SCHEMA_VERSION } from '../dist/server/index.js'
 import { repoRoot } from './repo-root.js'
 
@@ -353,13 +354,23 @@ test('production evidence matches the manifest and the code', () => {
       verification: { method: string; lastVerified: string | null }
     }>
     productionVerified: Record<string, { since: string; projects: string[] }>
-    maintenance: { status: string; pinnedStripeApiVersion: string; supportedNode: string }
+    maintenance: { status: string; maintainers: number; pinnedStripeApiVersion: string; supportedNode: string }
+    notes: string
   }
   assert.equal(caps.features.liveStripeNetwork, 'unsupported')
   assert.equal(
     caps.descriptions.liveStripeNetwork,
     'No automated test suite calls Stripe. See `productionUsage` for features running in live mode in production.',
   )
+  assert.match(caps.notes, /No automated test suite calls Stripe/)
+  assert.match(caps.notes, /productionUsage/)
+  assert.equal(verificationAgrees('2026-12-20', null), true)
+  assert.equal(verificationAgrees('2020-01-01', '2024-06-01'), true)
+  assert.equal(verificationAgrees('2026-12-20', '2026-12-20'), true)
+  assert.equal(verificationAgrees('2026-12-21', '2026-12-20'), false)
+  assert.equal(isIsoDate('2024-02-29'), true)
+  assert.equal(isIsoDate('2026-02-29'), false)
+  assert.equal(isIsoDate('2026-13-01'), false)
   assert.equal(['pre-1.0', 'active', 'maintenance'].includes(caps.maintenance.status), true)
 
   const registryIds = registryFeatureIds()
@@ -376,10 +387,8 @@ test('production evidence matches the manifest and the code', () => {
     assert.equal(entry.verification.method, 'endpoint', entry.project)
     assert.equal(['maintainer', 'third_party'].includes(entry.relationship), true, entry.project)
     assert.equal(['off', 'stripe_tax'].includes(entry.taxMode), true, entry.project)
-    if (entry.verification.lastVerified !== null) {
-      assert.equal(isIsoDate(entry.verification.lastVerified), true, entry.verification.lastVerified)
-      assert.equal(entry.since <= entry.verification.lastVerified, true, `${entry.project} since is after lastVerified`)
-    }
+    assert.equal(verificationAgrees(entry.since, entry.verification.lastVerified), true, `${entry.project} since is after lastVerified`)
+    assert.deepEqual(entry.features, closedFeatures(entry.features), entry.project)
     const seen = new Set<string>()
     let previous = -1
     for (const feature of entry.features) {
@@ -389,6 +398,10 @@ test('production evidence matches the manifest and the code', () => {
       assert.equal(index > previous, true, feature)
       seen.add(feature)
       previous = index
+      const any = FEATURES[feature as FeatureId].requires.any
+      if (any.length > 0) {
+        assert.equal(any.some((required) => entry.features.includes(required)), true, feature)
+      }
       const projectId = usageProjectId(entry.project)
       const current = derived[feature]
       if (!current) {
@@ -426,8 +439,26 @@ test('production evidence matches the manifest and the code', () => {
   const checklist = read('docs/agents/production-checklist.md')
   for (const entry of caps.productionUsage) {
     for (const feature of entry.features) {
-      assert.equal(checklist.includes(feature), true, feature)
+      assert.match(checklist, new RegExp(`\\b${feature}\\b`), feature)
     }
+  }
+  const verified = caps.productionUsage.some((entry) => entry.verification.lastVerified !== null)
+  for (const file of ['README.md', 'packages/payvora/README.md']) {
+    const text = read(file)
+    const production = markedRegion(text, 'production-usage')
+    const maintenance = markedRegion(text, 'maintenance')
+    assert.match(production, /extracted from Boostrad/)
+    assert.match(production, /FakeStripe coverage/)
+    assert.match(production, /Running Payvora in production\?/)
+    assert.match(production, /Add your project/)
+    if (!verified) {
+      assert.equal(production.toLowerCase().includes('verified automatically'), false, file)
+    }
+    assert.match(maintenance, new RegExp(caps.maintenance.status.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    assert.match(maintenance, caps.maintenance.maintainers === 1 ? /one maintainer/ : /maintainers/)
+    assert.match(maintenance, /best effort/)
+    assert.match(maintenance, /in production/)
+    assert.match(maintenance, /Updates after 1\.0/)
   }
 
   const missingAdr: string[] = []
@@ -446,6 +477,47 @@ test('production evidence matches the manifest and the code', () => {
   }
   assert.deepEqual(missingAdr, [])
 })
+
+function verificationAgrees(since: string, lastVerified: string | null): boolean {
+  if (!isIsoDate(since)) {
+    return false
+  }
+  if (lastVerified === null) {
+    return true
+  }
+  if (!isIsoDate(lastVerified)) {
+    return false
+  }
+  return since <= lastVerified
+}
+
+function closedFeatures(ids: string[]): string[] {
+  const selected = new Set(ids)
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const id of selected) {
+      const definition = Object.hasOwn(FEATURES, id) ? FEATURES[id as FeatureId] : undefined
+      if (!definition) {
+        continue
+      }
+      for (const required of definition.requires.all) {
+        if (!selected.has(required)) {
+          selected.add(required)
+          grew = true
+        }
+      }
+    }
+  }
+  return registryFeatureIds().filter((id) => selected.has(id))
+}
+
+function markedRegion(text: string, name: string): string {
+  const start = text.indexOf(`<!-- ${name}:start -->`)
+  const end = text.indexOf(`<!-- ${name}:end -->`)
+  assert.equal(start >= 0 && end > start, true, name)
+  return text.slice(start, end)
+}
 
 function isIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {

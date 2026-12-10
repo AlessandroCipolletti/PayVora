@@ -16,4 +16,4 @@ Payvora was extracted from Boostrad's billing code. See [ADR 0002](0002-boostrad
 
 ## Consequences
 
-The capability manifest records `productionUsage`, the derived `productionVerified` view, and `maintenance`. README regions are generated from that manifest. A feature absent from `productionVerified` is information for an integrating agent, not a stop.
+The capability manifest records `productionUsage`, the derived `productionVerified` view, and `maintenance`. Each project id is the project name in lower case. README regions are generated from that manifest. A feature absent from `productionVerified` is information for an integrating agent, not a stop. An entry includes every feature its selected features require.
