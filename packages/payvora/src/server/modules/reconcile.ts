@@ -390,7 +390,13 @@ async function appendTaxChecks(host: ModuleHost, checks: Array<{ id: string; ok:
 async function unspecifiedPrices(host: ModuleHost) {
   const stripe = host.stripe
   if (!stripe) return []
-  const refs = await host.store.listSyncedPriceRefs()
+  const refs = await host.store.listSyncedPriceRefs({
+    catalog: hasFeature(host, 'catalog'),
+    overage: hasFeature(host, 'metered-overage'),
+    topup: hasFeature(host, 'auto-top-up'),
+    addons: hasFeature(host, 'addons'),
+    contracts: hasFeature(host, 'custom-contracts'),
+  })
   const found = []
   for (const ref of refs) {
     try {

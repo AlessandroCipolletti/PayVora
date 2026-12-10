@@ -447,23 +447,34 @@ export async function listAddons(ctx: StoreContext, activeOnly = false): Promise
 
 export type SyncedPriceRef = { stripePriceId: string; kind: 'plan' | 'package' | 'one_time' | 'addon' | 'contract'; parentId: string; field: 'price' | 'metered' }
 
-export async function listSyncedPriceRefs(ctx: StoreContext): Promise<SyncedPriceRef[]> {
+export async function listSyncedPriceRefs(ctx: StoreContext, owners: { catalog?: boolean; overage?: boolean; topup?: boolean; addons?: boolean; contracts?: boolean } = {}): Promise<SyncedPriceRef[]> {
   const refs: SyncedPriceRef[] = []
+  const include = (value: boolean | undefined) => value === true
   const push = (rows: Array<{ stripe_price_id?: string | null; parent_id?: string | null }>, kind: SyncedPriceRef['kind'], field: SyncedPriceRef['field'] = 'price') => {
     for (const row of rows) {
       if (row.stripe_price_id && row.parent_id) refs.push({ stripePriceId: row.stripe_price_id, kind, parentId: row.parent_id, field })
     }
   }
-  push(await ctx.db.all('SELECT stripe_price_id, plan_id AS parent_id FROM payvora_plan_prices WHERE stripe_price_id IS NOT NULL'), 'plan')
-  push(await ctx.db.all('SELECT stripe_price_id, plan_id AS parent_id FROM payvora_plan_overage_prices WHERE stripe_price_id IS NOT NULL'), 'plan')
-  push(await ctx.db.all('SELECT stripe_price_id, plan_id AS parent_id FROM payvora_plan_topup_prices WHERE stripe_price_id IS NOT NULL'), 'plan')
-  push(await ctx.db.all('SELECT stripe_price_id, package_id AS parent_id FROM payvora_credit_package_prices WHERE stripe_price_id IS NOT NULL'), 'package')
-  push(await ctx.db.all('SELECT stripe_price_id, id AS parent_id FROM payvora_credit_packages WHERE stripe_price_id IS NOT NULL'), 'package')
-  push(await ctx.db.all('SELECT stripe_price_id, offer_id AS parent_id FROM payvora_one_time_amounts WHERE stripe_price_id IS NOT NULL'), 'one_time')
-  push(await ctx.db.all('SELECT stripe_price_id, id AS parent_id FROM payvora_one_time_prices WHERE stripe_price_id IS NOT NULL'), 'one_time')
-  push(await ctx.db.all('SELECT stripe_price_id, id AS parent_id FROM payvora_addons WHERE stripe_price_id IS NOT NULL'), 'addon')
-  push(await ctx.db.all('SELECT stripe_price_id, id AS parent_id FROM payvora_custom_contracts WHERE stripe_price_id IS NOT NULL'), 'contract')
-  push(await ctx.db.all('SELECT stripe_metered_price_id AS stripe_price_id, id AS parent_id FROM payvora_custom_contracts WHERE stripe_metered_price_id IS NOT NULL'), 'contract', 'metered')
+  if (include(owners.catalog)) {
+    push(await ctx.db.all('SELECT stripe_price_id, plan_id AS parent_id FROM payvora_plan_prices WHERE stripe_price_id IS NOT NULL'), 'plan')
+    push(await ctx.db.all('SELECT stripe_price_id, package_id AS parent_id FROM payvora_credit_package_prices WHERE stripe_price_id IS NOT NULL'), 'package')
+    push(await ctx.db.all('SELECT stripe_price_id, id AS parent_id FROM payvora_credit_packages WHERE stripe_price_id IS NOT NULL'), 'package')
+    push(await ctx.db.all('SELECT stripe_price_id, offer_id AS parent_id FROM payvora_one_time_amounts WHERE stripe_price_id IS NOT NULL'), 'one_time')
+    push(await ctx.db.all('SELECT stripe_price_id, id AS parent_id FROM payvora_one_time_prices WHERE stripe_price_id IS NOT NULL'), 'one_time')
+  }
+  if (include(owners.overage)) {
+    push(await ctx.db.all('SELECT stripe_price_id, plan_id AS parent_id FROM payvora_plan_overage_prices WHERE stripe_price_id IS NOT NULL'), 'plan')
+  }
+  if (include(owners.topup)) {
+    push(await ctx.db.all('SELECT stripe_price_id, plan_id AS parent_id FROM payvora_plan_topup_prices WHERE stripe_price_id IS NOT NULL'), 'plan')
+  }
+  if (include(owners.addons)) {
+    push(await ctx.db.all('SELECT stripe_price_id, id AS parent_id FROM payvora_addons WHERE stripe_price_id IS NOT NULL'), 'addon')
+  }
+  if (include(owners.contracts)) {
+    push(await ctx.db.all('SELECT stripe_price_id, id AS parent_id FROM payvora_custom_contracts WHERE stripe_price_id IS NOT NULL'), 'contract')
+    push(await ctx.db.all('SELECT stripe_metered_price_id AS stripe_price_id, id AS parent_id FROM payvora_custom_contracts WHERE stripe_metered_price_id IS NOT NULL'), 'contract', 'metered')
+  }
   return refs
 }
 

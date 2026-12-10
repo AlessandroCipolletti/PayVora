@@ -16,7 +16,7 @@ An agent can list, init, inspect, and doctor a feature set without reading the s
 
 ### Feature runtime
 
-Enabled features are the only routes, OpenAPI paths, merchant index sections, and MCP tools that are mounted. A disabled SDK method fails with `FEATURE_NOT_ENABLED`. Webhooks for a feature that is off are stored as ignored and acknowledged. Reconcile and the worker run sweeps only for enabled features. Credit grants, lot rolls, and cross-feature reads are skipped or rejected when that feature is off. A guest order records a purchase only when account-purchases is on. A host with every feature on keeps the same balances and charges.
+Enabled features are the only routes, OpenAPI paths, merchant index sections, and MCP tools that are mounted. A disabled SDK method fails with `FEATURE_NOT_ENABLED`. Webhooks for a feature that is off are stored as ignored and acknowledged. Reconcile and the worker run sweeps only for enabled features. Credit grants, lot rolls, and cross-feature reads are skipped or rejected when that feature is off. A guest order records a purchase only when account-purchases is on. Subscription updates, refunds, disputes, and tax reconcile read add-on, order, and price tables only when that feature is on. A host with every feature on keeps the same balances and charges.
 
 ### Feature selection
 

@@ -64,12 +64,22 @@ async function exercise(payvora: Payvora, feature: FeatureId): Promise<void> {
   if (feature === 'catalog') {
     await payvora.catalog.upsertPlan({ slug: 'free', name: 'Free', creditsPerPeriod: 0, fullMonthlyListAmountCents: 0, discountedMonthlyAmountCents: 0, annualDisplayMonthlyAmountCents: 0 })
     assert.equal((await payvora.catalog.listPlans()).length, 1)
+    await assert.rejects(
+      async () => payvora.admin.refund({ orderId: 'ord_missing' }),
+      (error: PayvoraError) => error.code === 'FEATURE_NOT_ENABLED' && error.message.includes('guest-orders'),
+    )
+    await assert.rejects(
+      async () => payvora.admin.refund({ purchaseId: 'pur_missing' }),
+      (error: PayvoraError) => error.code === 'FEATURE_NOT_ENABLED' && error.message.includes('account-purchases'),
+    )
     return
   }
   if (feature === 'credits') {
     await payvora.accounts.ensure('acct_credits')
     const granted = await payvora.credits.grant({ accountId: 'acct_credits', amount: 5, reason: 'seed', idempotencyKey: 'grant-credits' })
     assert.equal(granted.balanceAfter, 5)
+    const refunded = await payvora.webhooks.handleEvent({ id: 'evt_refund_credits', type: 'charge.refunded', data: { object: { id: 'ch_credits', payment_intent: 'pi_credits', amount: 100, amount_refunded: 100, refunded: true, currency: 'usd' } } })
+    assert.equal(refunded.ignored, undefined)
     return
   }
   if (feature === 'credit-reservations') {
@@ -91,6 +101,12 @@ async function exercise(payvora: Payvora, feature: FeatureId): Promise<void> {
   if (feature === 'subscriptions') {
     await payvora.accounts.ensure('acct_sub')
     assert.ok(await payvora.accounts.updateSettings({ accountId: 'acct_sub' }))
+    const updated = await payvora.webhooks.handleEvent({
+      id: 'evt_sub_updated',
+      type: 'customer.subscription.updated',
+      data: { object: { id: 'sub_runtime', status: 'active', metadata: { accountId: 'acct_sub' }, items: { data: [{ price: { id: 'price_runtime' } }] } } },
+    })
+    assert.equal(updated.ignored, undefined)
     return
   }
   if (feature === 'auto-top-up') {
@@ -128,7 +144,8 @@ async function exercise(payvora: Payvora, feature: FeatureId): Promise<void> {
     }))
     if (feature === 'guest-orders') {
       const quote = await payvora.quotes.create({ serviceId: 'doc' })
-      assert.ok(quote.id)
+      const order = await payvora.orders.create({ quoteId: quote.id, idempotencyKey: 'runtime-order' })
+      assert.ok(order.orderId)
       return
     }
     await assert.rejects(async () => payvora.orders.payMpp({ orderId: 'missing', accessToken: 'token' }), (error: PayvoraError) => error.code !== 'FEATURE_NOT_ENABLED')
@@ -219,6 +236,25 @@ test('enabled features mount their routes and do not query other tables', async 
     } finally {
       await payvora.close()
     }
+  }
+})
+
+test('tax reconcile reads price tables only for enabled features', async () => {
+  const payvora = createPayvora({
+    storage: { databaseUrl: 'sqlite::memory:' },
+    features: ['catalog'],
+    featureEnv: null,
+    autoMigrate: true,
+    stripe: { ...stripe, tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive' } },
+  })
+  try {
+    await payvora.readyPromise()
+    const seen = watchSql(payvora)
+    await payvora.reconcile({ dryRun: true })
+    const foreign = [...seen].filter((table) => !allowedTables(['catalog']).has(table))
+    assert.deepEqual(foreign, [])
+  } finally {
+    await payvora.close()
   }
 })
 

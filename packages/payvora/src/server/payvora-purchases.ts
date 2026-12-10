@@ -191,7 +191,7 @@ export async function checkoutPurchase(host: ModuleHost, purchase: any, priced: 
   if (input.kind === 'subscription' && hasFeature(host, 'metered-overage')) {
     const plan = await (await host.use()).getPlan(priced.targetId)
     if (plan) {
-      overage = await overageLine(await host.use(), account, plan, input.billingInterval ?? 'month', priced.currency)
+      overage = await overageLine(host, await host.use(), account, plan, input.billingInterval ?? 'month', priced.currency)
     }
   }
   const session = await taxedCheckout(host, {

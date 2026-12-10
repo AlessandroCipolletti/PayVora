@@ -45,7 +45,7 @@ export function createAccounts(host: ModuleHost) {
           } catch {
             // Fall back to the plan currency when the subscription cannot be read.
           }
-          const overage = await overageLine(store, fresh, plan, account.billingInterval, currency)
+          const overage = await overageLine(host, store, fresh, plan, account.billingInterval, currency)
           if (overage.meteredPriceId) {
             await stripe.updateSubscription({
               subscriptionId: account.stripeSubscriptionId,

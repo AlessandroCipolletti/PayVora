@@ -1,5 +1,5 @@
 import { PayvoraError } from '../../errors.js'
-import { hasFeature } from '../../features/runtime.js'
+import { hasFeature, requireFeature } from '../../features/runtime.js'
 import type { AccountRow, CreditBucket, CreditLotRow, CreditReservationRow, LedgerRow, PayvoraStore, PlanRow } from '../../storage/store.js'
 import { ledgerResult, nonNegative, positive } from './helpers.js'
 import type { ModuleHost } from './host.js'
@@ -42,6 +42,7 @@ export function createCredits(host: ModuleHost) {
       }))
     },
     tryDebitWithAutoTopUp: async (input: { accountId: string; amount: number; reason: string; idempotencyKey: string }) => {
+      requireFeature(host, 'auto-top-up')
       const store = await host.use()
       return host.withLock(`credits:${input.accountId}`, async () => {
         const existing = await store.getLedger(input.idempotencyKey)

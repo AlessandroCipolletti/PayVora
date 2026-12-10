@@ -656,8 +656,8 @@ export class PayvoraStore {
   async markAddonStripe(id: string, patch: { stripeProductId?: string | null; stripePriceId?: string | null; syncedAmountCents?: number | null }): Promise<void> {
     return markAddonStripe(this.ctx, id, patch)
   }
-  async listSyncedPriceRefs() {
-    return listSyncedPriceRefs(this.ctx)
+  async listSyncedPriceRefs(owners?: { catalog?: boolean; overage?: boolean; topup?: boolean; addons?: boolean; contracts?: boolean }) {
+    return listSyncedPriceRefs(this.ctx, owners)
   }
   async upsertAccountAddon(input: { accountId: string; addonId: string; stripeSubscriptionItemId?: string | null; quantity: number; status: AccountAddonStatus }): Promise<AccountAddonRow> {
     return upsertAccountAddon(this.ctx, input)

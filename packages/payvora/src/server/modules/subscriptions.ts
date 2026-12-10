@@ -83,7 +83,7 @@ export function createSubscriptions(host: ModuleHost) {
         if (credit > 0) couponId = (await stripe.createCoupon({ amountOffCents: credit, currency, duration: 'once' })).id
       }
       let updated
-      const overage = hasFeature(host, 'metered-overage') ? await overageLine(store, account, plan, input.billingInterval, currency) : {}
+      const overage = await overageLine(host, store, account, plan, input.billingInterval, currency)
       try {
         updated = await stripe.updateSubscription({
           subscriptionId: account.stripeSubscriptionId,

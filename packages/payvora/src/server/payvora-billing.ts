@@ -79,6 +79,7 @@ const CONTRACT_ACCOUNT_RESET: Partial<AccountRow> = {
 }
 
 export async function refundOrder(host: ModuleHost, input: { orderId: string; reason?: string; amountMinor?: number; actor?: string; creditClawback?: string }) {
+  requireFeature(host, 'guest-orders')
   const store = await host.use()
   const order = await store.getOrder(input.orderId)
   if (!order) throw new PayvoraError('ORDER_NOT_FOUND')
@@ -114,6 +115,7 @@ export async function refundOrder(host: ModuleHost, input: { orderId: string; re
 }
 
 export async function refundPurchase(host: ModuleHost, input: { purchaseId: string; amountMinor?: number; reason?: string; creditClawback?: string }) {
+  requireFeature(host, 'account-purchases')
   const store = await host.use()
   const purchase = await store.getPurchase(input.purchaseId)
   if (!purchase) throw new PayvoraError('PURCHASE_NOT_FOUND')
@@ -591,7 +593,7 @@ export async function onSubscriptionUpdated(host: ModuleHost, subscription: Reco
   for (const item of subscription.items?.data ?? []) {
     const candidate = item.price?.id as string | undefined
     if (!candidate) continue
-    if (await store.findAddonByStripePriceId(candidate)) continue
+    if (hasFeature(host, 'addons') && await store.findAddonByStripePriceId(candidate)) continue
     priceId = candidate
     break
   }

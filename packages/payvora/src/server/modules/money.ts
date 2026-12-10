@@ -30,7 +30,7 @@ export async function applyChargeRefund(host: ModuleHost, charge: Record<string,
   const full = charge.refunded === true || (Number(charge.amount ?? 0) > 0 && amountRefunded >= Number(charge.amount))
   const log = (paymentIntentId ? await store.findPaymentByProvider(paymentIntentId) : null) ?? (invoiceId ? await store.findPaymentByProvider(invoiceId) : null)
   const purchase = paymentIntentId && hasFeature(host, 'account-purchases') ? await store.findPurchaseByPaymentIntent(paymentIntentId) : null
-  const attempt = paymentIntentId ? await store.findAttemptByPaymentIntent(paymentIntentId) : null
+  const attempt = paymentIntentId && hasFeature(host, 'guest-orders') ? await store.findAttemptByPaymentIntent(paymentIntentId) : null
   const order = attempt ? await store.getOrder(attempt.orderId) : null
   if (!log && !purchase && !order) {
     await store.audit({ accountId: null, action: 'uncorrelated_refund', payload: { paymentIntentId, invoiceId, amountRefunded } })
@@ -76,7 +76,7 @@ export async function applyDispute(host: ModuleHost, event: { id: string; type: 
   const status = typeof object.status === 'string' ? object.status : 'unknown'
   const amount = Number(object.amount ?? 0)
   const store = await host.use()
-  const attempt = paymentIntentId ? await store.findAttemptByPaymentIntent(paymentIntentId) : null
+  const attempt = paymentIntentId && hasFeature(host, 'guest-orders') ? await store.findAttemptByPaymentIntent(paymentIntentId) : null
   const purchase = paymentIntentId && hasFeature(host, 'account-purchases') ? await store.findPurchaseByPaymentIntent(paymentIntentId) : null
   const log = (paymentIntentId ? await store.findPaymentByProvider(paymentIntentId) : null) ?? (invoiceId ? await store.findPaymentByProvider(invoiceId) : null)
   if (!attempt && !purchase && !log) {
