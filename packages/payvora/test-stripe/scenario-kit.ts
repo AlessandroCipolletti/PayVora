@@ -127,6 +127,38 @@ export function assertCharge(ctx: ScenarioContext, payment: { subtotalMinor: num
   ctx.assert.equal(payment.taxStatus, 'not_applicable')
 }
 
+export async function sendInvoiceContract(ctx: ScenarioContext, accountId: string, extra: { intervalCount?: number; fixedEndDate?: string; autoConvertToCardOnPay?: boolean; creditsPerPeriod?: number; unitAmountMinor?: number; interval?: 'day' | 'week' | 'month' | 'year' } = {}) {
+  await ctx.payvora.accounts.ensure(accountId)
+  const created = await ctx.payvora.admin.createCustomContract({
+    accountId,
+    name: 'Contract',
+    creditsPerPeriod: extra.creditsPerPeriod ?? 40,
+    unitAmountMinor: extra.unitAmountMinor ?? 2500,
+    currency: 'usd',
+    interval: extra.interval ?? 'month',
+    intervalCount: extra.intervalCount,
+    fixedEndDate: extra.fixedEndDate,
+    collectionMethod: 'send_invoice',
+    autoConvertToCardOnPay: extra.autoConvertToCardOnPay,
+  })
+  const contract = created.contract as { id: string; stripeInvoiceId: string | null; stripeSubscriptionId: string | null; intervalCount: number } | null
+  if (!contract?.stripeInvoiceId || !contract.stripeSubscriptionId) {
+    throw new Error('Contract invoice was not created')
+  }
+  return { contractId: contract.id, invoiceId: contract.stripeInvoiceId, subscriptionId: contract.stripeSubscriptionId, intervalCount: contract.intervalCount }
+}
+
+export async function registerGuestService(ctx: ScenarioContext, id: string, amountMinor: number, mode: 'sync' | 'async' = 'sync') {
+  await ctx.payvora.registerService({
+    id,
+    version: '1.0',
+    description: 'Document',
+    inputSchema: { type: 'object', additionalProperties: true },
+    pricing: { type: 'fixed', amountMinor, currency: 'usd' },
+    fulfillment: { mode, handler: async () => ({ ok: true }) },
+  })
+}
+
 export async function paidPlan(ctx: ScenarioContext, name: string, monthly: number, yearlyMonthly: number, credits = 0) {
   const plan = await ctx.payvora.catalog.upsertPlan({
     slug: ctx.ids.slug(name),

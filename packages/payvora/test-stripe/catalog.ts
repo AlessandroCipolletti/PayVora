@@ -38,7 +38,26 @@ import { offSessionOneTime } from './scenarios/off-session-one-time.js'
 import { offSessionPack } from './scenarios/off-session-pack.js'
 import { refundClawback } from './scenarios/refund-clawback.js'
 import { saveOffer } from './scenarios/save-offer.js'
+import { cardTrial } from './scenarios/card-trial.js'
+import { contractBankTransfer } from './scenarios/contract-bank-transfer.js'
+import { contractCardSwitchesCollection } from './scenarios/contract-card-switches-collection.js'
+import { contractIntervalAndEnd } from './scenarios/contract-interval-and-end.js'
+import { contractReplacesSubscription } from './scenarios/contract-replaces-subscription.js'
+import { guestBuyerHttp } from './scenarios/guest-buyer-http.js'
+import { guestFulfillment } from './scenarios/guest-fulfillment.js'
+import { guestQuoteOrder } from './scenarios/guest-quote-order.js'
+import { guestStaleCheckout } from './scenarios/guest-stale-checkout.js'
+import { invoiceChargeId } from './scenarios/invoice-charge-id.js'
+import { manualPlanExpiry } from './scenarios/manual-plan-expiry.js'
+import { mcpCheckoutUrl } from './scenarios/mcp-checkout-url.js'
+import { mpp } from './scenarios/mpp.js'
+import { nativeTrial } from './scenarios/native-trial.js'
 import { seats } from './scenarios/seats.js'
+import { sptCharges } from './scenarios/spt-charges.js'
+import { sptSafety } from './scenarios/spt-safety.js'
+import { trialFailures } from './scenarios/trial-failures.js'
+import { trialRefusals } from './scenarios/trial-refusals.js'
+import { vouchersWithPurchase } from './scenarios/vouchers-with-purchase.js'
 import { subscribersStayOnEntry } from './scenarios/subscribers-stay-on-entry.js'
 import { subscriptionCreate } from './scenarios/subscription-create.js'
 import { subscriptionDowngrade } from './scenarios/subscription-downgrade.js'
@@ -96,4 +115,23 @@ export const scenarios = [
   discountRestrictions,
   addons,
   seats,
+  contractBankTransfer,
+  invoiceChargeId,
+  contractCardSwitchesCollection,
+  contractIntervalAndEnd,
+  contractReplacesSubscription,
+  manualPlanExpiry,
+  nativeTrial,
+  cardTrial,
+  trialRefusals,
+  trialFailures,
+  guestQuoteOrder,
+  guestStaleCheckout,
+  guestFulfillment,
+  guestBuyerHttp,
+  sptCharges,
+  sptSafety,
+  mpp,
+  mcpCheckoutUrl,
+  vouchersWithPurchase,
 ]

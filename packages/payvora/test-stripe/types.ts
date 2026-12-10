@@ -80,7 +80,15 @@ export interface ScenarioActions {
   priceActive(priceId: string): Promise<boolean>
   closeDispute(paymentIntentId: string, status: 'won' | 'lost', evidence: string, amount: number): Promise<void>
   checkoutFields(sessionId: string): Promise<CheckoutFieldSnapshot>
-  confirmSetup(setupIntentId: string): Promise<void>
+  confirmSetup(setupIntentId: string, card?: { funding?: 'credit' | 'prepaid' | 'insufficient' | 'hard'; fingerprint?: string }): Promise<void>
+  payContract(invoiceId: string, kind: 'card' | 'bank_transfer'): Promise<void>
+  failSetup(setupIntentId: string): Promise<void>
+  noteSetupSucceeded(setupIntentId: string): Promise<void>
+  trialWillEnd(subscriptionId: string): Promise<void>
+  finishNativeTrial(subscriptionId: string): Promise<void>
+  armTrialCharges(steps: Array<'paid' | 'soft' | 'hard'>): Promise<void>
+  issueGrantedToken(input: { amountCap: number; currency: string; expiresAt?: string }): Promise<string>
+  mcpCheckoutUrl(databaseUrl: string, features: string, serviceId: string): Promise<string>
   armAuthentication(subscriptionId: string, on: boolean): Promise<void>
   armRenewalDecline(subscriptionId: string): Promise<void>
   recoverPastDue(customerId: string, subscriptionId: string): Promise<void>
@@ -121,6 +129,8 @@ export interface Scenario {
   tax?: { mode: 'off' | 'stripe_tax'; defaultTaxBehavior?: 'inclusive' | 'exclusive'; defaultTaxCode?: string }
   creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full'
   allowNegativeCreditBalance?: boolean
+  skipReason?: string
+  trialCardPolicy?: boolean
   run(ctx: ScenarioContext): Promise<void>
 }
 

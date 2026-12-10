@@ -461,9 +461,26 @@ export async function activateSendInvoiceContract(host: ModuleHost, invoice: Rec
     })
   }))
   await host.cancelReplacedSubscription(previousSubscriptionId, subscription.id)
-  if (subscription.metadata.autoConvert === '1' && invoice.payment_method_type === 'card' && invoice.payment_method) {
-    await host.requireStripe().chargeSubscriptionAutomatically({ subscriptionId: subscription.id, paymentMethodId: String(invoice.payment_method) })
+  const card = await cardPaymentForContract(host, invoice)
+  if (subscription.metadata.autoConvert === '1' && card) {
+    await host.requireStripe().chargeSubscriptionAutomatically({ subscriptionId: subscription.id, paymentMethodId: card.id })
   }
+}
+
+async function cardPaymentForContract(host: ModuleHost, invoice: Record<string, any>): Promise<{ id: string } | null> {
+  const webhookType = typeof invoice.payment_method_type === 'string' ? invoice.payment_method_type : ''
+  const webhookMethod = typeof invoice.payment_method === 'string' ? invoice.payment_method : ''
+  if (webhookType === 'card' && webhookMethod) {
+    return { id: webhookMethod }
+  }
+  if (webhookType && webhookType !== 'card') {
+    return null
+  }
+  const loaded = await host.requireStripe().retrieveInvoice(String(invoice.id))
+  if (loaded.paymentMethodType === 'card' && loaded.paymentMethodId) {
+    return { id: loaded.paymentMethodId }
+  }
+  return null
 }
 
 export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, any>): Promise<void> {

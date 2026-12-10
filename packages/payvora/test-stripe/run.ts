@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PayvoraError } from '../dist/errors.js'
 import { createPayvora, type Payvora } from '../dist/server/index.js'
 import { FakeStripe } from '../dist/stripe/fake.js'
 import { RealStripe } from '../dist/stripe/real.js'
@@ -74,6 +75,9 @@ export async function runSuite(flags: SuiteFlags, secretKey: string): Promise<nu
 }
 
 async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: SuiteFlags, secretKey: string, runId: string, server: LocalServer, probes: ProbeResult[], seenEvents: Set<string>, cliSecret?: string): Promise<ReportEntry> {
+  if (scenario.skipReason) {
+    return entry(scenario, backend, 'skipped', scenario.skipReason, 0, [])
+  }
   const missing = backend === 'stripe' ? scenario.requires.filter((name) => probes.find((probe) => probe.name === name)?.ok === false) : []
   if (missing.length > 0) {
     const reason = missing.map((name) => probes.find((probe) => probe.name === name)?.reason ?? name).join('; ')
@@ -119,6 +123,7 @@ async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: Suite
       },
       ...(scenario.creditClawback ? { creditClawback: scenario.creditClawback } : {}),
       ...(scenario.allowNegativeCreditBalance ? { allowNegativeCreditBalance: true } : {}),
+      ...(scenario.trialCardPolicy ? { beforeStartTrial: trialCardPolicy() } : {}),
     }, { stripe })
     await payvora.migrate()
     server.setHandler({
@@ -398,5 +403,20 @@ function entry(scenario: Scenario, backend: ScenarioBackend, status: ReportEntry
     realStripeMethods: scenario.realStripeMethods,
     revalidates: scenario.revalidates,
     requestIds,
+  }
+}
+
+function trialCardPolicy() {
+  const seen = new Set<string>()
+  return async (input: { cardFunding: string | null; cardFingerprint: string | null }) => {
+    if (input.cardFunding === 'prepaid') {
+      throw new PayvoraError('TRIAL_NOT_ALLOWED')
+    }
+    if (input.cardFingerprint && seen.has(input.cardFingerprint)) {
+      throw new PayvoraError('TRIAL_NOT_ALLOWED')
+    }
+    if (input.cardFingerprint) {
+      seen.add(input.cardFingerprint)
+    }
   }
 }

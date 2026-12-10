@@ -715,7 +715,9 @@ export class RealStripe implements StripePort {
   }
 
   async retrieveInvoice(invoiceId: string): Promise<StripeInvoice> {
-    return mapInvoice(await this.request('GET', `/invoices/${invoiceId}`))
+    const query = new URLSearchParams()
+    query.append('expand[]', 'payments.data.payment.payment_intent')
+    return mapInvoice(await this.request('GET', `/invoices/${invoiceId}?${query.toString()}`))
   }
 
   async listTaxIds(customerId: string): Promise<StripeTaxId[]> {
@@ -740,7 +742,6 @@ export class RealStripe implements StripePort {
       metadata: input.metadata,
       payment_method_options: { card: { request_three_d_secure: input.requestThreeDSecure ?? 'automatic' } },
     }
-    if (input.mandateOptions) body.mandate_data = input.mandateOptions
     return mapSetupIntent(await this.request('POST', '/setup_intents', body))
   }
 
@@ -862,6 +863,60 @@ function mapSetupIntent(intent: Record<string, any>) {
   }
 }
 
+function chargeIdFromInvoice(invoice: Record<string, any>): string | null {
+  if (typeof invoice.charge === 'string' && invoice.charge) {
+    return invoice.charge
+  }
+  if (invoice.charge && typeof invoice.charge === 'object' && invoice.charge.id) {
+    return String(invoice.charge.id)
+  }
+  for (const row of invoice.payments?.data ?? []) {
+    const payment = row?.payment
+    if (!payment || typeof payment !== 'object') {
+      continue
+    }
+    if (typeof payment.charge === 'string' && payment.charge) {
+      return payment.charge
+    }
+    if (payment.charge && typeof payment.charge === 'object' && payment.charge.id) {
+      return String(payment.charge.id)
+    }
+    const intent = payment.payment_intent
+    if (!intent || typeof intent !== 'object') {
+      continue
+    }
+    if (typeof intent.latest_charge === 'string' && intent.latest_charge) {
+      return intent.latest_charge
+    }
+    if (intent.latest_charge && typeof intent.latest_charge === 'object' && intent.latest_charge.id) {
+      return String(intent.latest_charge.id)
+    }
+  }
+  return null
+}
+
+function paymentMethodFromInvoice(invoice: Record<string, any>): { id: string; type: string } | null {
+  for (const row of invoice.payments?.data ?? []) {
+    const payment = row?.payment
+    if (!payment || typeof payment !== 'object') {
+      continue
+    }
+    const intent = payment.payment_intent
+    if (!intent || typeof intent !== 'object') {
+      continue
+    }
+    const method = intent.payment_method
+    const id = typeof method === 'string' ? method : method?.id
+    const type = typeof method === 'object' && method?.type ? String(method.type) : ''
+    const types = Array.isArray(intent.payment_method_types) ? intent.payment_method_types.map(String) : []
+    const resolved = type || (types.length === 1 ? types[0] ?? '' : '')
+    if (id && resolved) {
+      return { id: String(id), type: resolved }
+    }
+  }
+  return null
+}
+
 function mapInvoice(invoice: Record<string, any>): StripeInvoice {
   const start = invoice.period_start ? new Date(Number(invoice.period_start) * 1000).toISOString() : null
   const end = invoice.period_end ? new Date(Number(invoice.period_end) * 1000).toISOString() : null
@@ -876,7 +931,9 @@ function mapInvoice(invoice: Record<string, any>): StripeInvoice {
     periodStart: start,
     periodEnd: end,
     paymentIntentId: paymentIntentFromInvoice(invoice)?.id || null,
-    chargeId: typeof invoice.charge === 'string' ? invoice.charge : invoice.charge?.id ?? null,
+    chargeId: chargeIdFromInvoice(invoice),
+    paymentMethodId: paymentMethodFromInvoice(invoice)?.id ?? null,
+    paymentMethodType: paymentMethodFromInvoice(invoice)?.type ?? null,
     subtotal: Number(invoice.subtotal ?? 0),
     discount: sumAmountList(invoice.total_discount_amounts),
     tax: sumAmountList(invoice.total_taxes),
@@ -911,6 +968,8 @@ function mapSubscription(subscription: Record<string, any>, fallbackCustomer: st
     items: subscription.items ?? { data: [] },
     pause_collection: mapPauseCollection(subscription.pause_collection),
     default_payment_method: mapPaymentMethodId(subscription.default_payment_method),
+    collection_method: typeof subscription.collection_method === 'string' ? subscription.collection_method : undefined,
+    cancel_at: typeof subscription.cancel_at === 'number' ? subscription.cancel_at : null,
     automaticTax: subscription.automatic_tax?.enabled === true,
   }
 }

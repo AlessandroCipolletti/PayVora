@@ -87,6 +87,7 @@ test('send invoice contracts activate, flip a card, and reject too many custom f
   assert.equal(account?.credits.available, 800)
   assert.equal(stripe.subscriptions.get(contract.stripeSubscriptionId)?.collection_method, 'charge_automatically')
   assert.equal(stripe.subscriptions.get(contract.stripeSubscriptionId)?.default_payment_method, 'pm_saved')
+  assert.equal((await stripe.retrieveInvoice(contract.stripeInvoiceId)).chargeId, `ch_${contract.stripeInvoiceId}`)
   const seen: string[] = []
   payvora.events.on('contract.invoice_created', (event) => {
     seen.push(event.type)
@@ -123,6 +124,32 @@ test('send invoice contracts activate, flip a card, and reject too many custom f
     (error: PayvoraError) => error.code === 'INVALID_INPUT',
   )
   assert.equal(seen.length, 1)
+})
+
+test('funding the cash balance pays the open contract invoice without switching collection', async () => {
+  const { payvora, stripe } = await createTestPayvora()
+  const created = await payvora.admin.createCustomContract({
+    accountId: 'ws_fund',
+    name: 'Fund',
+    creditsPerPeriod: 40,
+    unitAmountMinor: 2500,
+    currency: 'usd',
+    interval: 'month',
+    collectionMethod: 'send_invoice',
+    autoConvertToCardOnPay: true,
+  })
+  const contract = created.contract as { stripeSubscriptionId: string; stripeInvoiceId: string }
+  const customerId = (await payvora.accounts.get('ws_fund'))?.stripeCustomerId
+  if (!customerId) {
+    throw new Error('Contract customer was not created')
+  }
+  await assert.rejects(async () => {
+    stripe.fundCashBalance(customerId, 50, 'usd')
+  }, (error: PayvoraError) => error.code === 'STRIPE_ERROR')
+  await payvora.webhooks.handleEvent(stripe.fundOpenContractInvoice(contract.stripeInvoiceId))
+  assert.equal((await stripe.retrieveInvoice(contract.stripeInvoiceId)).status, 'paid')
+  assert.equal(stripe.subscriptions.get(contract.stripeSubscriptionId)?.collection_method, 'send_invoice')
+  assert.equal((await payvora.accounts.get('ws_fund'))?.credits.available, 40)
 })
 
 test('bank transfer payment does not switch the subscription to a card', async () => {
@@ -341,6 +368,51 @@ test('the reconcile dry run reports due manual plans and apply expires them', as
   const applied = await payvora.reconcile({ dryRun: false })
   assert.deepEqual(applied.expiredManualPlans, ['ws_reconcile_manual'])
   assert.equal((await payvora.accounts.get('ws_reconcile_manual'))?.manualPlanLabel, null)
+})
+
+test('a card-paid contract converts when the webhook omits the payment method', async () => {
+  const { payvora, stripe } = await createTestPayvora()
+  const created = await payvora.admin.createCustomContract({
+    accountId: 'ws_card_lookup',
+    name: 'Card lookup',
+    creditsPerPeriod: 20,
+    unitAmountMinor: 800,
+    currency: 'usd',
+    interval: 'month',
+    collectionMethod: 'send_invoice',
+    autoConvertToCardOnPay: true,
+  })
+  const contract = created.contract as { stripeSubscriptionId: string; stripeInvoiceId: string }
+  const event = stripe.payContractInvoice(contract.stripeInvoiceId, { type: 'card', paymentMethodId: 'pm_saved' })
+  delete event.data.object.payment_method_type
+  delete event.data.object.payment_method
+  await payvora.webhooks.handleEvent(event)
+  assert.equal(stripe.subscriptions.get(contract.stripeSubscriptionId)?.collection_method, 'charge_automatically')
+  assert.equal(stripe.subscriptions.get(contract.stripeSubscriptionId)?.default_payment_method, 'pm_saved')
+})
+
+test('a paid invoice charge id is read from the expanded payment intent', async () => {
+  const stripe = new RealStripe({
+    secretKey: 'sk_test_mock',
+    fetchImpl: (async (url: string | URL | Request) => {
+      const target = String(url)
+      if (target.includes('/invoices/in_charge')) {
+        return new Response(JSON.stringify({
+          id: 'in_charge',
+          status: 'paid',
+          amount_paid: 2500,
+          currency: 'usd',
+          payments: { data: [{ payment: { payment_intent: { id: 'pi_charge', latest_charge: 'ch_expanded', payment_method: 'pm_card', payment_method_types: ['card'] } } }] },
+        }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ id: 'missing' }), { status: 404 })
+    }) as typeof fetch,
+  })
+  const invoice = await stripe.retrieveInvoice('in_charge')
+  assert.equal(invoice.chargeId, 'ch_expanded')
+  assert.equal(invoice.paymentIntentId, 'pi_charge')
+  assert.equal(invoice.paymentMethodId, 'pm_card')
+  assert.equal(invoice.paymentMethodType, 'card')
 })
 
 test('real stripe sends the send-invoice subscription, custom fields, cancel date, and invoice email', async () => {

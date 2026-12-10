@@ -252,8 +252,8 @@ export class FakeStripe implements StripePort {
       automaticTax: Boolean(input.automaticTax) && !untaxedCode,
       items: {
         data: [
-          { price: { id: price.id, unit_amount: price.unitAmount, currency: price.currency, recurring: { interval: price.interval ?? 'month' } } },
-          ...(metered ? [{ price: { id: metered.id, unit_amount: metered.unitAmount, currency: metered.currency, recurring: { interval: metered.interval ?? 'month' } } }] : []),
+          { price: { id: price.id, unit_amount: price.unitAmount, currency: price.currency, recurring: { interval: price.interval ?? 'month', interval_count: price.intervalCount ?? 1 } } },
+          ...(metered ? [{ price: { id: metered.id, unit_amount: metered.unitAmount, currency: metered.currency, recurring: { interval: metered.interval ?? 'month', interval_count: metered.intervalCount ?? 1 } } }] : []),
         ],
       },
     })
@@ -272,6 +272,34 @@ export class FakeStripe implements StripePort {
     })
     this.contractInvoices.set(invoiceId, { subscriptionId: id, customFields: input.customFields ?? [], sent: Boolean(input.sendInvoiceEmail) })
     return { subscriptionId: id, invoiceId, hostedInvoiceUrl, untaxedCode }
+  }
+
+  fundCashBalance(customerId: string, amount: number, currency: string): StripeEvent {
+    const invoice = [...this.invoiceRecords.values()].find((item) => item.customerId === customerId && item.status === 'open' && this.contractInvoices.has(item.id))
+    if (!invoice) {
+      throw new PayvoraError('STRIPE_ERROR', { customerId }, 'No open contract invoice')
+    }
+    const open = this.contractInvoices.get(invoice.id)
+    const subscription = open ? this.subscriptions.get(open.subscriptionId) : undefined
+    const price = subscription?.items.data[0]?.price
+    if (!price || price.unit_amount !== amount || price.currency !== currency) {
+      throw new PayvoraError('STRIPE_ERROR', { customerId, amount, currency }, 'Cash balance amount does not match the open invoice')
+    }
+    return this.payContractInvoice(invoice.id, { type: 'bank_transfer' })
+  }
+
+  fundOpenContractInvoice(invoiceId: string): StripeEvent {
+    const invoice = this.invoiceRecords.get(invoiceId)
+    const open = this.contractInvoices.get(invoiceId)
+    if (!invoice?.customerId || !open || invoice.status !== 'open') {
+      throw new PayvoraError('STRIPE_ERROR', { invoiceId }, 'Invoice not found')
+    }
+    const subscription = this.subscriptions.get(open.subscriptionId)
+    const price = subscription?.items.data[0]?.price
+    if (!price?.unit_amount || !price.currency) {
+      throw new PayvoraError('STRIPE_ERROR', { invoiceId }, 'Invoice has no amount')
+    }
+    return this.fundCashBalance(invoice.customerId, price.unit_amount, price.currency)
   }
 
   async chargeSubscriptionAutomatically(input: { subscriptionId: string; paymentMethodId: string }): Promise<void> {
@@ -299,6 +327,12 @@ export class FakeStripe implements StripePort {
       invoice.total = rated.total
       invoice.automaticTaxEnabled = subscription?.automaticTax === true
       invoice.automaticTaxDisabledReason = null
+      if (payment.type === 'card') {
+        invoice.chargeId = `ch_${invoiceId}`
+        invoice.paymentIntentId = `pi_${invoiceId}`
+        invoice.paymentMethodId = payment.paymentMethodId ?? 'pm_card'
+        invoice.paymentMethodType = 'card'
+      }
     }
     return {
       id: createId('evt'),

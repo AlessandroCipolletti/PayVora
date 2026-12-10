@@ -12,7 +12,7 @@ export interface StripeSubscription {
   cancel_at_period_end: boolean
   current_period_end: number
   metadata: Record<string, string>
-  items: { data: Array<{ id?: string; quantity?: number; price: { id: string; unit_amount: number; currency?: string; recurring?: { interval: string } }; current_period_end?: number }> }
+  items: { data: Array<{ id?: string; quantity?: number; price: { id: string; unit_amount: number; currency?: string; recurring?: { interval: string; interval_count?: number } }; current_period_end?: number }> }
   pause_collection?: { behavior: 'void'; resumes_at: number } | null
   billingThresholdMinor?: number | null
   collection_method?: string
@@ -56,6 +56,8 @@ export interface StripeInvoice {
   periodEnd: string | null
   paymentIntentId: string | null
   chargeId: string | null
+  paymentMethodId?: string | null
+  paymentMethodType?: string | null
   subtotal?: number
   discount?: number
   tax?: number

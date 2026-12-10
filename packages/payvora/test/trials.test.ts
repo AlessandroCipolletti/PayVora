@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PayvoraError } from '../dist/errors.js'
 import { createPayvoraHandler } from '../dist/http/index.js'
+import { FakeStripe } from '../dist/stripe/fake.js'
 import { RealStripe } from '../dist/stripe/real.js'
 import { createTestPayvora } from '../dist/testing/index.js'
 
@@ -197,7 +198,7 @@ test('trial HTTP routes and the real stripe trial requests', async () => {
       return new Response(JSON.stringify({ id: 'cs_1', url: 'https://checkout.stripe.test/cs_1' }), { status: 200 })
     }) as typeof fetch,
   })
-  await stripe.createSetupIntent({ customerId: 'cus_1', metadata: { accountId: 'ws' }, requestThreeDSecure: 'challenge' })
+  await stripe.createSetupIntent({ customerId: 'cus_1', metadata: { accountId: 'ws' }, requestThreeDSecure: 'challenge', mandateOptions: { customer_acceptance: { type: 'online' } } })
   await stripe.createSubscriptionOffSession({ customerId: 'cus_1', priceId: 'price_1', paymentMethodId: 'pm_1', metadata: { payvora_trial_id: 'trl_1' }, offSession: true, idempotencyKey: 'trial-1' })
   await stripe.createCheckoutSession({ mode: 'subscription', customerId: 'cus_1', priceId: 'price_1', successUrl: urls.successUrl, cancelUrl: urls.cancelUrl, metadata: {}, trialPeriodDays: 14, idempotencyKey: 'trial-checkout' })
   const bodyText = decodeURIComponent(calls.join('\n'))
@@ -206,6 +207,10 @@ test('trial HTTP routes and the real stripe trial requests', async () => {
   assert.match(bodyText, /payment_behavior=error_if_incomplete/)
   assert.match(bodyText, /off_session=true/)
   assert.match(bodyText, /trial_period_days\]=14/)
+  assert.equal(bodyText.includes('mandate_data'), false)
+  assert.equal(bodyText.includes('confirm=true'), false)
+  const unconfirmed = await new FakeStripe().createSetupIntent({ customerId: 'cus_fake', metadata: { accountId: 'ws' }, mandateOptions: { customer_acceptance: { type: 'online' } } })
+  assert.equal(unconfirmed.status, 'requires_payment_method')
 })
 
 test('failed charge resets trialing account, replacePaymentMethod checks customer ownership, and auto-charge applies discount code', async () => {

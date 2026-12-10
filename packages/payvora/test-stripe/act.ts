@@ -1,9 +1,13 @@
+import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { signStripeHeader } from '../dist/stripe/webhook.js'
 import { STRIPE_API_VERSION } from '../dist/stripe/version.js'
 import type { Payvora } from '../dist/server/index.js'
 import type { FakeStripe } from '../dist/stripe/fake.js'
 import { cards } from './cards.js'
-import { stripeCall } from './safety.js'
+import { redact, stripeCall } from './safety.js'
 import type { CheckoutFieldSnapshot, PortalFieldSnapshot, PostedWebhook, ScenarioActions } from './types.js'
 
 export function createActions(input: {
@@ -98,11 +102,13 @@ export function createActions(input: {
         card: { token: 'tok_visa' },
       }, `${input.runId}:pm:${sessionId}`)
       await stripeJson(input, 'POST', `/v1/payment_methods/${method.id}/attach`, { customer }, `${input.runId}:attach:${sessionId}`)
+      const trialDays = trialDaysFor(input.checkoutBodies(), metadata)
       const subscription = await stripeJson(input, 'POST', '/v1/subscriptions', {
         customer,
         items: [{ price }],
         default_payment_method: method.id,
         metadata,
+        ...(trialDays ? { trial_period_days: trialDays } : {}),
       }, `${input.runId}:sub:${sessionId}`)
       const posted = await postWebhook({
         id: `evt_${sessionId}_completed`,
@@ -284,14 +290,171 @@ export function createActions(input: {
         currency: typeof session.currency === 'string' ? session.currency : null,
       }
     },
-    async confirmSetup(setupIntentId) {
+    async confirmSetup(setupIntentId, card) {
       if (input.fake) {
-        input.fake.confirmSetupIntent(setupIntentId, { fingerprint: `fp_${setupIntentId}`, funding: 'credit' })
+        input.fake.confirmSetupIntent(setupIntentId, {
+          fingerprint: card?.fingerprint ?? `fp_${setupIntentId}`,
+          funding: card?.funding === 'prepaid' ? 'prepaid' : 'credit',
+        })
         return
       }
       await stripeJson(input, 'POST', `/v1/setup_intents/${setupIntentId}/confirm`, {
-        payment_method: 'pm_card_visa',
+        payment_method: await setupPaymentMethod(input, setupIntentId, card?.funding ?? 'credit'),
       }, `${input.runId}:confirm:${setupIntentId}`)
+    },
+    async payContract(invoiceId, kind) {
+      if (input.fake) {
+        const event = kind === 'bank_transfer'
+          ? input.fake.fundOpenContractInvoice(invoiceId)
+          : input.fake.payContractInvoice(invoiceId, { type: 'card', paymentMethodId: 'pm_card_visa' })
+        const posted = await postWebhook({ ...event, api_version: STRIPE_API_VERSION })
+        if (posted.status >= 400) {
+          throw new Error(posted.text || `Contract webhook failed (${posted.status})`)
+        }
+        return
+      }
+      const invoice = await stripeJson(input, 'GET', `/v1/invoices/${invoiceId}`)
+      const customer = stringField(invoice.customer)
+      if (!customer) {
+        throw new Error('Contract invoice has no customer')
+      }
+      if (kind === 'bank_transfer') {
+        const amount = Number(invoice.amount_remaining ?? invoice.amount_due ?? invoice.total ?? 0)
+        await stripeJson(input, 'POST', `/v1/invoices/${invoiceId}`, {
+          payment_settings: {
+            payment_method_types: ['customer_balance'],
+            payment_method_options: { customer_balance: { funding_type: 'bank_transfer', bank_transfer: { type: 'us_bank_transfer' } } },
+          },
+        }, `${input.runId}:balance:${invoiceId}`)
+        await stripeJson(input, 'POST', `/v1/test_helpers/customers/${customer}/fund_cash_balance`, {
+          amount,
+          currency: invoice.currency,
+        }, `${input.runId}:fund:${invoiceId}`)
+        await input.deliverPendingEvents()
+        const paid = await stripeJson(input, 'GET', `/v1/invoices/${invoiceId}`)
+        if (paid.status !== 'paid') {
+          throw new Error('Funding the cash balance did not pay the contract invoice')
+        }
+        return
+      }
+      const method = await stripeJson(input, 'POST', '/v1/payment_methods', {
+        type: 'card',
+        card: { token: 'tok_visa' },
+      }, `${input.runId}:contract-pm:${invoiceId}`)
+      await stripeJson(input, 'POST', `/v1/payment_methods/${method.id}/attach`, { customer }, `${input.runId}:contract-attach:${invoiceId}`)
+      await stripeJson(input, 'POST', `/v1/invoices/${invoiceId}/pay`, { payment_method: method.id }, `${input.runId}:contract-pay:${invoiceId}`)
+      await input.deliverPendingEvents()
+    },
+    async failSetup(setupIntentId) {
+      if (input.fake) {
+        const event = input.fake.failSetupIntent(setupIntentId, { declineCode: 'card_declined', fingerprint: `fp_${setupIntentId}` })
+        const posted = await postWebhook({ ...event, api_version: STRIPE_API_VERSION })
+        if (posted.status >= 400) {
+          throw new Error(posted.text || `Setup failure webhook failed (${posted.status})`)
+        }
+        return
+      }
+      const intent = await stripeJson(input, 'GET', `/v1/setup_intents/${setupIntentId}`)
+      const posted = await postWebhook({
+        id: `evt_setup_failed_${setupIntentId}_${Date.now()}`,
+        object: 'event',
+        api_version: STRIPE_API_VERSION,
+        type: 'setup_intent.setup_failed',
+        data: { object: { ...intent, object: 'setup_intent', last_setup_error: { code: 'card_declined', decline_code: 'card_declined', payment_method: { card: { fingerprint: `fp_${setupIntentId}` } } } } },
+      })
+      if (posted.status >= 400) {
+        throw new Error(posted.text || `Setup failure webhook failed (${posted.status})`)
+      }
+    },
+    async noteSetupSucceeded(setupIntentId) {
+      const intent = input.fake
+        ? await input.fake.retrieveSetupIntent(setupIntentId)
+        : await stripeJson(input, 'GET', `/v1/setup_intents/${setupIntentId}`)
+      const record = intent as { customer?: unknown; customerId?: unknown }
+      const customer = typeof record.customer === 'string' ? record.customer : typeof record.customerId === 'string' ? record.customerId : undefined
+      const posted = await postWebhook({
+        id: `evt_setup_ok_${setupIntentId}`,
+        object: 'event',
+        api_version: STRIPE_API_VERSION,
+        type: 'setup_intent.succeeded',
+        data: { object: { ...intent, object: 'setup_intent', ...(customer ? { customer } : {}) } },
+      })
+      if (posted.status >= 400) {
+        throw new Error(posted.text || `Setup success webhook failed (${posted.status})`)
+      }
+    },
+    async trialWillEnd(subscriptionId) {
+      if (input.fake) {
+        const event = input.fake.emitTrialWillEnd(subscriptionId)
+        const posted = await postWebhook({ ...event, api_version: STRIPE_API_VERSION })
+        if (posted.status >= 400) {
+          throw new Error(posted.text || `Trial reminder webhook failed (${posted.status})`)
+        }
+        return
+      }
+      const subscription = await stripeJson(input, 'GET', `/v1/subscriptions/${subscriptionId}`)
+      const posted = await postWebhook({
+        id: `evt_trial_end_${subscriptionId}`,
+        object: 'event',
+        api_version: STRIPE_API_VERSION,
+        type: 'customer.subscription.trial_will_end',
+        data: { object: { ...subscription, object: 'subscription' } },
+      })
+      if (posted.status >= 400) {
+        throw new Error(posted.text || `Trial reminder webhook failed (${posted.status})`)
+      }
+    },
+    async finishNativeTrial(subscriptionId) {
+      if (input.fake) {
+        const event = input.fake.emitSubscriptionUpdated(subscriptionId, { status: 'active' })
+        const posted = await postWebhook({ ...event, api_version: STRIPE_API_VERSION })
+        if (posted.status >= 400) {
+          throw new Error(posted.text || `Trial conversion webhook failed (${posted.status})`)
+        }
+        return
+      }
+      const subscription = await stripeJson(input, 'GET', `/v1/subscriptions/${subscriptionId}`)
+      const posted = await postWebhook({
+        id: `evt_trial_active_${subscriptionId}`,
+        object: 'event',
+        api_version: STRIPE_API_VERSION,
+        type: 'customer.subscription.updated',
+        data: { object: { ...subscription, object: 'subscription', status: subscription.status === 'trialing' ? 'active' : subscription.status } },
+      })
+      if (posted.status >= 400) {
+        throw new Error(posted.text || `Trial conversion webhook failed (${posted.status})`)
+      }
+    },
+    async armTrialCharges(steps) {
+      if (!input.fake) {
+        return
+      }
+      for (const step of steps) {
+        if (step === 'paid') {
+          input.fake.offSessionScript.push('paid')
+        } else if (step === 'soft') {
+          input.fake.offSessionScript.push({ declineCode: 'try_again_later' })
+        } else {
+          input.fake.offSessionScript.push({ declineCode: 'stolen_card' })
+        }
+      }
+    },
+    async issueGrantedToken(token) {
+      if (input.fake) {
+        return input.fake.grantSpt({ amountCap: token.amountCap, currency: token.currency, profileId: 'profile_test', expiresAt: token.expiresAt })
+      }
+      const usageLimits: Record<string, unknown> = { currency: token.currency, max_amount: token.amountCap }
+      if (token.expiresAt) {
+        usageLimits.expires_at = Math.floor(Date.parse(token.expiresAt) / 1000)
+      }
+      const created = await stripeJson(input, 'POST', '/v1/test_helpers/shared_payment/granted_tokens', {
+        payment_method: 'pm_card_visa',
+        usage_limits: usageLimits,
+      }, `${input.runId}:spt:${token.amountCap}:${token.currency}:${token.expiresAt ?? 'open'}:${Date.now()}`)
+      return String(created.id)
+    },
+    async mcpCheckoutUrl(databaseUrl, features, serviceId) {
+      return mcpCheckoutUrl(input, databaseUrl, features, serviceId)
     },
     async armAuthentication(subscriptionId, on) {
       if (input.fake) {
@@ -581,4 +744,143 @@ async function stripeJson(input: { fetchImpl: typeof fetch; secretKey: string },
     throw new Error(message)
   }
   return result.json ?? {}
+}
+
+function trialDaysFor(bodies: string[], metadata: Record<string, string>): number | null {
+  const account = metadata.accountId
+  if (!account) {
+    return null
+  }
+  for (const body of [...bodies].reverse()) {
+    const params = new URLSearchParams(body)
+    if (params.get('metadata[accountId]') !== account) {
+      continue
+    }
+    const trial = params.get('subscription_data[trial_period_days]')
+    if (trial) {
+      return Number(trial)
+    }
+  }
+  return null
+}
+
+async function setupPaymentMethod(input: { fetchImpl: typeof fetch; secretKey: string; runId: string }, setupIntentId: string, funding: 'credit' | 'prepaid' | 'insufficient' | 'hard'): Promise<string> {
+  if (funding === 'credit') {
+    return 'pm_card_visa'
+  }
+  const number = funding === 'prepaid' ? cards.prepaid.number : funding === 'insufficient' ? cards.insufficientFunds.number : cards.genericDecline.number
+  if (!number) {
+    throw new Error('The trial card has no number')
+  }
+  const method = await stripeJson(input, 'POST', '/v1/payment_methods', {
+    type: 'card',
+    card: { number, exp_month: 12, exp_year: 2034, cvc: '123' },
+  }, `${input.runId}:trial-card:${setupIntentId}:${funding}`)
+  return String(method.id)
+}
+
+async function mcpCheckoutUrl(input: { payvora: Payvora; fake?: unknown; secretKey: string; webhookSecret: string; runId: string }, databaseUrl: string, features: string, serviceId: string): Promise<string> {
+  const register = join(dirname(databaseUrl.startsWith('sqlite:') ? databaseUrl.slice('sqlite:'.length) : databaseUrl), 'mcp-register.mjs')
+  writeFileSync(register, `export async function registerServices(payvora) {
+  await payvora.registerService({
+    id: ${JSON.stringify(serviceId)},
+    version: '1.0',
+    description: 'Document',
+    inputSchema: { type: 'object', additionalProperties: true },
+    pricing: { type: 'fixed', amountMinor: 500, currency: 'usd' },
+    fulfillment: { mode: 'sync', handler: async () => ({ ok: true }) },
+  })
+}
+`)
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PAYVORA_DATABASE_URL: databaseUrl,
+    PAYVORA_FEATURES: features,
+    PAYVORA_STRIPE_MODE: input.fake ? 'fake' : 'test',
+    PAYVORA_STRIPE_WEBHOOK_SECRET: input.webhookSecret,
+    PAYVORA_STRIPE_BUSINESS_PROFILE_ID: 'profile_test',
+    PAYVORA_CHANNELS: 'checkout',
+    PAYVORA_LIVE_AUTHORIZED: 'false',
+  }
+  if (input.fake) {
+    delete env.PAYVORA_STRIPE_SECRET_KEY
+  } else {
+    env.PAYVORA_STRIPE_SECRET_KEY = input.secretKey
+  }
+  const child = spawn(process.execPath, ['dist/cli/main.js', 'mcp', '--register', register], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  let stderr = ''
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk
+  })
+  let buffer = ''
+  const waiters = new Map<number, (message: McpMessage) => void>()
+  child.stdout.setEncoding('utf8')
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+    for (const line of lines) {
+      if (!line.trim()) {
+        continue
+      }
+      const message = JSON.parse(line) as McpMessage
+      const resolve = waiters.get(Number(message.id))
+      if (resolve) {
+        waiters.delete(Number(message.id))
+        resolve(message)
+      }
+    }
+  })
+  const request = (id: number, method: string, params?: unknown) => new Promise<McpMessage>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(redact(`MCP ${method} timed out. ${stderr}`, input.secretKey))), 20000)
+    waiters.set(id, (message) => {
+      clearTimeout(timer)
+      resolve(message)
+    })
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
+  })
+  try {
+    const started = await request(1, 'initialize')
+    if (started.error) {
+      throw new Error(redact(started.error.message ?? 'MCP initialize failed', input.secretKey))
+    }
+    const quoteMessage = await request(2, 'tools/call', { name: 'create_quote', arguments: { serviceId, input: { name: 'mcp' } } })
+    const quote = toolPayload(quoteMessage, stderr, input.secretKey)
+    if (quote.amountTotalMinor !== 500 || quote.currency !== 'usd') {
+      throw new Error('MCP quote did not use the catalog price')
+    }
+    const orderMessage = await request(3, 'tools/call', { name: 'create_order', arguments: { quoteId: String(quote.id ?? ''), idempotencyKey: `${input.runId}:mcp-order` } })
+    const order = toolPayload(orderMessage, stderr, input.secretKey)
+    const rejected = await request(4, 'tools/call', { name: 'pay_order', arguments: { orderId: String(order.orderId ?? ''), accessToken: String(order.accessToken ?? ''), successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel', idempotencyKey: `${input.runId}:mcp-token`, sharedPaymentToken: 'spt_rejected' } })
+    if (rejected.error?.data?.code !== 'INVALID_INPUT' || JSON.stringify(rejected).includes('spt_rejected')) {
+      throw new Error('MCP pay_order accepted a shared payment token')
+    }
+    const payMessage = await request(5, 'tools/call', { name: 'pay_order', arguments: { orderId: String(order.orderId ?? ''), accessToken: String(order.accessToken ?? ''), successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel', idempotencyKey: `${input.runId}:mcp-pay` } })
+    const pay = toolPayload(payMessage, stderr, input.secretKey)
+    if (typeof pay.url !== 'string' || !pay.url) {
+      throw new Error('MCP pay_order did not return a Checkout URL')
+    }
+    return pay.url
+  } finally {
+    child.stdin.end()
+    child.kill()
+  }
+}
+
+interface McpMessage {
+  id?: unknown
+  result?: { content?: Array<{ text?: string }> }
+  error?: { message?: string; data?: { code?: string } }
+}
+
+function toolPayload(message: McpMessage, stderr: string, secretKey: string): Record<string, unknown> {
+  if (message.error) {
+    throw new Error(redact(`${message.error.message ?? 'MCP tool failed'} ${stderr}`.trim(), secretKey))
+  }
+  return JSON.parse(message.result?.content?.[0]?.text ?? '{}') as Record<string, unknown>
 }

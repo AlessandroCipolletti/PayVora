@@ -85,7 +85,7 @@ export async function main(argv: string[]): Promise<number> {
       return print(result, failed ? 1 : 0, json)
     }
     if (command === 'mcp') {
-      await serveMcp(env)
+      await serveMcp(env, option(args, '--register'))
       return 0
     }
     if (command === '--help' || command === 'help') {
