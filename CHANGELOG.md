@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Feature map
+
+`docs/internal/feature-map.md` and `docs/internal/feature-map.json` name one owner for every table, route, webhook, task, event, config key, and command, and the cross-feature reads and writes. This is a map only. Behavior is unchanged.
+
 ### Tax lookup failures stay inside reconcile
 
 A Stripe price, subscription, or customer tax lookup that fails is skipped for that row. Reconcile still expires credits, vouchers, and drips. A price Stripe can no longer retrieve is reported as unspecified, so `--apply` can replace it. Doctor keeps that as a warning and still exits 0.

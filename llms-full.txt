@@ -64,6 +64,11 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 - docs/reference/events.md
 - docs/reference/adapter-contracts.md
 
+## Internal
+
+- docs/internal/feature-map.md
+- docs/internal/feature-map.json
+
 ## Recipes
 
 - docs/recipes/node-sqlite.md

@@ -1,0 +1,2571 @@
+{
+  "kind": "feature-map",
+  "behavior": "unchanged",
+  "tax": "stripe.tax is core configuration. Payvora does not compute tax. Tax is not a selectable feature.",
+  "cycles": [],
+  "cycleNote": "No selectable feature requires another feature that requires it back. Reads from a feature into an optional neighbor are skip or reject.",
+  "features": [
+    {
+      "id": "core",
+      "alwaysOn": true,
+      "requires": {
+        "all": [],
+        "any": []
+      },
+      "summary": "Accounts, payment logs, webhook inbox, idempotency, audit logs, and outbox. Refunds, disputes, invoice listing, customer tax IDs, and account blocks stay here. Tax stays stripe.tax."
+    },
+    {
+      "id": "catalog",
+      "alwaysOn": false,
+      "requires": {
+        "all": [],
+        "any": []
+      },
+      "summary": "Plans, plan prices, credit packages, package prices, one-time prices, and one-time amounts."
+    },
+    {
+      "id": "credits",
+      "alwaysOn": false,
+      "requires": {
+        "all": [],
+        "any": []
+      },
+      "summary": "Credit ledger, credit lots, and credit milestones. Spending-limit columns stay on accounts."
+    },
+    {
+      "id": "credit-reservations",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "credits"
+        ],
+        "any": []
+      },
+      "summary": "Credit reservations."
+    },
+    {
+      "id": "credit-debt",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "credits"
+        ],
+        "any": []
+      },
+      "summary": "No table. Debt columns stay on accounts."
+    },
+    {
+      "id": "subscriptions",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "catalog"
+        ],
+        "any": []
+      },
+      "summary": "Upgrade attempts and the subscription lifecycle. Does not require credits."
+    },
+    {
+      "id": "auto-top-up",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "subscriptions",
+          "credits"
+        ],
+        "any": []
+      },
+      "summary": "Plan top-up prices."
+    },
+    {
+      "id": "metered-overage",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "subscriptions",
+          "credits"
+        ],
+        "any": []
+      },
+      "summary": "Plan overage prices."
+    },
+    {
+      "id": "account-purchases",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "catalog"
+        ],
+        "any": []
+      },
+      "summary": "Purchases. Does not require subscriptions or credits."
+    },
+    {
+      "id": "discounts",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "catalog"
+        ],
+        "any": []
+      },
+      "summary": "Discount codes and redemptions."
+    },
+    {
+      "id": "guest-orders",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "catalog"
+        ],
+        "any": []
+      },
+      "summary": "Services, quotes, orders, payment attempts, and fulfillment jobs."
+    },
+    {
+      "id": "agent-payments",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "catalog"
+        ],
+        "any": [
+          "guest-orders",
+          "account-purchases"
+        ]
+      },
+      "summary": "Challenges. Requires catalog and at least one of guest-orders or account-purchases."
+    },
+    {
+      "id": "custom-contracts",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "subscriptions"
+        ],
+        "any": []
+      },
+      "summary": "Custom contracts. Manual-plan columns stay on accounts. Private visibility stays a catalog column."
+    },
+    {
+      "id": "trials",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "subscriptions"
+        ],
+        "any": []
+      },
+      "summary": "Trials and trial signals. Does not require credits."
+    },
+    {
+      "id": "catalog-versions",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "catalog",
+          "subscriptions"
+        ],
+        "any": []
+      },
+      "summary": "Catalogs and catalog entries."
+    },
+    {
+      "id": "vouchers",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "credits"
+        ],
+        "any": []
+      },
+      "summary": "Voucher batches, vouchers, and voucher redemptions."
+    },
+    {
+      "id": "credit-drips",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "credits",
+          "subscriptions"
+        ],
+        "any": []
+      },
+      "summary": "Credit drips."
+    },
+    {
+      "id": "addons",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "subscriptions"
+        ],
+        "any": []
+      },
+      "summary": "Add-ons and account add-ons. Does not require credits. A positive creditsPerPeriod is rejected when credits is off."
+    },
+    {
+      "id": "seats",
+      "alwaysOn": false,
+      "requires": {
+        "all": [
+          "subscriptions"
+        ],
+        "any": []
+      },
+      "summary": "No table. seat_quantity stays on accounts."
+    }
+  ],
+  "tables": [
+    {
+      "id": "payvora_schema_migrations",
+      "owner": "core"
+    },
+    {
+      "id": "payvora_plans",
+      "owner": "catalog"
+    },
+    {
+      "id": "payvora_plan_prices",
+      "owner": "catalog"
+    },
+    {
+      "id": "payvora_plan_overage_prices",
+      "owner": "metered-overage"
+    },
+    {
+      "id": "payvora_custom_contracts",
+      "owner": "custom-contracts"
+    },
+    {
+      "id": "payvora_credit_packages",
+      "owner": "catalog"
+    },
+    {
+      "id": "payvora_one_time_prices",
+      "owner": "catalog"
+    },
+    {
+      "id": "payvora_accounts",
+      "owner": "core"
+    },
+    {
+      "id": "payvora_upgrade_attempts",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "payvora_credit_lots",
+      "owner": "credits"
+    },
+    {
+      "id": "payvora_credit_milestones",
+      "owner": "credits"
+    },
+    {
+      "id": "payvora_credit_ledger",
+      "owner": "credits"
+    },
+    {
+      "id": "payvora_payment_logs",
+      "owner": "core"
+    },
+    {
+      "id": "payvora_audit_logs",
+      "owner": "core"
+    },
+    {
+      "id": "payvora_webhook_inbox",
+      "owner": "core"
+    },
+    {
+      "id": "payvora_discount_codes",
+      "owner": "discounts"
+    },
+    {
+      "id": "payvora_discount_redemptions",
+      "owner": "discounts"
+    },
+    {
+      "id": "payvora_idempotency",
+      "owner": "core"
+    },
+    {
+      "id": "payvora_services",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "payvora_quotes",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "payvora_orders",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "payvora_payment_attempts",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "payvora_challenges",
+      "owner": "agent-payments"
+    },
+    {
+      "id": "payvora_outbox",
+      "owner": "core"
+    },
+    {
+      "id": "payvora_jobs",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "payvora_credit_package_prices",
+      "owner": "catalog"
+    },
+    {
+      "id": "payvora_one_time_amounts",
+      "owner": "catalog"
+    },
+    {
+      "id": "payvora_plan_topup_prices",
+      "owner": "auto-top-up"
+    },
+    {
+      "id": "payvora_purchases",
+      "owner": "account-purchases"
+    },
+    {
+      "id": "payvora_trials",
+      "owner": "trials"
+    },
+    {
+      "id": "payvora_trial_signals",
+      "owner": "trials"
+    },
+    {
+      "id": "payvora_catalogs",
+      "owner": "catalog-versions"
+    },
+    {
+      "id": "payvora_catalog_entries",
+      "owner": "catalog-versions"
+    },
+    {
+      "id": "payvora_voucher_batches",
+      "owner": "vouchers"
+    },
+    {
+      "id": "payvora_vouchers",
+      "owner": "vouchers"
+    },
+    {
+      "id": "payvora_voucher_redemptions",
+      "owner": "vouchers"
+    },
+    {
+      "id": "payvora_credit_reservations",
+      "owner": "credit-reservations"
+    },
+    {
+      "id": "payvora_credit_drips",
+      "owner": "credit-drips"
+    },
+    {
+      "id": "payvora_addons",
+      "owner": "addons"
+    },
+    {
+      "id": "payvora_account_addons",
+      "owner": "addons"
+    }
+  ],
+  "columns": [
+    {
+      "id": "payvora_accounts.stripe_customer_id",
+      "owner": "core",
+      "note": "Stripe customer. Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.stripe_subscription_id",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.plan_id",
+      "owner": "subscriptions",
+      "note": "Stays on the account row. The plan row itself is catalog."
+    },
+    {
+      "id": "payvora_accounts.status",
+      "owner": "subscriptions",
+      "note": "Billing status stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.billing_interval",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.current_period_end",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.cancel_at_period_end",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.credits_balance",
+      "owner": "credits",
+      "note": "Denormalized balance. Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.auto_purchase_extra_credits",
+      "owner": "auto-top-up",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.pending_downgrade_plan_id",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.pending_downgrade_interval",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.stripe_schedule_id",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.user_id",
+      "owner": "core",
+      "note": "Host user link. Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.email",
+      "owner": "core",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.name",
+      "owner": "core",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.metadata_json",
+      "owner": "core",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.canceled_reason_code",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.canceled_custom_reason",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.canceled_at",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.paused_at",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.pause_starts_at",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.pause_ends_at",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.last_pause_used_at",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.last_save_offer_at",
+      "owner": "subscriptions",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.spending_limit_credits",
+      "owner": "credits",
+      "note": "Spending-limit columns stay on accounts and belong to credits."
+    },
+    {
+      "id": "payvora_accounts.spending_limit_period",
+      "owner": "credits",
+      "note": "Spending-limit columns stay on accounts and belong to credits."
+    },
+    {
+      "id": "payvora_accounts.overage_enabled",
+      "owner": "metered-overage",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.metered_overage_credits",
+      "owner": "metered-overage",
+      "note": "Stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.manual_plan_label",
+      "owner": "custom-contracts",
+      "note": "Manual-plan columns stay on accounts. custom-contracts owns that behavior."
+    },
+    {
+      "id": "payvora_accounts.manual_plan_expires_at",
+      "owner": "custom-contracts",
+      "note": "Manual-plan columns stay on accounts. custom-contracts owns that behavior."
+    },
+    {
+      "id": "payvora_accounts.blocked_at",
+      "owner": "core",
+      "note": "Account blocks stay core."
+    },
+    {
+      "id": "payvora_accounts.catalog_id",
+      "owner": "catalog-versions",
+      "note": "Bound catalog stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.catalog_entry_id",
+      "owner": "catalog-versions",
+      "note": "Bound catalog entry stays on the account row."
+    },
+    {
+      "id": "payvora_accounts.credit_debt",
+      "owner": "credit-debt",
+      "note": "Debt has no table. The column stays on accounts."
+    },
+    {
+      "id": "payvora_accounts.seat_quantity",
+      "owner": "seats",
+      "note": "Seats have no table. seat_quantity stays on accounts."
+    },
+    {
+      "id": "payvora_plans.visibility",
+      "owner": "catalog",
+      "note": "Private visibility stays a catalog column."
+    },
+    {
+      "id": "payvora_catalog_entries.visibility",
+      "owner": "catalog-versions",
+      "note": "Entry visibility stays on the catalog entry."
+    },
+    {
+      "id": "payvora_addons.visibility",
+      "owner": "addons",
+      "note": "Add-on visibility stays on the add-on row."
+    },
+    {
+      "id": "payvora_addons.credits_per_period",
+      "owner": "addons",
+      "note": "Zero is valid without credits. A positive value grants credits and is rejected when credits is off."
+    }
+  ],
+  "routes": [
+    {
+      "id": "GET /health",
+      "method": "GET",
+      "path": "/health",
+      "owner": "core"
+    },
+    {
+      "id": "GET /v1/plans",
+      "method": "GET",
+      "path": "/v1/plans",
+      "owner": "catalog"
+    },
+    {
+      "id": "GET /v1/catalog/resolve",
+      "method": "GET",
+      "path": "/v1/catalog/resolve",
+      "owner": "catalog-versions"
+    },
+    {
+      "id": "GET /v1/credit-packages",
+      "method": "GET",
+      "path": "/v1/credit-packages",
+      "owner": "catalog"
+    },
+    {
+      "id": "GET /v1/one-time-prices",
+      "method": "GET",
+      "path": "/v1/one-time-prices",
+      "owner": "catalog"
+    },
+    {
+      "id": "GET /v1/accounts/{accountId}",
+      "method": "GET",
+      "path": "/v1/accounts/{accountId}",
+      "owner": "core"
+    },
+    {
+      "id": "PATCH /v1/accounts/{accountId}/settings",
+      "method": "PATCH",
+      "path": "/v1/accounts/{accountId}/settings",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "PATCH /v1/accounts/{accountId}/customer",
+      "method": "PATCH",
+      "path": "/v1/accounts/{accountId}/customer",
+      "owner": "core"
+    },
+    {
+      "id": "POST /v1/accounts/{accountId}/transfer-ownership",
+      "method": "POST",
+      "path": "/v1/accounts/{accountId}/transfer-ownership",
+      "owner": "core"
+    },
+    {
+      "id": "POST /v1/checkout/subscription",
+      "method": "POST",
+      "path": "/v1/checkout/subscription",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/trials/setup-intent",
+      "method": "POST",
+      "path": "/v1/trials/setup-intent",
+      "owner": "trials"
+    },
+    {
+      "id": "POST /v1/trials/start",
+      "method": "POST",
+      "path": "/v1/trials/start",
+      "owner": "trials"
+    },
+    {
+      "id": "POST /v1/trials/replace-payment-method",
+      "method": "POST",
+      "path": "/v1/trials/replace-payment-method",
+      "owner": "trials"
+    },
+    {
+      "id": "POST /v1/trials/switch-plan",
+      "method": "POST",
+      "path": "/v1/trials/switch-plan",
+      "owner": "trials"
+    },
+    {
+      "id": "POST /v1/trials/convert",
+      "method": "POST",
+      "path": "/v1/trials/convert",
+      "owner": "trials"
+    },
+    {
+      "id": "POST /v1/trials/cancel",
+      "method": "POST",
+      "path": "/v1/trials/cancel",
+      "owner": "trials"
+    },
+    {
+      "id": "POST /v1/checkout/credit-package",
+      "method": "POST",
+      "path": "/v1/checkout/credit-package",
+      "owner": "account-purchases"
+    },
+    {
+      "id": "POST /v1/checkout/one-time",
+      "method": "POST",
+      "path": "/v1/checkout/one-time",
+      "owner": "account-purchases"
+    },
+    {
+      "id": "POST /v1/credits/debit",
+      "method": "POST",
+      "path": "/v1/credits/debit",
+      "owner": "credits"
+    },
+    {
+      "id": "POST /v1/credits/debit-with-top-up",
+      "method": "POST",
+      "path": "/v1/credits/debit-with-top-up",
+      "owner": "auto-top-up"
+    },
+    {
+      "id": "POST /v1/portal",
+      "method": "POST",
+      "path": "/v1/portal",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/discounts/validate",
+      "method": "POST",
+      "path": "/v1/discounts/validate",
+      "owner": "discounts"
+    },
+    {
+      "id": "POST /v1/subscriptions/change",
+      "method": "POST",
+      "path": "/v1/subscriptions/change",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/subscriptions/cancel",
+      "method": "POST",
+      "path": "/v1/subscriptions/cancel",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/subscriptions/reactivate",
+      "method": "POST",
+      "path": "/v1/subscriptions/reactivate",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/subscriptions/pause",
+      "method": "POST",
+      "path": "/v1/subscriptions/pause",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/subscriptions/resume",
+      "method": "POST",
+      "path": "/v1/subscriptions/resume",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/subscriptions/preview-change",
+      "method": "POST",
+      "path": "/v1/subscriptions/preview-change",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/subscriptions/renew-early",
+      "method": "POST",
+      "path": "/v1/subscriptions/renew-early",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/subscriptions/save-offer",
+      "method": "POST",
+      "path": "/v1/subscriptions/save-offer",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/subscriptions/cancel-scheduled-downgrade",
+      "method": "POST",
+      "path": "/v1/subscriptions/cancel-scheduled-downgrade",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/subscriptions/seats",
+      "method": "POST",
+      "path": "/v1/subscriptions/seats",
+      "owner": "seats"
+    },
+    {
+      "id": "POST /v1/subscriptions/addons",
+      "method": "POST",
+      "path": "/v1/subscriptions/addons",
+      "owner": "addons"
+    },
+    {
+      "id": "PATCH /v1/subscriptions/addons/{addonId}",
+      "method": "PATCH",
+      "path": "/v1/subscriptions/addons/{addonId}",
+      "owner": "addons"
+    },
+    {
+      "id": "DELETE /v1/subscriptions/addons/{addonId}",
+      "method": "DELETE",
+      "path": "/v1/subscriptions/addons/{addonId}",
+      "owner": "addons"
+    },
+    {
+      "id": "GET /v1/admin/discounts",
+      "method": "GET",
+      "path": "/v1/admin/discounts",
+      "owner": "discounts"
+    },
+    {
+      "id": "POST /v1/admin/catalogs",
+      "method": "POST",
+      "path": "/v1/admin/catalogs",
+      "owner": "catalog-versions"
+    },
+    {
+      "id": "POST /v1/admin/catalogs/{catalogId}/entries",
+      "method": "POST",
+      "path": "/v1/admin/catalogs/{catalogId}/entries",
+      "owner": "catalog-versions"
+    },
+    {
+      "id": "POST /v1/admin/catalogs/{catalogId}/publish",
+      "method": "POST",
+      "path": "/v1/admin/catalogs/{catalogId}/publish",
+      "owner": "catalog-versions"
+    },
+    {
+      "id": "DELETE /v1/admin/catalogs/{catalogId}",
+      "method": "DELETE",
+      "path": "/v1/admin/catalogs/{catalogId}",
+      "owner": "catalog-versions"
+    },
+    {
+      "id": "POST /v1/accounts/{accountId}/vouchers/redeem",
+      "method": "POST",
+      "path": "/v1/accounts/{accountId}/vouchers/redeem",
+      "owner": "vouchers"
+    },
+    {
+      "id": "POST /v1/admin/vouchers/batches",
+      "method": "POST",
+      "path": "/v1/admin/vouchers/batches",
+      "owner": "vouchers"
+    },
+    {
+      "id": "POST /v1/admin/vouchers/batches/{batchId}/disable",
+      "method": "POST",
+      "path": "/v1/admin/vouchers/batches/{batchId}/disable",
+      "owner": "vouchers"
+    },
+    {
+      "id": "POST /v1/admin/vouchers/batches/{batchId}/extend-expiry",
+      "method": "POST",
+      "path": "/v1/admin/vouchers/batches/{batchId}/extend-expiry",
+      "owner": "vouchers"
+    },
+    {
+      "id": "POST /v1/admin/vouchers/batches/{batchId}/top-up",
+      "method": "POST",
+      "path": "/v1/admin/vouchers/batches/{batchId}/top-up",
+      "owner": "vouchers"
+    },
+    {
+      "id": "POST /v1/admin/vouchers/batches/{batchId}/revoke",
+      "method": "POST",
+      "path": "/v1/admin/vouchers/batches/{batchId}/revoke",
+      "owner": "vouchers"
+    },
+    {
+      "id": "POST /v1/admin/vouchers/codes/{codeId}/disable",
+      "method": "POST",
+      "path": "/v1/admin/vouchers/codes/{codeId}/disable",
+      "owner": "vouchers"
+    },
+    {
+      "id": "POST /v1/admin/vouchers/codes/{codeId}/revoke",
+      "method": "POST",
+      "path": "/v1/admin/vouchers/codes/{codeId}/revoke",
+      "owner": "vouchers"
+    },
+    {
+      "id": "POST /v1/admin/discounts",
+      "method": "POST",
+      "path": "/v1/admin/discounts",
+      "owner": "discounts"
+    },
+    {
+      "id": "POST /v1/admin/discounts/{discountId}/sync",
+      "method": "POST",
+      "path": "/v1/admin/discounts/{discountId}/sync",
+      "owner": "discounts"
+    },
+    {
+      "id": "POST /v1/admin/discounts/{discountId}/deactivate",
+      "method": "POST",
+      "path": "/v1/admin/discounts/{discountId}/deactivate",
+      "owner": "discounts"
+    },
+    {
+      "id": "GET /v1/admin/discounts/{discountId}/redemptions",
+      "method": "GET",
+      "path": "/v1/admin/discounts/{discountId}/redemptions",
+      "owner": "discounts"
+    },
+    {
+      "id": "GET /v1/admin/accounts",
+      "method": "GET",
+      "path": "/v1/admin/accounts",
+      "owner": "core"
+    },
+    {
+      "id": "GET /v1/admin/payments",
+      "method": "GET",
+      "path": "/v1/admin/payments",
+      "owner": "core"
+    },
+    {
+      "id": "GET /v1/admin/audit",
+      "method": "GET",
+      "path": "/v1/admin/audit",
+      "owner": "core"
+    },
+    {
+      "id": "GET /v1/admin/outbox/dead-letters",
+      "method": "GET",
+      "path": "/v1/admin/outbox/dead-letters",
+      "owner": "core"
+    },
+    {
+      "id": "POST /v1/admin/outbox/{id}/replay",
+      "method": "POST",
+      "path": "/v1/admin/outbox/{id}/replay",
+      "owner": "core"
+    },
+    {
+      "id": "POST /v1/admin/credits/grant",
+      "method": "POST",
+      "path": "/v1/admin/credits/grant",
+      "owner": "credits"
+    },
+    {
+      "id": "POST /v1/admin/accounts/{accountId}/custom-contract",
+      "method": "POST",
+      "path": "/v1/admin/accounts/{accountId}/custom-contract",
+      "owner": "custom-contracts"
+    },
+    {
+      "id": "POST /v1/admin/accounts/{accountId}/manual-plan",
+      "method": "POST",
+      "path": "/v1/admin/accounts/{accountId}/manual-plan",
+      "owner": "custom-contracts"
+    },
+    {
+      "id": "POST /v1/admin/accounts/{accountId}/change-plan",
+      "method": "POST",
+      "path": "/v1/admin/accounts/{accountId}/change-plan",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/admin/accounts/{accountId}/credits/adjust",
+      "method": "POST",
+      "path": "/v1/admin/accounts/{accountId}/credits/adjust",
+      "owner": "credits"
+    },
+    {
+      "id": "POST /v1/admin/accounts/{accountId}/credits/forgive-debt",
+      "method": "POST",
+      "path": "/v1/admin/accounts/{accountId}/credits/forgive-debt",
+      "owner": "credit-debt"
+    },
+    {
+      "id": "POST /v1/admin/accounts/{accountId}/clear-past-due",
+      "method": "POST",
+      "path": "/v1/admin/accounts/{accountId}/clear-past-due",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "POST /v1/admin/accounts/{accountId}/block",
+      "method": "POST",
+      "path": "/v1/admin/accounts/{accountId}/block",
+      "owner": "core"
+    },
+    {
+      "id": "POST /v1/admin/accounts/{accountId}/unblock",
+      "method": "POST",
+      "path": "/v1/admin/accounts/{accountId}/unblock",
+      "owner": "core"
+    },
+    {
+      "id": "POST /internal/webhooks/stripe",
+      "method": "POST",
+      "path": "/internal/webhooks/stripe",
+      "owner": "core"
+    },
+    {
+      "id": "GET /v1/services",
+      "method": "GET",
+      "path": "/v1/services",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "GET /v1/services/{serviceId}",
+      "method": "GET",
+      "path": "/v1/services/{serviceId}",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "GET /v1/payment-capabilities",
+      "method": "GET",
+      "path": "/v1/payment-capabilities",
+      "owner": "core"
+    },
+    {
+      "id": "POST /v1/quotes",
+      "method": "POST",
+      "path": "/v1/quotes",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "POST /v1/orders",
+      "method": "POST",
+      "path": "/v1/orders",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "GET /v1/orders/{orderId}",
+      "method": "GET",
+      "path": "/v1/orders/{orderId}",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "GET /v1/orders/{orderId}/result",
+      "method": "GET",
+      "path": "/v1/orders/{orderId}/result",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "POST /v1/orders/{orderId}/pay/checkout",
+      "method": "POST",
+      "path": "/v1/orders/{orderId}/pay/checkout",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "POST /v1/orders/{orderId}/pay/spt",
+      "method": "POST",
+      "path": "/v1/orders/{orderId}/pay/spt",
+      "owner": "agent-payments"
+    },
+    {
+      "id": "POST /v1/orders/{orderId}/pay/mpp",
+      "method": "POST",
+      "path": "/v1/orders/{orderId}/pay/mpp",
+      "owner": "agent-payments"
+    },
+    {
+      "id": "POST /v1/orders/{orderId}/refund-request",
+      "method": "POST",
+      "path": "/v1/orders/{orderId}/refund-request",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "POST /v1/orders/{orderId}/cancel",
+      "method": "POST",
+      "path": "/v1/orders/{orderId}/cancel",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "GET /v1/orders/{orderId}/receipt",
+      "method": "GET",
+      "path": "/v1/orders/{orderId}/receipt",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "GET /v1/accounts/{accountId}/credits/balance",
+      "method": "GET",
+      "path": "/v1/accounts/{accountId}/credits/balance",
+      "owner": "credits"
+    },
+    {
+      "id": "POST /v1/accounts/{accountId}/credits/reservations",
+      "method": "POST",
+      "path": "/v1/accounts/{accountId}/credits/reservations",
+      "owner": "credit-reservations"
+    },
+    {
+      "id": "POST /v1/accounts/{accountId}/credits/reservations/{reservationId}/capture",
+      "method": "POST",
+      "path": "/v1/accounts/{accountId}/credits/reservations/{reservationId}/capture",
+      "owner": "credit-reservations"
+    },
+    {
+      "id": "POST /v1/accounts/{accountId}/credits/reservations/{reservationId}/release",
+      "method": "POST",
+      "path": "/v1/accounts/{accountId}/credits/reservations/{reservationId}/release",
+      "owner": "credit-reservations"
+    },
+    {
+      "id": "GET /v1/accounts/{accountId}/credits/ledger",
+      "method": "GET",
+      "path": "/v1/accounts/{accountId}/credits/ledger",
+      "owner": "credits"
+    },
+    {
+      "id": "PUT /v1/accounts/{accountId}/spending-limit",
+      "method": "PUT",
+      "path": "/v1/accounts/{accountId}/spending-limit",
+      "owner": "credits"
+    },
+    {
+      "id": "GET /v1/accounts/{accountId}/spending-limit",
+      "method": "GET",
+      "path": "/v1/accounts/{accountId}/spending-limit",
+      "owner": "credits"
+    },
+    {
+      "id": "POST /v1/accounts/{accountId}/purchases/credit-package/off-session",
+      "method": "POST",
+      "path": "/v1/accounts/{accountId}/purchases/credit-package/off-session",
+      "owner": "account-purchases"
+    },
+    {
+      "id": "POST /v1/accounts/{accountId}/purchases/credit-package",
+      "method": "POST",
+      "path": "/v1/accounts/{accountId}/purchases/credit-package",
+      "owner": "account-purchases"
+    },
+    {
+      "id": "GET /v1/admin/accounts/{accountId}/credits/ledger",
+      "method": "GET",
+      "path": "/v1/admin/accounts/{accountId}/credits/ledger",
+      "owner": "credits"
+    },
+    {
+      "id": "POST /v1/accounts/{accountId}/purchases/subscription",
+      "method": "POST",
+      "path": "/v1/accounts/{accountId}/purchases/subscription",
+      "owner": "account-purchases"
+    },
+    {
+      "id": "GET /v1/accounts/{accountId}/invoices",
+      "method": "GET",
+      "path": "/v1/accounts/{accountId}/invoices",
+      "owner": "core"
+    },
+    {
+      "id": "GET /v1/accounts/{accountId}/invoices/{invoiceId}",
+      "method": "GET",
+      "path": "/v1/accounts/{accountId}/invoices/{invoiceId}",
+      "owner": "core"
+    },
+    {
+      "id": "GET /v1/accounts/{accountId}/tax-ids",
+      "method": "GET",
+      "path": "/v1/accounts/{accountId}/tax-ids",
+      "owner": "core"
+    },
+    {
+      "id": "POST /v1/accounts/{accountId}/tax-ids",
+      "method": "POST",
+      "path": "/v1/accounts/{accountId}/tax-ids",
+      "owner": "core"
+    },
+    {
+      "id": "DELETE /v1/accounts/{accountId}/tax-ids/{taxId}",
+      "method": "DELETE",
+      "path": "/v1/accounts/{accountId}/tax-ids/{taxId}",
+      "owner": "core"
+    },
+    {
+      "id": "POST /v1/admin/refunds",
+      "method": "POST",
+      "path": "/v1/admin/refunds",
+      "owner": "core"
+    },
+    {
+      "id": "POST /v1/admin/maintenance/prune",
+      "method": "POST",
+      "path": "/v1/admin/maintenance/prune",
+      "owner": "core"
+    },
+    {
+      "id": "GET /v1/admin/addons",
+      "method": "GET",
+      "path": "/v1/admin/addons",
+      "owner": "addons"
+    },
+    {
+      "id": "POST /v1/admin/addons",
+      "method": "POST",
+      "path": "/v1/admin/addons",
+      "owner": "addons"
+    },
+    {
+      "id": "POST /v1/admin/catalog/plans",
+      "method": "POST",
+      "path": "/v1/admin/catalog/plans",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/plans/{planId}/overage-prices",
+      "method": "POST",
+      "path": "/v1/admin/catalog/plans/{planId}/overage-prices",
+      "owner": "metered-overage"
+    },
+    {
+      "id": "POST /v1/admin/catalog/plans/{planId}/prices",
+      "method": "POST",
+      "path": "/v1/admin/catalog/plans/{planId}/prices",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/plans/{planId}/sync",
+      "method": "POST",
+      "path": "/v1/admin/catalog/plans/{planId}/sync",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/plans/{planId}/deactivate",
+      "method": "POST",
+      "path": "/v1/admin/catalog/plans/{planId}/deactivate",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/packages",
+      "method": "POST",
+      "path": "/v1/admin/catalog/packages",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/packages/{packageId}/prices",
+      "method": "POST",
+      "path": "/v1/admin/catalog/packages/{packageId}/prices",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/packages/{packageId}/sync",
+      "method": "POST",
+      "path": "/v1/admin/catalog/packages/{packageId}/sync",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/packages/{packageId}/deactivate",
+      "method": "POST",
+      "path": "/v1/admin/catalog/packages/{packageId}/deactivate",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/one-time",
+      "method": "POST",
+      "path": "/v1/admin/catalog/one-time",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/one-time/{offerId}/prices",
+      "method": "POST",
+      "path": "/v1/admin/catalog/one-time/{offerId}/prices",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/one-time/{offerId}/sync",
+      "method": "POST",
+      "path": "/v1/admin/catalog/one-time/{offerId}/sync",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/one-time/{offerId}/deactivate",
+      "method": "POST",
+      "path": "/v1/admin/catalog/one-time/{offerId}/deactivate",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/sync",
+      "method": "POST",
+      "path": "/v1/admin/catalog/sync",
+      "owner": "catalog"
+    },
+    {
+      "id": "POST /v1/admin/catalog/seed",
+      "method": "POST",
+      "path": "/v1/admin/catalog/seed",
+      "owner": "catalog"
+    },
+    {
+      "id": "GET /llms.txt",
+      "method": "GET",
+      "path": "/llms.txt",
+      "owner": "core"
+    },
+    {
+      "id": "GET /openapi.json",
+      "method": "GET",
+      "path": "/openapi.json",
+      "owner": "core"
+    }
+  ],
+  "webhooks": [
+    {
+      "id": "checkout.session.completed",
+      "owner": "core",
+      "handler": "createWebhooks.handleEvent calls onCheckoutCompleted"
+    },
+    {
+      "id": "invoice.paid",
+      "owner": "subscriptions",
+      "handler": "createWebhooks.handleEvent calls onInvoicePaid"
+    },
+    {
+      "id": "invoice.marked_uncollectible",
+      "owner": "subscriptions",
+      "handler": "createWebhooks.handleEvent records invoice.uncollectible and calls onSubscriptionDeleted"
+    },
+    {
+      "id": "invoice.payment_failed",
+      "owner": "subscriptions",
+      "handler": "createWebhooks.handleEvent records invoice.payment_failed"
+    },
+    {
+      "id": "subscription_schedule.completed",
+      "owner": "subscriptions",
+      "handler": "createWebhooks.handleEvent clears the pending downgrade"
+    },
+    {
+      "id": "subscription_schedule.released",
+      "owner": "subscriptions",
+      "handler": "createWebhooks.handleEvent clears the pending downgrade"
+    },
+    {
+      "id": "subscription_schedule.canceled",
+      "owner": "subscriptions",
+      "handler": "createWebhooks.handleEvent clears the pending downgrade"
+    },
+    {
+      "id": "customer.subscription.trial_will_end",
+      "owner": "trials",
+      "handler": "createWebhooks.handleEvent calls trials.noteTrialEnding"
+    },
+    {
+      "id": "setup_intent.setup_failed",
+      "owner": "trials",
+      "handler": "createWebhooks.handleEvent calls trials.noteSetupFailed"
+    },
+    {
+      "id": "setup_intent.succeeded",
+      "owner": "subscriptions",
+      "handler": "createWebhooks.handleEvent pays the latest open invoice for past-due subscriptions"
+    },
+    {
+      "id": "customer.subscription.updated",
+      "owner": "subscriptions",
+      "handler": "createWebhooks.handleEvent calls onSubscriptionUpdated"
+    },
+    {
+      "id": "customer.subscription.deleted",
+      "owner": "subscriptions",
+      "handler": "createWebhooks.handleEvent calls onSubscriptionDeleted"
+    },
+    {
+      "id": "payment_intent.*",
+      "owner": "core",
+      "handler": "createWebhooks.handleEvent calls onPaymentIntent"
+    },
+    {
+      "id": "charge.dispute.*",
+      "owner": "core",
+      "handler": "createWebhooks.handleEvent calls onDispute"
+    },
+    {
+      "id": "charge.refunded",
+      "owner": "core",
+      "handler": "createWebhooks.handleEvent calls onChargeRefunded"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "reconcile.stale-attempts",
+      "owner": "guest-orders",
+      "where": "runReconcile"
+    },
+    {
+      "id": "reconcile.recover-attempts",
+      "owner": "guest-orders",
+      "where": "runReconcile calls recoverAttempts"
+    },
+    {
+      "id": "reconcile.recover-purchases",
+      "owner": "account-purchases",
+      "where": "runReconcile calls recoverPurchases"
+    },
+    {
+      "id": "reconcile.unpublished-outbox",
+      "owner": "core",
+      "where": "runReconcile"
+    },
+    {
+      "id": "reconcile.dead-letter-outbox",
+      "owner": "core",
+      "where": "runReconcile"
+    },
+    {
+      "id": "reconcile.due-downgrade",
+      "owner": "subscriptions",
+      "where": "runReconcile then subscriptions.applyDueDowngrades"
+    },
+    {
+      "id": "reconcile.expire-stale-attempts",
+      "owner": "guest-orders",
+      "where": "runReconcile"
+    },
+    {
+      "id": "reconcile.due-credit-lots",
+      "owner": "credits",
+      "where": "runReconcile then credits.expireDueLots"
+    },
+    {
+      "id": "reconcile.due-manual-plans",
+      "owner": "custom-contracts",
+      "where": "runReconcile then accounts.expireDueManualPlans"
+    },
+    {
+      "id": "reconcile.due-vouchers",
+      "owner": "vouchers",
+      "where": "runReconcile then vouchers.expireDue"
+    },
+    {
+      "id": "reconcile.due-reservations",
+      "owner": "credit-reservations",
+      "where": "runReconcile then credits.expireDueReservations"
+    },
+    {
+      "id": "reconcile.due-drips",
+      "owner": "credit-drips",
+      "where": "runReconcile then credits.processDueDrips"
+    },
+    {
+      "id": "reconcile.tax",
+      "owner": "core",
+      "where": "runReconcile calls reconcileTax when stripe.tax.mode is stripe_tax"
+    },
+    {
+      "id": "worker.fulfillment",
+      "owner": "guest-orders",
+      "where": "workerCommand calls fulfillment.runOnce"
+    },
+    {
+      "id": "worker.outbox",
+      "owner": "core",
+      "where": "workerCommand calls outbox.processBatch"
+    },
+    {
+      "id": "worker.vouchers",
+      "owner": "vouchers",
+      "where": "workerCommand calls vouchers.expireDue"
+    },
+    {
+      "id": "worker.reservations",
+      "owner": "credit-reservations",
+      "where": "workerCommand calls credits.expireDueReservations"
+    },
+    {
+      "id": "worker.drips",
+      "owner": "credit-drips",
+      "where": "workerCommand calls credits.processDueDrips"
+    },
+    {
+      "id": "worker.credit-lots",
+      "owner": "credits",
+      "where": "workerCommand calls credits.expireDueLots"
+    },
+    {
+      "id": "worker.manual-plans",
+      "owner": "custom-contracts",
+      "where": "workerCommand calls accounts.expireDueManualPlans"
+    },
+    {
+      "id": "worker.trials",
+      "owner": "trials",
+      "where": "workerCommand calls trials.processDue"
+    },
+    {
+      "id": "worker.prune",
+      "owner": "core",
+      "where": "workerCommand calls maintenance.prune when retention.autoPruneInWorker is true"
+    },
+    {
+      "id": "outbox.record",
+      "owner": "core",
+      "where": "createDomainBus.record"
+    },
+    {
+      "id": "outbox.process-batch",
+      "owner": "core",
+      "where": "createDomainBus.processBatch"
+    },
+    {
+      "id": "outbox.replay",
+      "owner": "core",
+      "where": "createDomainBus.replay"
+    },
+    {
+      "id": "maintenance.prune",
+      "owner": "core",
+      "where": "createMaintenance.prune"
+    }
+  ],
+  "events": [
+    {
+      "id": "subscription.created",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "subscription.renewed",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "subscription.upgraded",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "subscription.downgrade_scheduled",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "subscription.downgraded",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "subscription.canceled",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "subscription.cancel_scheduled",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "subscription.cancel_reverted",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "subscription.reactivated",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "subscription.paused",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "subscription.resumed",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "subscription.seats_updated",
+      "owner": "seats"
+    },
+    {
+      "id": "subscription.addon_attached",
+      "owner": "addons"
+    },
+    {
+      "id": "subscription.addon_detached",
+      "owner": "addons"
+    },
+    {
+      "id": "subscription.past_due",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "subscription.recovered",
+      "owner": "subscriptions"
+    },
+    {
+      "id": "invoice.paid",
+      "owner": "core"
+    },
+    {
+      "id": "invoice.payment_failed",
+      "owner": "core"
+    },
+    {
+      "id": "invoice.uncollectible",
+      "owner": "core"
+    },
+    {
+      "id": "credit.granted",
+      "owner": "credits"
+    },
+    {
+      "id": "credit.debited",
+      "owner": "credits"
+    },
+    {
+      "id": "credit.refunded",
+      "owner": "credits"
+    },
+    {
+      "id": "credit.expired",
+      "owner": "credits"
+    },
+    {
+      "id": "credit.auto_top_up",
+      "owner": "auto-top-up"
+    },
+    {
+      "id": "credit.threshold_crossed",
+      "owner": "credits"
+    },
+    {
+      "id": "credit.reserved",
+      "owner": "credit-reservations"
+    },
+    {
+      "id": "credit.captured",
+      "owner": "credit-reservations"
+    },
+    {
+      "id": "credit.released",
+      "owner": "credit-reservations"
+    },
+    {
+      "id": "credit.reservation_expired",
+      "owner": "credit-reservations"
+    },
+    {
+      "id": "credit.debt_incurred",
+      "owner": "credit-debt"
+    },
+    {
+      "id": "credit.debt_repaid",
+      "owner": "credit-debt"
+    },
+    {
+      "id": "credit.debt_forgiven",
+      "owner": "credit-debt"
+    },
+    {
+      "id": "credit.drip_issued",
+      "owner": "credit-drips"
+    },
+    {
+      "id": "order.paid",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "order.fulfilled",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "order.failed",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "payment.refunded",
+      "owner": "core"
+    },
+    {
+      "id": "dispute.created",
+      "owner": "core"
+    },
+    {
+      "id": "dispute.updated",
+      "owner": "core"
+    },
+    {
+      "id": "dispute.closed",
+      "owner": "core"
+    },
+    {
+      "id": "contract.invoice_created",
+      "owner": "custom-contracts"
+    },
+    {
+      "id": "trial.started",
+      "owner": "trials"
+    },
+    {
+      "id": "trial.ending_soon",
+      "owner": "trials"
+    },
+    {
+      "id": "trial.reminder_due",
+      "owner": "trials"
+    },
+    {
+      "id": "trial.converted",
+      "owner": "trials"
+    },
+    {
+      "id": "trial.canceled",
+      "owner": "trials"
+    },
+    {
+      "id": "trial.charge_failed",
+      "owner": "trials"
+    },
+    {
+      "id": "trial.setup_failed",
+      "owner": "trials"
+    },
+    {
+      "id": "tax.charged_untaxed",
+      "owner": "core"
+    },
+    {
+      "id": "tax.location_missing",
+      "owner": "core"
+    },
+    {
+      "id": "voucher.created",
+      "owner": "vouchers"
+    },
+    {
+      "id": "voucher.redeemed",
+      "owner": "vouchers"
+    },
+    {
+      "id": "voucher.expired",
+      "owner": "vouchers"
+    },
+    {
+      "id": "voucher.revoked",
+      "owner": "vouchers"
+    },
+    {
+      "id": "voucher.batch_threshold_crossed",
+      "owner": "vouchers"
+    }
+  ],
+  "configKeys": [
+    {
+      "id": "storage.databaseUrl",
+      "owner": "core"
+    },
+    {
+      "id": "storage.sqlite",
+      "owner": "core"
+    },
+    {
+      "id": "currency",
+      "owner": "core"
+    },
+    {
+      "id": "quoteTtlSeconds",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "autoMigrate",
+      "owner": "core"
+    },
+    {
+      "id": "liveAuthorized",
+      "owner": "core"
+    },
+    {
+      "id": "verifiedChannels",
+      "owner": "core"
+    },
+    {
+      "id": "now",
+      "owner": "core"
+    },
+    {
+      "id": "lock",
+      "owner": "core"
+    },
+    {
+      "id": "blockDebitWhenPastDue",
+      "owner": "credits",
+      "note": "Reads subscription status. Skip the check when subscriptions is off."
+    },
+    {
+      "id": "blockDebitWhenPaused",
+      "owner": "credits",
+      "note": "Reads subscription pause. Skip the check when subscriptions is off."
+    },
+    {
+      "id": "creditThresholdPercents",
+      "owner": "credits"
+    },
+    {
+      "id": "reportingCurrency",
+      "owner": "core"
+    },
+    {
+      "id": "fxRateProvider",
+      "owner": "core"
+    },
+    {
+      "id": "creditClawback",
+      "owner": "credits",
+      "note": "Read by refunds and lost disputes. Skip the lot write when credits is off."
+    },
+    {
+      "id": "allowNegativeCreditBalance",
+      "owner": "credit-debt"
+    },
+    {
+      "id": "blockDebitWhenInDebt",
+      "owner": "credit-debt"
+    },
+    {
+      "id": "webhookVerifier",
+      "owner": "core"
+    },
+    {
+      "id": "beforeStartTrial",
+      "owner": "trials"
+    },
+    {
+      "id": "trialFailedCardCap",
+      "owner": "trials"
+    },
+    {
+      "id": "retention.webhookInboxDays",
+      "owner": "core"
+    },
+    {
+      "id": "retention.publishedOutboxDays",
+      "owner": "core"
+    },
+    {
+      "id": "retention.expiredChallengesDays",
+      "owner": "agent-payments"
+    },
+    {
+      "id": "retention.settledReservationsDays",
+      "owner": "credit-reservations"
+    },
+    {
+      "id": "retention.batchSize",
+      "owner": "core"
+    },
+    {
+      "id": "retention.autoPruneInWorker",
+      "owner": "core"
+    },
+    {
+      "id": "stripe.secretKey",
+      "owner": "core"
+    },
+    {
+      "id": "stripe.webhookSecret",
+      "owner": "core"
+    },
+    {
+      "id": "stripe.businessProfileId",
+      "owner": "core",
+      "note": "MPP reads it. Agent payments reject a live MPP charge when it is missing."
+    },
+    {
+      "id": "stripe.mode",
+      "owner": "core"
+    },
+    {
+      "id": "stripe.channels",
+      "owner": "core",
+      "note": "checkout, spt, and mpp. SPT and MPP belong to agent-payments."
+    },
+    {
+      "id": "stripe.tax.mode",
+      "owner": "core",
+      "note": "Tax is stripe.tax, not a selectable feature."
+    },
+    {
+      "id": "stripe.tax.defaultTaxBehavior",
+      "owner": "core",
+      "note": "Tax is stripe.tax, not a selectable feature."
+    },
+    {
+      "id": "stripe.tax.defaultTaxCode",
+      "owner": "core",
+      "note": "Tax is stripe.tax, not a selectable feature."
+    },
+    {
+      "id": "stripe.tax.billingAddressCollection",
+      "owner": "core",
+      "note": "Tax is stripe.tax, not a selectable feature."
+    },
+    {
+      "id": "stripe.tax.collectTaxIds",
+      "owner": "core",
+      "note": "Customer tax IDs stay core."
+    },
+    {
+      "id": "stripe.tax.onCalculationError",
+      "owner": "core",
+      "note": "Tax is stripe.tax, not a selectable feature."
+    },
+    {
+      "id": "stripe.fetchImpl",
+      "owner": "core"
+    },
+    {
+      "id": "stripe.requestMetadataTag",
+      "owner": "core"
+    },
+    {
+      "id": "stripe.apiVersion",
+      "owner": "core"
+    },
+    {
+      "id": "stripe.automaticTax",
+      "owner": "rejected",
+      "note": "rejectRetiredTaxKeys throws INVALID_CONFIG. Use stripe.tax."
+    },
+    {
+      "id": "stripe.automaticTaxFallback",
+      "owner": "rejected",
+      "note": "rejectRetiredTaxKeys throws INVALID_CONFIG. Use stripe.tax.onCalculationError."
+    }
+  ],
+  "env": [
+    {
+      "id": "PAYVORA_DATABASE_URL",
+      "owner": "core",
+      "config": "storage.databaseUrl"
+    },
+    {
+      "id": "PAYVORA_STRIPE_SECRET_KEY",
+      "owner": "core",
+      "config": "stripe.secretKey"
+    },
+    {
+      "id": "PAYVORA_STRIPE_WEBHOOK_SECRET",
+      "owner": "core",
+      "config": "stripe.webhookSecret"
+    },
+    {
+      "id": "PAYVORA_STRIPE_MODE",
+      "owner": "core",
+      "config": "stripe.mode"
+    },
+    {
+      "id": "PAYVORA_STRIPE_API_VERSION",
+      "owner": "core",
+      "config": "stripe.apiVersion"
+    },
+    {
+      "id": "PAYVORA_STRIPE_BUSINESS_PROFILE_ID",
+      "owner": "core",
+      "config": "stripe.businessProfileId"
+    },
+    {
+      "id": "PAYVORA_CHANNELS",
+      "owner": "core",
+      "config": "stripe.channels"
+    },
+    {
+      "id": "PAYVORA_VERIFIED_CHANNELS",
+      "owner": "core",
+      "config": "verifiedChannels"
+    },
+    {
+      "id": "PAYVORA_CURRENCY",
+      "owner": "core",
+      "config": "currency"
+    },
+    {
+      "id": "PAYVORA_LIVE_AUTHORIZED",
+      "owner": "core",
+      "config": "liveAuthorized"
+    },
+    {
+      "id": "PAYVORA_TAX_MODE",
+      "owner": "core",
+      "config": "stripe.tax.mode"
+    },
+    {
+      "id": "PAYVORA_TAX_BEHAVIOR",
+      "owner": "core",
+      "config": "stripe.tax.defaultTaxBehavior"
+    },
+    {
+      "id": "PAYVORA_TAX_CODE",
+      "owner": "core",
+      "config": "stripe.tax.defaultTaxCode"
+    },
+    {
+      "id": "PAYVORA_TAX_ON_ERROR",
+      "owner": "core",
+      "config": "stripe.tax.onCalculationError"
+    },
+    {
+      "id": "PAYVORA_RETENTION_WEBHOOK_INBOX_DAYS",
+      "owner": "core",
+      "config": "retention.webhookInboxDays"
+    },
+    {
+      "id": "PAYVORA_RETENTION_PUBLISHED_OUTBOX_DAYS",
+      "owner": "core",
+      "config": "retention.publishedOutboxDays"
+    },
+    {
+      "id": "PAYVORA_RETENTION_EXPIRED_CHALLENGES_DAYS",
+      "owner": "agent-payments",
+      "config": "retention.expiredChallengesDays"
+    },
+    {
+      "id": "PAYVORA_RETENTION_SETTLED_RESERVATIONS_DAYS",
+      "owner": "credit-reservations",
+      "config": "retention.settledReservationsDays"
+    },
+    {
+      "id": "PAYVORA_RETENTION_BATCH_SIZE",
+      "owner": "core",
+      "config": "retention.batchSize"
+    },
+    {
+      "id": "PAYVORA_RETENTION_AUTO_PRUNE",
+      "owner": "core",
+      "config": "retention.autoPruneInWorker"
+    },
+    {
+      "id": "PAYVORA_BUYER_BASE_URL",
+      "owner": "guest-orders",
+      "config": null,
+      "note": "Buyer CLI only. Not read by configFromEnv."
+    },
+    {
+      "id": "PAYVORA_ORDER_ACCESS_TOKEN",
+      "owner": "guest-orders",
+      "config": null,
+      "note": "Buyer CLI only. Not read by configFromEnv."
+    },
+    {
+      "id": "PAYVORA_SPT_TOKEN",
+      "owner": "agent-payments",
+      "config": null,
+      "note": "Buyer CLI only. Not read by configFromEnv."
+    },
+    {
+      "id": "PAYVORA_PAYMENT_CREDENTIAL",
+      "owner": "agent-payments",
+      "config": null,
+      "note": "Buyer CLI only. Not read by configFromEnv."
+    },
+    {
+      "id": "PAYVORA_MYSQL_URL",
+      "owner": "core",
+      "config": null,
+      "note": "Test harness only. Not read by configFromEnv."
+    }
+  ],
+  "commands": [
+    {
+      "id": "info --json",
+      "owner": "core"
+    },
+    {
+      "id": "doctor --json",
+      "owner": "core"
+    },
+    {
+      "id": "migrate",
+      "owner": "core"
+    },
+    {
+      "id": "migrate status",
+      "owner": "core"
+    },
+    {
+      "id": "inspect --json",
+      "owner": "core"
+    },
+    {
+      "id": "init --json",
+      "owner": "core"
+    },
+    {
+      "id": "init --apply",
+      "owner": "core"
+    },
+    {
+      "id": "docs --topic <topic>",
+      "owner": "core"
+    },
+    {
+      "id": "reconcile --json",
+      "owner": "core"
+    },
+    {
+      "id": "reconcile --apply",
+      "owner": "core"
+    },
+    {
+      "id": "reconcile --enable-tax-on-existing-subscriptions",
+      "owner": "core"
+    },
+    {
+      "id": "manifest --json",
+      "owner": "core"
+    },
+    {
+      "id": "migrate plan",
+      "owner": "core"
+    },
+    {
+      "id": "config validate --json",
+      "owner": "core"
+    },
+    {
+      "id": "discovery export --json",
+      "owner": "core"
+    },
+    {
+      "id": "test --scenario <name>",
+      "owner": "core"
+    },
+    {
+      "id": "buy <action> --base-url <url>",
+      "owner": "guest-orders"
+    },
+    {
+      "id": "catalog seed --starter",
+      "owner": "catalog"
+    },
+    {
+      "id": "catalog sync --all",
+      "owner": "catalog"
+    },
+    {
+      "id": "catalog upsert-plan",
+      "owner": "catalog"
+    },
+    {
+      "id": "catalog set-price",
+      "owner": "catalog"
+    },
+    {
+      "id": "worker run --once --register <module>",
+      "owner": "core"
+    },
+    {
+      "id": "init --recipe nest|next|node",
+      "owner": "core"
+    },
+    {
+      "id": "mcp",
+      "owner": "guest-orders"
+    }
+  ],
+  "touches": [
+    {
+      "id": "debit-sums-held-reservations",
+      "features": [
+        "credits",
+        "credit-reservations"
+      ],
+      "reader": "credits",
+      "writer": "credit-reservations",
+      "file": "packages/payvora/src/server/modules/credits.ts",
+      "functions": [
+        "createCredits",
+        "applyCreditMutation",
+        "reserveCredits",
+        "captureReservation",
+        "balanceView",
+        "assertSpendingLimit"
+      ],
+      "action": "read",
+      "later": "skip",
+      "detail": "Debit, capture, and the balance view add sumHeldReservations to the available balance. When credit-reservations is off, treat the held sum as zero. Do not make credits require credit-reservations."
+    },
+    {
+      "id": "spending-limit-sums-held-reservations",
+      "features": [
+        "credits",
+        "credit-reservations"
+      ],
+      "reader": "credits",
+      "writer": "credit-reservations",
+      "file": "packages/payvora/src/server/modules/accounts.ts",
+      "functions": [
+        "spendingUsage"
+      ],
+      "action": "read",
+      "later": "skip",
+      "detail": "The spending-limit usage adds held reservations to used credits. When credit-reservations is off, omit that sum."
+    },
+    {
+      "id": "debit-reads-block-and-debt",
+      "features": [
+        "core",
+        "credits",
+        "credit-debt"
+      ],
+      "reader": "credits",
+      "writer": "core",
+      "file": "packages/payvora/src/server/modules/credits.ts",
+      "functions": [
+        "createCredits",
+        "applyCreditMutation",
+        "reserveCredits"
+      ],
+      "action": "read",
+      "later": "skip",
+      "detail": "Debit, including the tryDebitWithAutoTopUp method, and reserve read blocked_at, which stays core and is always enforced. They also read credit_debt and blockDebitWhenInDebt. When credit-debt is off, skip the debt check. A credit grant in applyCreditMutation repays credit_debt before it writes a lot. Skip that repayment when credit-debt is off. Do not make credits require credit-debt."
+    },
+    {
+      "id": "reconcile-sweeps-optional-features",
+      "features": [
+        "core",
+        "vouchers",
+        "credit-reservations",
+        "custom-contracts",
+        "credit-drips",
+        "subscriptions",
+        "credits"
+      ],
+      "reader": "core",
+      "writer": "core",
+      "file": "packages/payvora/src/server/modules/reconcile.ts",
+      "functions": [
+        "runReconcile"
+      ],
+      "action": "read",
+      "later": "skip",
+      "detail": "runReconcile reports and then expires vouchers, reservations, manual plans, drips, credit lots, and scheduled downgrades. The same sweeps run from workerCommand. Skip each sweep when its feature is off. Core does not require those features."
+    },
+    {
+      "id": "webhook-calls-trials",
+      "features": [
+        "core",
+        "trials"
+      ],
+      "reader": "core",
+      "writer": "trials",
+      "file": "packages/payvora/src/server/modules/webhooks.ts",
+      "functions": [
+        "createWebhooks"
+      ],
+      "action": "write",
+      "later": "skip",
+      "detail": "handleEvent calls trials.noteTrialEnding for customer.subscription.trial_will_end and trials.noteSetupFailed for setup_intent.setup_failed. Skip both when trials is off."
+    },
+    {
+      "id": "renewal-rolls-credit-lots",
+      "features": [
+        "subscriptions",
+        "credits",
+        "credit-drips",
+        "seats",
+        "addons",
+        "catalog-versions"
+      ],
+      "reader": "subscriptions",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/payvora-billing.ts",
+      "functions": [
+        "activateSubscription",
+        "onInvoicePaid"
+      ],
+      "action": "write",
+      "later": "skip",
+      "detail": "Both call releaseSubscriptionCredits in credits.ts. That grant reads catalog-versions through catalogs.perPeriodCredits, multiplies by seat_quantity when the plan scales with seats, adds addon credits, and inserts a credit drip for an annual monthly drip. Skip the grant when credits is off. Skip the seat multiplier when seats is off. Skip the addon amount when addons is off. Skip the drip insert when credit-drips is off. Skip the catalog-entry override when catalog-versions is off and use the plan credits. Subscriptions does not require credits."
+    },
+    {
+      "id": "plan-change-rolls-credit-lots",
+      "features": [
+        "subscriptions",
+        "credits",
+        "catalog-versions"
+      ],
+      "reader": "subscriptions",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/modules/subscriptions.ts",
+      "functions": [
+        "createSubscriptions"
+      ],
+      "action": "write",
+      "later": "skip",
+      "detail": "The applyDueDowngrades method calls credits.rollPlanLots and catalogs.termsFor. applyCreditMutation also rolls lots when the reason is subscription_renewal or subscription_upgrade. Skip the lot roll when credits is off. Skip the versioned terms when catalog-versions is off."
+    },
+    {
+      "id": "refund-clawback-credits-and-debt",
+      "features": [
+        "core",
+        "credits",
+        "credit-debt"
+      ],
+      "reader": "core",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/payvora-billing.ts",
+      "functions": [
+        "refundOrder",
+        "refundPurchase",
+        "refundPaymentLog"
+      ],
+      "action": "write",
+      "later": "skip",
+      "detail": "Those refunds call applyClawback in credits.ts. applyChargeRefund and applyDispute in money.ts do the same for charge.refunded and a lost dispute. applyClawback zeroes matching credit lots and, when allowNegativeCreditBalance leaves a shortfall, calls recordCreditDebt. Skip the lot write when credits is off. Skip the debt write when credit-debt is off. These functions do not update voucher batches, vouchers, or voucher redemptions."
+    },
+    {
+      "id": "voucher-revoke-writes-lots-and-debt",
+      "features": [
+        "vouchers",
+        "credits",
+        "credit-debt"
+      ],
+      "reader": "vouchers",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/modules/vouchers.ts",
+      "functions": [
+        "removeUnspent"
+      ],
+      "action": "write",
+      "later": "skip",
+      "detail": "Expiry and revoke zero the redemption lot and a revoke can call recordCreditDebt. vouchers already requires credits, so that edge stays. Skip the debt write when credit-debt is off. Do not make vouchers require credit-debt."
+    },
+    {
+      "id": "catalog-resolution-reads-versions",
+      "features": [
+        "catalog",
+        "catalog-versions"
+      ],
+      "reader": "catalog",
+      "writer": "catalog-versions",
+      "file": "packages/payvora/src/server/modules/catalogs.ts",
+      "functions": [
+        "resolveForAccount",
+        "termsFor",
+        "perPeriodCredits"
+      ],
+      "action": "read",
+      "later": "skip",
+      "detail": "Checkout, purchases, downgrades, and credit release read the bound or overlay catalog. When catalog-versions is off, resolve the live plan price and the plan creditsPerPeriod. Do not make catalog require catalog-versions."
+    },
+    {
+      "id": "card-trial-grants-trial-lots",
+      "features": [
+        "trials",
+        "credits"
+      ],
+      "reader": "trials",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/modules/trials.ts",
+      "functions": [
+        "startTrial"
+      ],
+      "action": "write",
+      "later": "reject",
+      "detail": "startTrial calls credits.grant with the trial bucket. trials does not require credits. Reject trialCredits greater than zero when credits is off. A zero grant can be skipped. applyConversion calls releaseSubscriptionCredits, which follows the renewal touch."
+    },
+    {
+      "id": "metered-overage-when-lots-are-empty",
+      "features": [
+        "credits",
+        "metered-overage"
+      ],
+      "reader": "credits",
+      "writer": "metered-overage",
+      "file": "packages/payvora/src/server/modules/credits.ts",
+      "functions": [
+        "applyCreditMutation",
+        "captureReservation"
+      ],
+      "action": "write",
+      "later": "skip",
+      "detail": "A debit or capture that cannot be covered by lots bills the meter when the plan overage mode is metered and the account has overage enabled. Skip that path when metered-overage is off and return the insufficient-credits result. Do not make credits require metered-overage. Checkout createSubscription and payvora-purchases checkoutPurchase call overageLine in checkout.ts and should skip the extra subscription item the same way."
+    },
+    {
+      "id": "machine-payment-creates-subscription",
+      "features": [
+        "account-purchases",
+        "agent-payments",
+        "subscriptions"
+      ],
+      "reader": "account-purchases",
+      "writer": "subscriptions",
+      "file": "packages/payvora/src/server/payvora-purchases.ts",
+      "functions": [
+        "payPurchase",
+        "settleAccountPurchase"
+      ],
+      "action": "write",
+      "later": "reject",
+      "detail": "An SPT or MPP purchase whose kind is subscription calls taxedSubscriptionFromCharge and then activateSubscription. Reject that kind when subscriptions is off. A credit-package machine purchase does not create a subscription. Do not make account-purchases require subscriptions. Guest-order SPT and MPP charges stay on the order and do not create a subscription."
+    },
+    {
+      "id": "auto-top-up-uses-plan-prices",
+      "features": [
+        "credits",
+        "auto-top-up"
+      ],
+      "reader": "credits",
+      "writer": "auto-top-up",
+      "file": "packages/payvora/src/server/modules/credits.ts",
+      "functions": [
+        "createCredits"
+      ],
+      "action": "read",
+      "later": "reject",
+      "detail": "The tryDebitWithAutoTopUp method reads plan top-up prices and invoices one. Reject that call when auto-top-up is off. Ordinary debit does not read those prices. Do not make credits require auto-top-up. The updateSettings method on createAccounts writes auto_purchase_extra_credits; skip that field when auto-top-up is off."
+    },
+    {
+      "id": "addon-credits-need-credits",
+      "features": [
+        "addons",
+        "credits"
+      ],
+      "reader": "addons",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/modules/catalog.ts",
+      "functions": [
+        "upsertAddon"
+      ],
+      "action": "write",
+      "later": "reject",
+      "detail": "upsertAddon accepts creditsPerPeriod of zero. syncSubscriptionItems in subscriptions.ts adds addon.creditsPerPeriod into the credit grant. Reject a positive creditsPerPeriod when credits is off. Skip the addon credit amount when credits is off. Do not make addons require credits."
+    },
+    {
+      "id": "save-offer-grants-credits",
+      "features": [
+        "subscriptions",
+        "credits"
+      ],
+      "reader": "subscriptions",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/modules/subscriptions.ts",
+      "functions": [
+        "createSubscriptions"
+      ],
+      "action": "write",
+      "later": "reject",
+      "detail": "The grantSaveOffer method calls credits.grant. Reject it when credits is off. Subscriptions does not require credits."
+    },
+    {
+      "id": "checkout-reads-discounts-addons-and-seats",
+      "features": [
+        "subscriptions",
+        "discounts",
+        "addons",
+        "seats",
+        "metered-overage",
+        "catalog-versions"
+      ],
+      "reader": "subscriptions",
+      "writer": "subscriptions",
+      "file": "packages/payvora/src/server/modules/checkout.ts",
+      "functions": [
+        "createSubscription"
+      ],
+      "action": "read",
+      "later": "reject",
+      "detail": "createSubscription validates a discount code, attaches add-ons, sends a seat quantity, and calls overageLine and catalogs.termsFor. Reject a request that sends add-ons, a quantity above one, or a promotion code when that feature is off. Skip the versioned terms and the overage item when those features are off. trialPeriodDays on this Checkout session is a Stripe subscription trial argument. It does not write payvora_trials, so it stays on subscriptions and is not gated by the trials feature."
+    },
+    {
+      "id": "prune-deletes-challenges-and-reservations",
+      "features": [
+        "core",
+        "agent-payments",
+        "credit-reservations"
+      ],
+      "reader": "core",
+      "writer": "core",
+      "file": "packages/payvora/src/server/modules/maintenance.ts",
+      "functions": [
+        "createMaintenance"
+      ],
+      "action": "write",
+      "later": "skip",
+      "detail": "prune deletes expired challenges and settled reservations along with the webhook inbox and published outbox. Skip the challenge delete when agent-payments is off and the reservation delete when credit-reservations is off."
+    },
+    {
+      "id": "manual-plan-expiry-closes-credits",
+      "features": [
+        "custom-contracts",
+        "credits"
+      ],
+      "reader": "custom-contracts",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/modules/accounts.ts",
+      "functions": [
+        "createAccounts"
+      ],
+      "action": "write",
+      "later": "skip",
+      "detail": "The expireDueManualPlans method calls closePlanCredits. Skip the lot close when credits is off and still clear the manual-plan columns. custom-contracts does not require credits."
+    }
+  ],
+  "pairs": [
+    {
+      "features": "credit-reservations+credits",
+      "touchIds": [
+        "debit-sums-held-reservations",
+        "spending-limit-sums-held-reservations"
+      ]
+    },
+    {
+      "features": "credit-debt+credits",
+      "touchIds": [
+        "debit-reads-block-and-debt",
+        "refund-clawback-credits-and-debt"
+      ]
+    },
+    {
+      "features": "credit-drips+credit-reservations+credits+custom-contracts+subscriptions+vouchers",
+      "touchIds": [
+        "reconcile-sweeps-optional-features"
+      ]
+    },
+    {
+      "features": "trials",
+      "touchIds": [
+        "webhook-calls-trials"
+      ]
+    },
+    {
+      "features": "addons+catalog-versions+credit-drips+credits+seats+subscriptions",
+      "touchIds": [
+        "renewal-rolls-credit-lots"
+      ]
+    },
+    {
+      "features": "catalog-versions+credits+subscriptions",
+      "touchIds": [
+        "plan-change-rolls-credit-lots"
+      ]
+    },
+    {
+      "features": "credit-debt+credits+vouchers",
+      "touchIds": [
+        "voucher-revoke-writes-lots-and-debt"
+      ]
+    },
+    {
+      "features": "catalog+catalog-versions",
+      "touchIds": [
+        "catalog-resolution-reads-versions"
+      ]
+    },
+    {
+      "features": "credits+trials",
+      "touchIds": [
+        "card-trial-grants-trial-lots"
+      ]
+    },
+    {
+      "features": "credits+metered-overage",
+      "touchIds": [
+        "metered-overage-when-lots-are-empty"
+      ]
+    },
+    {
+      "features": "account-purchases+agent-payments+subscriptions",
+      "touchIds": [
+        "machine-payment-creates-subscription"
+      ]
+    },
+    {
+      "features": "auto-top-up+credits",
+      "touchIds": [
+        "auto-top-up-uses-plan-prices"
+      ]
+    },
+    {
+      "features": "addons+credits",
+      "touchIds": [
+        "addon-credits-need-credits"
+      ]
+    },
+    {
+      "features": "credits+subscriptions",
+      "touchIds": [
+        "save-offer-grants-credits"
+      ]
+    },
+    {
+      "features": "addons+catalog-versions+discounts+metered-overage+seats+subscriptions",
+      "touchIds": [
+        "checkout-reads-discounts-addons-and-seats"
+      ]
+    },
+    {
+      "features": "agent-payments+credit-reservations",
+      "touchIds": [
+        "prune-deletes-challenges-and-reservations"
+      ]
+    },
+    {
+      "features": "credits+custom-contracts",
+      "touchIds": [
+        "manual-plan-expiry-closes-credits"
+      ]
+    }
+  ]
+}

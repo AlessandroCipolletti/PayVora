@@ -59,6 +59,7 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Shared payment tokens](docs/guides/direct-spt.md)
 - [Recipes](docs/recipes/owner-billing.md)
 - [Capabilities](docs/agents/capabilities.json) — `payvora manifest --json` and `import { readManifest } from 'payvora/manifest'`.
+- [Feature map](docs/internal/feature-map.md) — coupling map only. Behavior is unchanged. Machine-readable copy: [feature-map.json](docs/internal/feature-map.json).
 - [Integration manifest](payvora.integration.json)
 - [Releasing](docs/releasing.md)
 - [Security](SECURITY.md)
