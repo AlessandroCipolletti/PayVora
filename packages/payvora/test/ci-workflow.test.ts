@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -19,6 +20,17 @@ function jobBlock(text: string, id: string): string {
     return text.slice(start)
   }
   return text.slice(start, start + marker.length + next)
+}
+
+function decideFixture(input: { author: string; headSha: string; ciSha: string; messages: string[] }): string {
+  const dir = mkdtempSync(join(tmpdir(), 'payvora-dependabot-'))
+  const file = join(dir, 'input.json')
+  writeFileSync(file, JSON.stringify(input))
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', join(root, 'scripts/dependabot-auto-merge.ts'), '--fixture', file], {
+    encoding: 'utf8',
+  })
+  assert.equal(result.status, 0, result.stderr || result.stdout)
+  return result.stdout.trim()
 }
 
 function classify(version: string, expectedMajor: string): string {
@@ -62,32 +74,54 @@ test('monthly CI stays on Node 22 and Node 26 and the Stripe placeholder does no
   }
 })
 
-test('Dependabot groups routine updates and auto-merges only patch and minor pull requests', () => {
+test('Dependabot groups routine updates and merges them only after CI succeeds', () => {
   const config = readFileSync(join(root, '.github/dependabot.yml'), 'utf8')
   assert.equal(config.includes('major'), false)
   assert.equal((config.match(/package-ecosystem: npm/g) ?? []).length, 1)
   assert.equal((config.match(/package-ecosystem: github-actions/g) ?? []).length, 1)
   assert.equal((config.match(/directory: "\/"/g) ?? []).length, 2)
   assert.equal((config.match(/- minor\n\s+- patch/g) ?? []).length, 2)
+  assert.match(config, /versioning-strategy: increase-if-necessary/)
   const workflow = readFileSync(join(root, '.github/workflows/dependabot-auto-merge.yml'), 'utf8')
+  const ci = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8')
+  assert.match(ci, /^name: ci\n/)
   const jobsAt = workflow.indexOf('\njobs:\n')
   assert.ok(jobsAt !== -1)
   const header = workflow.slice(0, jobsAt)
+  assert.match(header, /workflow_run:/)
+  assert.match(header, /workflows: \[ci\]/)
   assert.match(header, /permissions:\n {2}contents: read/)
   assert.equal(header.includes('contents: write'), false)
   assert.equal(header.includes('pull-requests: write'), false)
-  const job = jobBlock(workflow, 'auto-merge')
-  assert.match(job, /github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'/)
-  assert.match(job, /contents: write/)
-  assert.match(job, /pull-requests: write/)
-  assert.match(job, /github-token: \$\{\{ github\.token \}\}/)
-  assert.match(job, /version-update:semver-patch/)
-  assert.match(job, /version-update:semver-minor/)
-  assert.equal(job.includes('semver-major'), false)
-  assert.match(job, /gh pr merge --auto --squash/)
+  assert.equal(workflow.includes('pull_request:'), false)
   assert.equal(workflow.includes('pull_request_target'), false)
   assert.equal(workflow.includes('secrets.'), false)
+  const classify = jobBlock(workflow, 'classify')
+  const merge = jobBlock(workflow, 'merge')
+  assert.match(classify, /conclusion == 'success'/)
+  assert.match(classify, /actor\.login == 'dependabot\[bot\]'/)
+  assert.match(classify, /head_repository\.full_name == github\.repository/)
+  assert.match(classify, /contents: read/)
+  assert.equal(classify.includes('contents: write'), false)
+  assert.match(classify, /actions\/checkout@v4/)
+  assert.equal(classify.includes('ref:'), false)
+  assert.match(classify, /scripts\/dependabot-auto-merge\.ts --decide/)
+  assert.equal(merge.includes('actions/checkout'), false)
+  assert.match(merge, /needs: classify/)
+  assert.match(merge, /needs\.classify\.outputs\.merge == 'true'/)
+  assert.match(merge, /contents: write/)
+  assert.match(merge, /pull-requests: write/)
+  assert.match(merge, /gh pr merge --auto --squash --match-head-commit/)
   assert.match(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), /Dependency updates come from Dependabot/)
+  const sha = 'a'.repeat(40)
+  const patch = 'updated-dependencies:\n- dependency-name: eslint\n  update-type: version-update:semver-patch\n'
+  const minor = '  update-type: "version-update:semver-minor"'
+  const major = '  update-type: version-update:semver-major'
+  assert.equal(decideFixture({ author: 'dependabot[bot]', headSha: sha, ciSha: sha, messages: [patch, minor] }), 'true')
+  assert.equal(decideFixture({ author: 'dependabot[bot]', headSha: sha, ciSha: sha, messages: [patch, major] }), 'false')
+  assert.equal(decideFixture({ author: 'dependabot[bot]', headSha: sha, ciSha: sha, messages: ['Bump eslint from 1.2.3 to 1.2.4'] }), 'false')
+  assert.equal(decideFixture({ author: 'someone', headSha: sha, ciSha: sha, messages: [patch] }), 'false')
+  assert.equal(decideFixture({ author: 'dependabot[bot]', headSha: sha, ciSha: 'b'.repeat(40), messages: [patch] }), 'false')
 })
 
 test('the monthly Node check rejects a substitute and a Node 22 below the engines minimum', () => {
