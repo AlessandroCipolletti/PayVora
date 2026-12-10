@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Dependencies
+
+Dependency updates come from Dependabot. Patch and minor updates auto-merge after CI passes, and major updates stay open for review.
+
 ### Monthly CI
 
 Once a month, CI runs the full check and the recipes on Node 22 and Node 26. A placeholder job runs the existing Stripe test-mode script, succeeds when the test key is unset, and does not fail the release.
