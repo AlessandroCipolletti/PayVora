@@ -16,6 +16,7 @@ export interface StripeSession {
   failures: FailureRecord[]
   created: CreatedObject[]
   versions: string[]
+  checkoutBodies: string[]
   customerCount: number
   subscriptionsByCustomer: Map<string, number>
 }
@@ -26,7 +27,7 @@ export function redact(text: string, secretKey: string): string {
 }
 
 export function createStripeSession(): StripeSession {
-  return { failures: [], created: [], versions: [], customerCount: 0, subscriptionsByCustomer: new Map() }
+  return { failures: [], created: [], versions: [], checkoutBodies: [], customerCount: 0, subscriptionsByCustomer: new Map() }
 }
 
 export function wrapStripeFetch(fetchImpl: typeof fetch, secretKey: string, session: StripeSession): typeof fetch {
@@ -36,6 +37,9 @@ export function wrapStripeFetch(fetchImpl: typeof fetch, secretKey: string, sess
     const path = stripePath(url)
     session.versions.push(headerValue(init?.headers, 'Stripe-Version'))
     const body = typeof init?.body === 'string' ? init.body : ''
+    if (method === 'POST' && path === '/v1/checkout/sessions') {
+      session.checkoutBodies.push(body)
+    }
     refuseLimit(method, path, body, session)
     const response = await fetchImpl(input, init)
     const requestId = response.headers.get('request-id') ?? ''

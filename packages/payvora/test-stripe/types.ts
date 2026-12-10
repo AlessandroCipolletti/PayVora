@@ -15,6 +15,12 @@ export interface StripeCustomerView {
   metadata: Record<string, string>
 }
 
+export interface ObservedEvent {
+  type: string
+  accountId?: string | null
+  data?: Record<string, unknown>
+}
+
 export interface ScenarioAssert {
   equal(actual: unknown, expected: unknown): void
   ok(value: unknown): void
@@ -30,7 +36,7 @@ export interface ScenarioContext {
   }
   clock: { id: string; now(): Date; noteShortestInterval(interval: 'day' | 'week' | 'month' | 'year', count?: number): void }
   events: {
-    waitForEvent(type: string, predicate: (event: { type: string; data?: Record<string, unknown> }) => boolean, timeoutMs: number): Promise<{ type: string }>
+    waitForEvent(type: string, predicate: (event: ObservedEvent) => boolean, timeoutMs: number): Promise<ObservedEvent>
     deliverPendingEvents(): Promise<void>
     drainOutbox(): Promise<void>
     runWorkerOnce(): Promise<void>
@@ -67,6 +73,30 @@ export interface ScenarioActions {
   attachIntent(orderId: string, status: 'processing' | 'succeeded' | 'failed'): Promise<string>
   priceActive(priceId: string): Promise<boolean>
   closeDispute(paymentIntentId: string, status: 'won' | 'lost', evidence: string, amount: number): Promise<void>
+  checkoutFields(sessionId: string): Promise<CheckoutFieldSnapshot>
+  confirmSetup(setupIntentId: string): Promise<void>
+  armAuthentication(subscriptionId: string, on: boolean): Promise<void>
+  armRenewalDecline(subscriptionId: string): Promise<void>
+  recoverPastDue(customerId: string, subscriptionId: string): Promise<void>
+  portalFields(configurationId: string): Promise<PortalFieldSnapshot>
+  scheduleEvent(scheduleId: string, type: 'subscription_schedule.completed' | 'subscription_schedule.released' | 'subscription_schedule.canceled'): Promise<string>
+  scheduleStatus(scheduleId: string): Promise<string>
+  stalePastDue(subscriptionId: string): Promise<string>
+  subscriptionEvent(subscriptionId: string, type: 'customer.subscription.updated' | 'customer.subscription.deleted'): Promise<string>
+}
+
+export interface CheckoutFieldSnapshot {
+  metadata: Record<string, string>
+  allowPromotionCodes: boolean
+  trialPeriodDays: number | null
+  additionalPriceId: string | null
+  billingThresholdMinor: number | null
+}
+
+export interface PortalFieldSnapshot {
+  allowCancel: boolean
+  allowPlanSwitch: boolean
+  customerUpdates: string[]
 }
 
 export interface Scenario {

@@ -65,9 +65,16 @@ interface FakePrice {
 }
 
 export class FakeStripe implements StripePort {
-  constructor(options?: { testMode?: { customerTestClock?: string } }) {
+  private readonly clockNow: () => Date
+
+  constructor(options?: { testMode?: { customerTestClock?: string }; now?: () => Date }) {
     installStripeChecks(this, stripeContracts)
-    void options
+    void options?.testMode
+    this.clockNow = options?.now ?? (() => new Date())
+  }
+
+  private periodEnd(days: number): number {
+    return Math.floor(this.clockNow().getTime() / 1000) + days * 24 * 60 * 60
   }
 
   readonly stripeEvents: StripeEvent[] = []
@@ -233,7 +240,7 @@ export class FakeStripe implements StripePort {
       customer: input.customerId,
       status: 'active',
       cancel_at_period_end: false,
-      current_period_end: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+      current_period_end: this.periodEnd(30),
       metadata: metadataWithUntaxed(input.metadata, untaxedCode),
       billingThresholdMinor: input.billingThresholdMinor,
       collection_method: 'send_invoice',
@@ -534,9 +541,13 @@ export class FakeStripe implements StripePort {
         requiresAction: { clientSecret: `${paymentIntentId}_secret`, paymentIntentId, invoiceId },
       }
     }
+    const currentAmount = subscription.items.data[0]?.price.unit_amount ?? 0
+    let charged = currentAmount
     if (input.priceId) {
       const price = this.prices.get(input.priceId)
       if (!price) throw new PayvoraError('PRICE_NOT_FOUND')
+      const prorated = input.prorationBehavior === 'always_invoice' || input.prorationBehavior === 'create_prorations'
+      charged = prorated ? Math.max(0, price.unitAmount - currentAmount) : price.unitAmount
       const base = subscription.items.data[0]
       subscription.items.data = [{ id: base?.id ?? createId('si'), quantity: input.quantity ?? base?.quantity ?? 1, price: { id: price.id, unit_amount: price.unitAmount, currency: price.currency, recurring: price.interval ? { interval: price.interval } : undefined } }]
     }
@@ -554,12 +565,14 @@ export class FakeStripe implements StripePort {
     }
     if (input.billingThresholdMinor && input.billingThresholdMinor > 0) subscription.billingThresholdMinor = input.billingThresholdMinor
     if (input.billingCycleAnchor === 'now') {
-      subscription.current_period_end = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60
+      subscription.current_period_end = this.periodEnd(30)
     }
     let invoiceEvent: StripeEvent | undefined
     if (input.priceId || input.billingCycleAnchor === 'now') {
       const price = subscription.items.data[0]?.price
       const early = input.metadata?.payvora_early_renewal === '1'
+      const discount = input.couponId ? charged : 0
+      const total = Math.max(0, charged - discount)
       invoiceEvent = {
         id: createId('evt'),
         type: 'invoice.paid',
@@ -569,7 +582,11 @@ export class FakeStripe implements StripePort {
             object: 'invoice',
             billing_reason: early ? 'subscription_cycle' : 'subscription_update',
             subscription: subscription.id,
-            amount_paid: input.couponId ? 0 : price?.unit_amount ?? 0,
+            amount_paid: total,
+            subtotal: charged,
+            total_discount_amounts: [{ amount: discount }],
+            total_taxes: [{ amount: 0 }],
+            total,
             currency: price?.currency ?? 'usd',
             metadata: {
               payvora_credit_grant: input.creditGrant ?? 'none',
@@ -770,7 +787,7 @@ export class FakeStripe implements StripePort {
       customer: input.customerId,
       status: 'active',
       cancel_at_period_end: false,
-      current_period_end: input.trialEnd ?? Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+      current_period_end: input.trialEnd ?? this.periodEnd(30),
       metadata: metadataWithUntaxed(input.metadata, untaxedCode),
       automaticTax: Boolean(input.automaticTax) && !untaxedCode,
       items: { data: [{ price: { id: price.id, unit_amount: price.unitAmount, recurring: { interval: price.interval ?? 'month' } }, current_period_end: input.trialEnd }] },
@@ -810,7 +827,7 @@ export class FakeStripe implements StripePort {
         customer: session.customerId ?? '',
         status: session.trialPeriodDays ? 'trialing' : 'active',
         cancel_at_period_end: false,
-        current_period_end: Math.floor(Date.now() / 1000) + (session.trialPeriodDays ? session.trialPeriodDays : 30) * 24 * 60 * 60,
+        current_period_end: this.periodEnd(session.trialPeriodDays ? session.trialPeriodDays : 30),
         metadata: session.subscriptionMetadata,
         billingThresholdMinor: session.billingThresholdMinor,
         automaticTax: session.automaticTaxApplied === true,
@@ -866,6 +883,8 @@ export class FakeStripe implements StripePort {
     if (!subscription) throw new PayvoraError('STRIPE_ERROR', { subscriptionId }, 'Subscription not found')
     this.renewalCount += 1
     const price = subscription.items.data[0]?.price
+    const intervalDays = price?.recurring?.interval === 'year' ? 365 : price?.recurring?.interval === 'week' ? 7 : price?.recurring?.interval === 'day' ? 1 : 30
+    subscription.current_period_end += intervalDays * 24 * 60 * 60
     const invoiceId = createId('in')
     const amount = subscription.items.data.reduce((total, item) => total + (item.price?.unit_amount ?? 0) * (item.quantity ?? 1), 0)
     const storedPrice = price?.id ? this.prices.get(price.id) : undefined
@@ -1076,7 +1095,7 @@ export class FakeStripe implements StripePort {
       customer: input.customerId,
       status,
       cancel_at_period_end: false,
-      current_period_end: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+      current_period_end: this.periodEnd(30),
       metadata: metadataWithUntaxed(input.metadata, untaxedCode),
       default_payment_method: input.paymentMethodId,
       automaticTax: Boolean(input.automaticTax) && !untaxedCode,

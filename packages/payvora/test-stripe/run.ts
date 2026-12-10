@@ -90,7 +90,8 @@ async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: Suite
     const webhookSecret = cliSecret ?? `whsec_${randomBytes(16).toString('hex')}`
     wrapped = wrapStripeFetch(fetch, secretKey, session)
     clock = backend === 'stripe' ? await stripeClock(wrapped, secretKey, runId) : simulatedClock(runId)
-    const fake = backend === 'fake' ? new FakeStripe({ testMode: { customerTestClock: clock.id } }) : undefined
+    const activeClock = clock
+    const fake = backend === 'fake' ? new FakeStripe({ testMode: { customerTestClock: activeClock.id }, now: () => activeClock.now() }) : undefined
     const stripe = fake ?? new RealStripe({
       secretKey,
       fetchImpl: wrapped,
@@ -260,6 +261,7 @@ function createContext(input: {
     now: () => input.clock.now(),
     takeVersionError: () => input.server.takeVersionError(),
     versions: () => input.session.versions,
+    checkoutBodies: () => input.session.checkoutBodies,
     deliverPendingEvents,
     advanceClock,
     runId: input.runId,
@@ -314,13 +316,13 @@ async function readCustomer(backend: ScenarioBackend, fake: FakeStripe | undefin
   return { id: String(result.json.id), email: result.json.email ?? null, name: result.json.name ?? null, metadata }
 }
 
-function waitForEvent(payvora: Payvora, type: string, predicate: (event: { type: string; data?: Record<string, unknown> }) => boolean, timeoutMs: number): Promise<{ type: string }> {
+function waitForEvent(payvora: Payvora, type: string, predicate: (event: { type: string; accountId?: string | null; data?: Record<string, unknown> }) => boolean, timeoutMs: number): Promise<{ type: string; accountId?: string | null; data?: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       payvora.events.off(type as '*', handler)
       reject(new Error(`timed out waiting for ${type}`))
     }, timeoutMs)
-    const handler = async (event: { type: string; data?: Record<string, unknown> }) => {
+    const handler = async (event: { type: string; accountId?: string | null; data?: Record<string, unknown> }) => {
       if (!predicate(event)) {
         return
       }

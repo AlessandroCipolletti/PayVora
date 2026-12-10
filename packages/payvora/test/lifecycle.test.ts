@@ -228,6 +228,53 @@ test('interval switches, currency, proration, 3DS, and early renewal', async () 
   await payvora.close()
 })
 
+test('a prorated upgrade invoice matches the preview', async () => {
+  const { payvora, pro, accountId } = await subscribed('ws_prorate_invoice')
+  const preview = await payvora.subscriptions.previewChange({ accountId, planId: pro.id, interval: 'month', prorationMode: 'stripe_proration' })
+  const changed = await payvora.subscriptions.change({ accountId, planId: pro.id, billingInterval: 'month', intent: 'upgrade', prorationMode: 'stripe_proration' })
+  assert.equal(changed.kind, 'applied')
+  const payment = (await payvora.store.listPayments({ accountId, type: 'upgrade', limit: 5 })).items[0]
+  assert.equal(payment?.totalMinor, preview.total)
+  assert.equal(payment?.taxMinor, preview.tax)
+  assert.equal(payment?.subtotalMinor, preview.subtotal)
+  await payvora.close()
+})
+
+test('a due downgrade releases the schedule before changing the price', async () => {
+  const { payvora, stripe, accountId } = await subscribed('ws_due_order')
+  const lower = await payvora.catalog.upsertPlan({
+    slug: 'lower-due',
+    name: 'Lower due',
+    creditsPerPeriod: 100,
+    displayOrder: 0,
+    fullMonthlyListAmountCents: 900,
+    discountedMonthlyAmountCents: 900,
+    annualDisplayMonthlyAmountCents: 700,
+  })
+  await payvora.catalog.syncPlan(lower.id)
+  const scheduled = await payvora.subscriptions.change({ accountId, planId: lower.id, billingInterval: 'month', intent: 'downgrade' })
+  assert.equal(scheduled.kind, 'scheduled')
+  await payvora.store.updateAccount(accountId, { currentPeriodEnd: '2020-01-01T00:00:00.000Z' })
+  const order: string[] = []
+  const release = stripe.releaseSubscriptionSchedule.bind(stripe)
+  const update = stripe.updateSubscription.bind(stripe)
+  stripe.releaseSubscriptionSchedule = async (scheduleId) => {
+    order.push('release')
+    await release(scheduleId)
+  }
+  stripe.updateSubscription = async (input) => {
+    order.push('update')
+    const managed = [...stripe.schedules.values()].some((schedule) => schedule.subscriptionId === input.subscriptionId && schedule.status === 'active')
+    assert.equal(managed, false)
+    return update(input)
+  }
+  const applied = await payvora.subscriptions.applyDueDowngrades()
+  assert.deepEqual(applied.applied, [accountId])
+  assert.deepEqual(order, ['release', 'update'])
+  assert.equal((await payvora.accounts.get(accountId))?.planId, lower.id)
+  await payvora.close()
+})
+
 test('past-due refetch, setup intent recovery, uncollectible invoices, and save offers', async () => {
   const { payvora, stripe, starter, accountId } = await subscribed('ws_dunning')
   const account = await payvora.accounts.get(accountId)

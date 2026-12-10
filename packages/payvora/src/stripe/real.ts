@@ -909,8 +909,31 @@ function mapSubscription(subscription: Record<string, any>, fallbackCustomer: st
     current_period_end: subscriptionPeriodEndUnix(subscription),
     metadata: subscription.metadata ?? {},
     items: subscription.items ?? { data: [] },
+    pause_collection: mapPauseCollection(subscription.pause_collection),
+    default_payment_method: mapPaymentMethodId(subscription.default_payment_method),
     automaticTax: subscription.automatic_tax?.enabled === true,
   }
+}
+
+function mapPaymentMethodId(value: unknown): string | null {
+  if (typeof value === 'string' && value) {
+    return value
+  }
+  if (value && typeof value === 'object' && 'id' in value && typeof value.id === 'string') {
+    return value.id
+  }
+  return null
+}
+
+function mapPauseCollection(value: unknown): StripeSubscription['pause_collection'] {
+  if (!value || typeof value !== 'object') {
+    return null
+  }
+  const resumesAt = Number((value as { resumes_at?: unknown }).resumes_at)
+  if (!Number.isFinite(resumesAt)) {
+    return null
+  }
+  return { behavior: 'void', resumes_at: resumesAt }
 }
 
 function isAuthenticationRequired(error: unknown): boolean {

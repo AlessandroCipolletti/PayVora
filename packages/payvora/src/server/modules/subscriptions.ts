@@ -383,6 +383,13 @@ export function createSubscriptions(host: ModuleHost) {
         const price = (await store.listPrices(plan.id)).find((item) => item.interval === interval && item.currency === currency && item.stripePriceId)
         const terms = hasFeature(host, 'catalog-versions') ? await host.catalogs.termsFor(account, plan.id, interval, currency) : null
         const stripePriceId = terms?.stripePriceId ?? price?.stripePriceId
+        if (account.stripeScheduleId) {
+          try {
+            await host.requireStripe().releaseSubscriptionSchedule(account.stripeScheduleId)
+          } catch {
+            // Schedule may already have released at period end.
+          }
+        }
         if (stripePriceId) {
           await host.requireStripe().updateSubscription({
             subscriptionId: account.stripeSubscriptionId,
@@ -391,13 +398,6 @@ export function createSubscriptions(host: ModuleHost) {
             metadata: { accountId: account.accountId, planId: plan.id, billingInterval: interval, ...(terms?.metadata ?? {}) },
             creditGrant: 'none',
           })
-        }
-        if (account.stripeScheduleId) {
-          try {
-            await host.requireStripe().releaseSubscriptionSchedule(account.stripeScheduleId)
-          } catch {
-            // Schedule may already have released at period end.
-          }
         }
         await host.withEvents(() => store.transaction(async () => {
           if (hasFeature(host, 'credit-drips')) await store.cancelAccountCreditDrips(account.accountId)

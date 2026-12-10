@@ -4,7 +4,7 @@ import type { Payvora } from '../dist/server/index.js'
 import type { FakeStripe } from '../dist/stripe/fake.js'
 import { cards } from './cards.js'
 import { stripeCall } from './safety.js'
-import type { PostedWebhook, ScenarioActions } from './types.js'
+import type { CheckoutFieldSnapshot, PortalFieldSnapshot, PostedWebhook, ScenarioActions } from './types.js'
 
 export function createActions(input: {
   payvora: Payvora
@@ -16,10 +16,12 @@ export function createActions(input: {
   now(): Date
   takeVersionError(): string | null
   versions(): string[]
+  checkoutBodies(): string[]
   deliverPendingEvents(): Promise<void>
   advanceClock(to: Date): Promise<void>
   runId: string
 }): ScenarioActions {
+  const declinedRenewals = new Set<string>()
   const postWebhook = async (event: Record<string, unknown>): Promise<PostedWebhook> => {
     const payload = JSON.stringify(event)
     const signature = signStripeHeader(input.webhookSecret, payload, Math.floor(input.now().getTime() / 1000))
@@ -114,16 +116,21 @@ export function createActions(input: {
       }
     },
     async renew(subscriptionId) {
-      if (input.fake) {
-        const event = input.fake.emitRenewal(subscriptionId)
-        const posted = await postWebhook({ ...event, api_version: STRIPE_API_VERSION })
-        if (posted.status >= 400) {
-          throw new Error(posted.text || `Renewal webhook failed (${posted.status})`)
-        }
+      const next = new Date(input.now().getTime() + 32 * 24 * 60 * 60 * 1000)
+      const declined = declinedRenewals.delete(subscriptionId)
+      await input.advanceClock(next)
+      if (!input.fake) {
         return
       }
-      const next = new Date(input.now().getTime() + 32 * 24 * 60 * 60 * 1000)
-      await input.advanceClock(next)
+      if (declined) {
+        await failRenewal(input.fake, postWebhook, subscriptionId)
+        return
+      }
+      const event = input.fake.emitRenewal(subscriptionId)
+      const posted = await postWebhook({ ...event, api_version: STRIPE_API_VERSION })
+      if (posted.status >= 400) {
+        throw new Error(posted.text || `Renewal webhook failed (${posted.status})`)
+      }
     },
     async creditNoteCount(invoiceId) {
       if (input.fake) {
@@ -193,6 +200,156 @@ export function createActions(input: {
       const price = await stripeJson(input, 'GET', `/v1/prices/${priceId}`)
       return price.active === true
     },
+    async checkoutFields(sessionId) {
+      if (input.fake) {
+        const session = input.fake.sessions.get(sessionId)
+        if (!session) {
+          throw new Error('Checkout session was not recorded')
+        }
+        return {
+          metadata: { ...session.metadata },
+          allowPromotionCodes: session.allowPromotionCodes === true,
+          trialPeriodDays: session.trialPeriodDays ?? null,
+          additionalPriceId: session.additionalPriceId ?? null,
+          billingThresholdMinor: session.billingThresholdMinor ?? null,
+        }
+      }
+      return checkoutFieldsFromBody(input.checkoutBodies().at(-1) ?? '')
+    },
+    async confirmSetup(setupIntentId) {
+      if (input.fake) {
+        input.fake.confirmSetupIntent(setupIntentId, { fingerprint: `fp_${setupIntentId}`, funding: 'credit' })
+        return
+      }
+      await stripeJson(input, 'POST', `/v1/setup_intents/${setupIntentId}/confirm`, {
+        payment_method: 'pm_card_visa',
+      }, `${input.runId}:confirm:${setupIntentId}`)
+    },
+    async armAuthentication(subscriptionId, on) {
+      if (input.fake) {
+        input.fake.upgradeOutcome = on ? 'requires_action' : 'paid'
+        return
+      }
+      await stripeJson(input, 'POST', `/v1/subscriptions/${subscriptionId}`, {
+        default_payment_method: on ? 'pm_card_authenticationRequired' : 'pm_card_visa',
+      }, `${input.runId}:card:${subscriptionId}:${on ? '3ds' : 'visa'}`)
+    },
+    async armRenewalDecline(subscriptionId) {
+      declinedRenewals.add(subscriptionId)
+      if (input.fake) {
+        return
+      }
+      await stripeJson(input, 'POST', `/v1/subscriptions/${subscriptionId}`, {
+        default_payment_method: 'pm_card_chargeCustomerFail',
+      }, `${input.runId}:decline:${subscriptionId}`)
+    },
+    async recoverPastDue(customerId, subscriptionId) {
+      if (!input.fake) {
+        await stripeJson(input, 'POST', `/v1/subscriptions/${subscriptionId}`, {
+          default_payment_method: 'pm_card_visa',
+        }, `${input.runId}:recover:${subscriptionId}`)
+      }
+      const posted = await postWebhook({
+        id: `evt_setup_${subscriptionId}`,
+        object: 'event',
+        api_version: STRIPE_API_VERSION,
+        type: 'setup_intent.succeeded',
+        data: { object: { id: `seti_${subscriptionId}`, object: 'setup_intent', customer: customerId } },
+      })
+      if (posted.status >= 400) {
+        throw new Error(posted.text || `Recovery webhook failed (${posted.status})`)
+      }
+    },
+    async portalFields(configurationId): Promise<PortalFieldSnapshot> {
+      if (input.fake) {
+        const configuration = input.fake.portalConfigurations.find((item) => item.id === configurationId)
+        if (!configuration) {
+          throw new Error('Portal configuration was not recorded')
+        }
+        return {
+          allowCancel: configuration.features?.allowCancel !== false,
+          allowPlanSwitch: configuration.features?.allowPlanSwitch === true,
+          customerUpdates: configuration.features?.allowCustomerUpdate ? ['email', 'address'] : [],
+        }
+      }
+      const configuration = await stripeJson(input, 'GET', `/v1/billing_portal/configurations/${configurationId}`)
+      const updates = configuration.features?.customer_update?.allowed_updates
+      return {
+        allowCancel: configuration.features?.subscription_cancel?.enabled === true,
+        allowPlanSwitch: configuration.features?.subscription_update?.enabled === true,
+        customerUpdates: Array.isArray(updates) ? updates.map(String) : [],
+      }
+    },
+    async scheduleEvent(scheduleId, type) {
+      const id = `evt_${type}_${scheduleId}`
+      const posted = await postWebhook({
+        id,
+        object: 'event',
+        api_version: STRIPE_API_VERSION,
+        type,
+        data: { object: { id: scheduleId, object: 'subscription_schedule' } },
+      })
+      if (posted.status >= 400) {
+        throw new Error(posted.text || `Schedule webhook failed (${posted.status})`)
+      }
+      return id
+    },
+    async scheduleStatus(scheduleId) {
+      if (input.fake) {
+        const schedule = input.fake.schedules.get(scheduleId)
+        if (!schedule) {
+          throw new Error('Schedule was not recorded')
+        }
+        return schedule.status
+      }
+      const schedule = await stripeJson(input, 'GET', `/v1/subscription_schedules/${scheduleId}`)
+      return String(schedule.status ?? '')
+    },
+    async stalePastDue(subscriptionId) {
+      const id = `evt_stale_past_due_${subscriptionId}`
+      const live = input.fake
+        ? input.fake.subscriptions.get(subscriptionId)
+        : await stripeJson(input, 'GET', `/v1/subscriptions/${subscriptionId}`)
+      if (!live) {
+        throw new Error('Subscription was not recorded')
+      }
+      const posted = await postWebhook({
+        id,
+        object: 'event',
+        api_version: STRIPE_API_VERSION,
+        type: 'customer.subscription.updated',
+        data: { object: { ...live, object: 'subscription', status: 'past_due' } },
+      })
+      if (posted.status >= 400) {
+        throw new Error(posted.text || `Stale past-due webhook failed (${posted.status})`)
+      }
+      return id
+    },
+    async subscriptionEvent(subscriptionId, type) {
+      if (input.fake) {
+        const event = type === 'customer.subscription.deleted'
+          ? input.fake.emitSubscriptionDeleted(subscriptionId)
+          : input.fake.emitSubscriptionUpdated(subscriptionId, {})
+        const posted = await postWebhook({ ...event, api_version: STRIPE_API_VERSION })
+        if (posted.status >= 400) {
+          throw new Error(posted.text || `Subscription webhook failed (${posted.status})`)
+        }
+        return String(event.id)
+      }
+      const subscription = await stripeJson(input, 'GET', `/v1/subscriptions/${subscriptionId}`)
+      const id = `evt_${type}_${subscriptionId}`
+      const posted = await postWebhook({
+        id,
+        object: 'event',
+        api_version: STRIPE_API_VERSION,
+        type,
+        data: { object: { ...subscription, object: 'subscription' } },
+      })
+      if (posted.status >= 400) {
+        throw new Error(posted.text || `Subscription webhook failed (${posted.status})`)
+      }
+      return id
+    },
     async attachIntent(orderId, status) {
       const attempts = await input.payvora.store.listAttempts(orderId)
       const attempt = attempts.find((item) => item.state === 'attempting' || item.state === 'processing')
@@ -203,6 +360,47 @@ export function createActions(input: {
       await input.payvora.store.updateAttempt(attempt.id, { state: 'processing', paymentIntentId })
       return paymentIntentId
     },
+  }
+}
+
+function checkoutFieldsFromBody(body: string): CheckoutFieldSnapshot {
+  const params = new URLSearchParams(body)
+  const metadata: Record<string, string> = {}
+  for (const [key, value] of params.entries()) {
+    const match = key.match(/^metadata\[(.+)\]$/)
+    if (match?.[1]) {
+      metadata[match[1]] = value
+    }
+  }
+  const trial = params.get('subscription_data[trial_period_days]')
+  const threshold = params.get('subscription_data[billing_thresholds][amount_gte]')
+  return {
+    metadata,
+    allowPromotionCodes: params.get('allow_promotion_codes') === 'true',
+    trialPeriodDays: trial ? Number(trial) : null,
+    additionalPriceId: params.get('line_items[1][price]'),
+    billingThresholdMinor: threshold ? Number(threshold) : null,
+  }
+}
+
+async function failRenewal(fake: FakeStripe, postWebhook: (event: Record<string, unknown>) => Promise<PostedWebhook>, subscriptionId: string): Promise<void> {
+  const subscription = fake.subscriptions.get(subscriptionId)
+  if (!subscription) {
+    throw new Error('Subscription was not recorded')
+  }
+  subscription.status = 'past_due'
+  const invoiceId = `in_fail_${subscriptionId}`.replace(/[^A-Za-z0-9_]/g, '').slice(0, 60)
+  fake.openInvoices.push({ id: invoiceId, subscriptionId, customerId: subscription.customer, status: 'open' })
+  const failed = await postWebhook({
+    id: `evt_fail_${invoiceId}`,
+    object: 'event',
+    api_version: STRIPE_API_VERSION,
+    type: 'invoice.payment_failed',
+    data: { object: { id: invoiceId, object: 'invoice', subscription: subscriptionId, metadata: { accountId: subscription.metadata.accountId ?? '' } } },
+  })
+  const updated = await postWebhook({ ...fake.emitSubscriptionUpdated(subscriptionId, { status: 'past_due' }), api_version: STRIPE_API_VERSION })
+  if (failed.status >= 400 || updated.status >= 400) {
+    throw new Error(updated.text || failed.text || 'Renewal failure webhook failed')
   }
 }
 

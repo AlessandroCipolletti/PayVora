@@ -304,7 +304,7 @@ test('real stripe reuses prices, expands upgrade invoices, voids failed top-ups,
       if (url.endsWith('/pay')) return jsonError(402, 'card_declined')
       if (url.endsWith('/void')) return json({ id: 'in_fail', status: 'void' })
       if (url.endsWith('/subscriptions') && method === 'POST') return json({ id: 'sub_trial', customer: 'cus_1', status: 'trialing', current_period_end: 0, items: { data: [{ current_period_end: 1_900_000_000 }] }, metadata: {} })
-      if (url.includes('/subscriptions/sub_item') && method === 'GET') return json({ id: 'sub_item', customer: 'cus_1', status: 'active', current_period_end: 0, items: { data: [{ current_period_end: 99, price: { id: 'price_new', unit_amount: 1 } }] }, metadata: {} })
+      if (url.includes('/subscriptions/sub_item') && method === 'GET') return json({ id: 'sub_item', customer: 'cus_1', status: 'active', cancel_at_period_end: true, current_period_end: 0, default_payment_method: 'pm_saved', pause_collection: { behavior: 'void', resumes_at: 1_800_000_000 }, items: { data: [{ current_period_end: 99, price: { id: 'price_new', unit_amount: 1 } }] }, metadata: {} })
       return jsonError(404, 'missing')
     },
   })
@@ -335,6 +335,10 @@ test('real stripe reuses prices, expands upgrade invoices, voids failed top-ups,
 
   const loaded = await real.retrieveSubscription('sub_item')
   assert.equal(loaded.current_period_end, 99)
+  assert.equal(loaded.cancel_at_period_end, true)
+  assert.equal(loaded.default_payment_method, 'pm_saved')
+  assert.equal(loaded.pause_collection?.behavior, 'void')
+  assert.equal(loaded.pause_collection?.resumes_at, 1_800_000_000)
 
   await real.createCheckoutSession({ mode: 'payment', priceId: 'price_same', successUrl: urls.successUrl, cancelUrl: urls.cancelUrl, metadata: { kind: 'order', orderId: 'ord_1' }, idempotencyKey: 'guest-cs' })
   assert.doesNotMatch(calls.at(-1)?.body ?? '', /customer_update/)
