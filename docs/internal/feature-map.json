@@ -2028,99 +2028,148 @@
   "commands": [
     {
       "id": "info --json",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "doctor --json",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "migrate",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "migrate status",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "inspect --json",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "init --json",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "init --apply",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "docs --topic <topic>",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "reconcile --json",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "reconcile --apply",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "reconcile --enable-tax-on-existing-subscriptions",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "manifest --json",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "migrate plan",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "config validate --json",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "discovery export --json",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "test --scenario <name>",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "buy <action> --base-url <url>",
-      "owner": "guest-orders"
+      "owner": "guest-orders",
+      "source": "capabilities.cli"
     },
     {
       "id": "catalog seed --starter",
-      "owner": "catalog"
+      "owner": "catalog",
+      "source": "capabilities.cli"
     },
     {
       "id": "catalog sync --all",
-      "owner": "catalog"
+      "owner": "catalog",
+      "source": "capabilities.cli"
     },
     {
       "id": "catalog upsert-plan",
-      "owner": "catalog"
+      "owner": "catalog",
+      "source": "capabilities.cli"
     },
     {
       "id": "catalog set-price",
-      "owner": "catalog"
+      "owner": "catalog",
+      "source": "capabilities.cli"
     },
     {
       "id": "worker run --once --register <module>",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "init --recipe nest|next|node",
-      "owner": "core"
+      "owner": "core",
+      "source": "capabilities.cli"
     },
     {
       "id": "mcp",
-      "owner": "guest-orders"
+      "owner": "guest-orders",
+      "source": "capabilities.cli"
+    },
+    {
+      "id": "prune",
+      "owner": "core",
+      "source": "cli/main.ts"
+    },
+    {
+      "id": "prune --dry-run",
+      "owner": "core",
+      "source": "cli/main.ts"
+    },
+    {
+      "id": "catalog upsert-pack",
+      "owner": "catalog",
+      "source": "cli/commands.ts catalogCommand"
+    },
+    {
+      "id": "catalog upsert-one-time",
+      "owner": "catalog",
+      "source": "cli/commands.ts catalogCommand"
+    },
+    {
+      "id": "help",
+      "owner": "core",
+      "source": "cli/main.ts"
     }
   ],
   "touches": [
@@ -2236,7 +2285,7 @@
       ],
       "action": "write",
       "later": "skip",
-      "detail": "Both call releaseSubscriptionCredits in credits.ts. That grant reads catalog-versions through catalogs.perPeriodCredits, multiplies by seat_quantity when the plan scales with seats, adds addon credits, and inserts a credit drip for an annual monthly drip. Skip the grant when credits is off. Skip the seat multiplier when seats is off. Skip the addon amount when addons is off. Skip the drip insert when credit-drips is off. Skip the catalog-entry override when catalog-versions is off and use the plan credits. Subscriptions does not require credits."
+      "detail": "Both call releaseSubscriptionCredits in credits.ts for a normal plan. A custom contract takes the other branch in onInvoicePaid and grants subscription.metadata.creditsPerPeriod instead. That grant is the custom-contract touch. The plan path reads catalog-versions through catalogs.perPeriodCredits, multiplies by seat_quantity when the plan scales with seats, adds addon credits, and inserts a credit drip for an annual monthly drip. Skip the grant when credits is off. Skip the seat multiplier when seats is off. Skip the addon amount when addons is off. Skip the drip insert when credit-drips is off. Skip the catalog-entry override when catalog-versions is off and use the plan credits. Subscriptions does not require credits."
     },
     {
       "id": "plan-change-rolls-credit-lots",
@@ -2460,6 +2509,140 @@
       "action": "write",
       "later": "skip",
       "detail": "The expireDueManualPlans method calls closePlanCredits. Skip the lot close when credits is off and still clear the manual-plan columns. custom-contracts does not require credits."
+    },
+    {
+      "id": "credit-package-grants-credits",
+      "features": [
+        "account-purchases",
+        "credits"
+      ],
+      "reader": "account-purchases",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/payvora-billing.ts",
+      "functions": [
+        "grantPackage"
+      ],
+      "action": "write",
+      "later": "reject",
+      "detail": "grantPackage calls credits.grant. The off-session path is buyCreditPackageOffSession on createPurchases, and settleAccountPurchase calls grantPackage after an SPT or MPP pack charge. Reject a credit-package purchase when credits is off. Do not make account-purchases require credits, because a subscription purchase does not grant a pack."
+    },
+    {
+      "id": "credit-package-checks-active-subscription",
+      "features": [
+        "account-purchases",
+        "subscriptions"
+      ],
+      "reader": "account-purchases",
+      "writer": "subscriptions",
+      "file": "packages/payvora/src/server/payvora-billing.ts",
+      "functions": [
+        "requirePackEligible",
+        "grantPackage"
+      ],
+      "action": "read",
+      "later": "skip",
+      "detail": "requirePackEligible and grantPackage refuse a pack unless the account is active, has a Stripe subscription, and is not set to cancel at period end. Do not make account-purchases require subscriptions. When subscriptions is off, drop that gate and still reject a blocked account."
+    },
+    {
+      "id": "one-time-price-grants-credits",
+      "features": [
+        "catalog",
+        "credits",
+        "guest-orders"
+      ],
+      "reader": "catalog",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/payvora-billing.ts",
+      "functions": [
+        "grantOneTime"
+      ],
+      "action": "write",
+      "later": "reject",
+      "detail": "grantOneTime grants creditsGranted from the one-time price. fulfillCatalogOrder in payvora-purchases.ts does the same for a paid catalog order. creditsGranted of zero is valid and writes no lot. Reject a price or order with creditsGranted greater than zero when credits is off. Do not make catalog or guest-orders require credits."
+    },
+    {
+      "id": "custom-contract-grants-credits",
+      "features": [
+        "custom-contracts",
+        "credits"
+      ],
+      "reader": "custom-contracts",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/modules/contracts.ts",
+      "functions": [
+        "createCustomContract"
+      ],
+      "action": "write",
+      "later": "reject",
+      "detail": "createCustomContract throws when creditsPerPeriod is not a positive integer. activateCustomCheckout and activateSendInvoiceContract in payvora-billing.ts grant that amount, and the contract branch of onInvoicePaid grants it again on renewal. Do not make custom-contracts require credits. A later step should accept creditsPerPeriod 0, the way a plan already does, skip the grant when credits is off, and reject only a positive amount while credits is off."
+    },
+    {
+      "id": "manual-plan-grants-credits",
+      "features": [
+        "custom-contracts",
+        "credits"
+      ],
+      "reader": "custom-contracts",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/modules/admin.ts",
+      "functions": [
+        "createAdmin"
+      ],
+      "action": "write",
+      "later": "reject",
+      "detail": "The assignManualPlan method throws unless credits is a positive integer, then calls credits.grant. Do not make custom-contracts require credits. A later step should allow a zero credit amount when credits is off and reject a positive amount."
+    },
+    {
+      "id": "seat-increase-grants-credits",
+      "features": [
+        "seats",
+        "credits",
+        "catalog-versions",
+        "credit-drips"
+      ],
+      "reader": "seats",
+      "writer": "credits",
+      "file": "packages/payvora/src/server/modules/subscriptions.ts",
+      "functions": [
+        "createSubscriptions"
+      ],
+      "action": "write",
+      "later": "skip",
+      "detail": "The updateSeats method grants the seat delta when the plan scales credits with seats, reads the catalog entry for the annual release mode, and resizes the active drip. Skip the grant when credits is off. Skip the catalog-entry read when catalog-versions is off. Skip the drip resize when credit-drips is off. The seat quantity itself still updates. Do not make seats require credits."
+    },
+    {
+      "id": "invoice-paid-completes-trial",
+      "features": [
+        "subscriptions",
+        "trials"
+      ],
+      "reader": "subscriptions",
+      "writer": "trials",
+      "file": "packages/payvora/src/server/payvora-billing.ts",
+      "functions": [
+        "onInvoicePaid"
+      ],
+      "action": "write",
+      "later": "skip",
+      "detail": "A subscription_create invoice whose subscription metadata has payvora_trial_id calls trials.completeFromSubscription. Skip that call when trials is off. trials already requires subscriptions, so this is not a new edge back to subscriptions."
+    },
+    {
+      "id": "settlement-records-discount-redemption",
+      "features": [
+        "discounts",
+        "account-purchases",
+        "subscriptions",
+        "guest-orders"
+      ],
+      "reader": "discounts",
+      "writer": "discounts",
+      "file": "packages/payvora/src/server/payvora-billing.ts",
+      "functions": [
+        "recordRedemption"
+      ],
+      "action": "write",
+      "later": "skip",
+      "detail": "grantPackage, grantOneTime, and subscription activation call recordRedemption when the session has a discount code. priceAccountPurchase in payvora-purchases.ts also validates a code before an account purchase. Skip the redemption write, and reject a request that sends a promotion code, when discounts is off. Do not make those features require discounts."
     }
   ],
   "pairs": [
@@ -2564,7 +2747,45 @@
     {
       "features": "credits+custom-contracts",
       "touchIds": [
-        "manual-plan-expiry-closes-credits"
+        "manual-plan-expiry-closes-credits",
+        "custom-contract-grants-credits",
+        "manual-plan-grants-credits"
+      ]
+    },
+    {
+      "features": "account-purchases+credits",
+      "touchIds": [
+        "credit-package-grants-credits"
+      ]
+    },
+    {
+      "features": "account-purchases+subscriptions",
+      "touchIds": [
+        "credit-package-checks-active-subscription"
+      ]
+    },
+    {
+      "features": "catalog+credits+guest-orders",
+      "touchIds": [
+        "one-time-price-grants-credits"
+      ]
+    },
+    {
+      "features": "catalog-versions+credit-drips+credits+seats",
+      "touchIds": [
+        "seat-increase-grants-credits"
+      ]
+    },
+    {
+      "features": "subscriptions+trials",
+      "touchIds": [
+        "invoice-paid-completes-trial"
+      ]
+    },
+    {
+      "features": "account-purchases+discounts+guest-orders+subscriptions",
+      "touchIds": [
+        "settlement-records-discount-redemption"
       ]
     }
   ]

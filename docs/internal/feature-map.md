@@ -446,34 +446,39 @@ The inbox row is core. `createWebhooks` in `packages/payvora/src/server/modules/
 
 ## CLI commands
 
-| Command | Owner |
-| --- | --- |
-| info --json | core |
-| doctor --json | core |
-| migrate | core |
-| migrate status | core |
-| inspect --json | core |
-| init --json | core |
-| init --apply | core |
-| docs --topic <topic> | core |
-| reconcile --json | core |
-| reconcile --apply | core |
-| reconcile --enable-tax-on-existing-subscriptions | core |
-| manifest --json | core |
-| migrate plan | core |
-| config validate --json | core |
-| discovery export --json | core |
-| test --scenario <name> | core |
-| buy <action> --base-url <url> | guest-orders |
-| catalog seed --starter | catalog |
-| catalog sync --all | catalog |
-| catalog upsert-plan | catalog |
-| catalog set-price | catalog |
-| worker run --once --register <module> | core |
-| init --recipe nest/next/node | core |
-| mcp | guest-orders |
+| Command | Owner | Source |
+| --- | --- | --- |
+| info --json | core | capabilities.cli |
+| doctor --json | core | capabilities.cli |
+| migrate | core | capabilities.cli |
+| migrate status | core | capabilities.cli |
+| inspect --json | core | capabilities.cli |
+| init --json | core | capabilities.cli |
+| init --apply | core | capabilities.cli |
+| docs --topic <topic> | core | capabilities.cli |
+| reconcile --json | core | capabilities.cli |
+| reconcile --apply | core | capabilities.cli |
+| reconcile --enable-tax-on-existing-subscriptions | core | capabilities.cli |
+| manifest --json | core | capabilities.cli |
+| migrate plan | core | capabilities.cli |
+| config validate --json | core | capabilities.cli |
+| discovery export --json | core | capabilities.cli |
+| test --scenario <name> | core | capabilities.cli |
+| buy <action> --base-url <url> | guest-orders | capabilities.cli |
+| catalog seed --starter | catalog | capabilities.cli |
+| catalog sync --all | catalog | capabilities.cli |
+| catalog upsert-plan | catalog | capabilities.cli |
+| catalog set-price | catalog | capabilities.cli |
+| worker run --once --register <module> | core | capabilities.cli |
+| init --recipe nest/next/node | core | capabilities.cli |
+| mcp | guest-orders | capabilities.cli |
+| prune | core | cli/main.ts |
+| prune --dry-run | core | cli/main.ts |
+| catalog upsert-pack | catalog | cli/commands.ts catalogCommand |
+| catalog upsert-one-time | catalog | cli/commands.ts catalogCommand |
+| help | core | cli/main.ts |
 
-`buy` with action `spt` or `mpp` is agent-payments. The other buy actions are guest-orders. `mcp` serves guest-order Checkout and does not accept a machine-payment credential. `reconcile --enable-tax-on-existing-subscriptions` is core tax configuration.
+`buy` actions `spt` and `mpp` are agent-payments. `pack` and `plan` are account-purchases. The other buy actions are guest-orders. `mcp` serves guest-order Checkout and does not accept a machine-payment credential. `reconcile --enable-tax-on-existing-subscriptions` is core tax configuration. `prune`, `catalog upsert-pack`, `catalog upsert-one-time`, and `help` are real CLI commands. They are not entries in capabilities.cli.
 
 ## Cross-feature touches
 
@@ -525,7 +530,7 @@ Features: subscriptions, credits, credit-drips, seats, addons, catalog-versions.
 
 File: `packages/payvora/src/server/payvora-billing.ts`. Functions: `activateSubscription`, `onInvoicePaid`.
 
-Both call releaseSubscriptionCredits in credits.ts. That grant reads catalog-versions through catalogs.perPeriodCredits, multiplies by seat_quantity when the plan scales with seats, adds addon credits, and inserts a credit drip for an annual monthly drip. Skip the grant when credits is off. Skip the seat multiplier when seats is off. Skip the addon amount when addons is off. Skip the drip insert when credit-drips is off. Skip the catalog-entry override when catalog-versions is off and use the plan credits. Subscriptions does not require credits.
+Both call releaseSubscriptionCredits in credits.ts for a normal plan. A custom contract takes the other branch in onInvoicePaid and grants subscription.metadata.creditsPerPeriod instead. That grant is the custom-contract touch. The plan path reads catalog-versions through catalogs.perPeriodCredits, multiplies by seat_quantity when the plan scales with seats, adds addon credits, and inserts a credit drip for an annual monthly drip. Skip the grant when credits is off. Skip the seat multiplier when seats is off. Skip the addon amount when addons is off. Skip the drip insert when credit-drips is off. Skip the catalog-entry override when catalog-versions is off and use the plan credits. Subscriptions does not require credits.
 
 ### plan-change-rolls-credit-lots
 
@@ -631,6 +636,70 @@ File: `packages/payvora/src/server/modules/accounts.ts`. Functions: `createAccou
 
 The expireDueManualPlans method calls closePlanCredits. Skip the lot close when credits is off and still clear the manual-plan columns. custom-contracts does not require credits.
 
+### credit-package-grants-credits
+
+Features: account-purchases, credits. account-purchases writes. Later: reject.
+
+File: `packages/payvora/src/server/payvora-billing.ts`. Functions: `grantPackage`.
+
+grantPackage calls credits.grant. The off-session path is buyCreditPackageOffSession on createPurchases, and settleAccountPurchase calls grantPackage after an SPT or MPP pack charge. Reject a credit-package purchase when credits is off. Do not make account-purchases require credits, because a subscription purchase does not grant a pack.
+
+### credit-package-checks-active-subscription
+
+Features: account-purchases, subscriptions. account-purchases reads. Later: skip.
+
+File: `packages/payvora/src/server/payvora-billing.ts`. Functions: `requirePackEligible`, `grantPackage`.
+
+requirePackEligible and grantPackage refuse a pack unless the account is active, has a Stripe subscription, and is not set to cancel at period end. Do not make account-purchases require subscriptions. When subscriptions is off, drop that gate and still reject a blocked account.
+
+### one-time-price-grants-credits
+
+Features: catalog, credits, guest-orders. catalog writes. Later: reject.
+
+File: `packages/payvora/src/server/payvora-billing.ts`. Functions: `grantOneTime`.
+
+grantOneTime grants creditsGranted from the one-time price. fulfillCatalogOrder in payvora-purchases.ts does the same for a paid catalog order. creditsGranted of zero is valid and writes no lot. Reject a price or order with creditsGranted greater than zero when credits is off. Do not make catalog or guest-orders require credits.
+
+### custom-contract-grants-credits
+
+Features: custom-contracts, credits. custom-contracts writes. Later: reject.
+
+File: `packages/payvora/src/server/modules/contracts.ts`. Functions: `createCustomContract`.
+
+createCustomContract throws when creditsPerPeriod is not a positive integer. activateCustomCheckout and activateSendInvoiceContract in payvora-billing.ts grant that amount, and the contract branch of onInvoicePaid grants it again on renewal. Do not make custom-contracts require credits. A later step should accept creditsPerPeriod 0, the way a plan already does, skip the grant when credits is off, and reject only a positive amount while credits is off.
+
+### manual-plan-grants-credits
+
+Features: custom-contracts, credits. custom-contracts writes. Later: reject.
+
+File: `packages/payvora/src/server/modules/admin.ts`. Functions: `createAdmin`.
+
+The assignManualPlan method throws unless credits is a positive integer, then calls credits.grant. Do not make custom-contracts require credits. A later step should allow a zero credit amount when credits is off and reject a positive amount.
+
+### seat-increase-grants-credits
+
+Features: seats, credits, catalog-versions, credit-drips. seats writes. Later: skip.
+
+File: `packages/payvora/src/server/modules/subscriptions.ts`. Functions: `createSubscriptions`.
+
+The updateSeats method grants the seat delta when the plan scales credits with seats, reads the catalog entry for the annual release mode, and resizes the active drip. Skip the grant when credits is off. Skip the catalog-entry read when catalog-versions is off. Skip the drip resize when credit-drips is off. The seat quantity itself still updates. Do not make seats require credits.
+
+### invoice-paid-completes-trial
+
+Features: subscriptions, trials. subscriptions writes. Later: skip.
+
+File: `packages/payvora/src/server/payvora-billing.ts`. Functions: `onInvoicePaid`.
+
+A subscription_create invoice whose subscription metadata has payvora_trial_id calls trials.completeFromSubscription. Skip that call when trials is off. trials already requires subscriptions, so this is not a new edge back to subscriptions.
+
+### settlement-records-discount-redemption
+
+Features: discounts, account-purchases, subscriptions, guest-orders. discounts writes. Later: skip.
+
+File: `packages/payvora/src/server/payvora-billing.ts`. Functions: `recordRedemption`.
+
+grantPackage, grantOneTime, and subscription activation call recordRedemption when the session has a discount code. priceAccountPurchase in payvora-purchases.ts also validates a code before an account purchase. Skip the redemption write, and reject a request that sends a promotion code, when discounts is off. Do not make those features require discounts.
+
 ## Pairs
 
 | Features | Touches |
@@ -651,4 +720,10 @@ The expireDueManualPlans method calls closePlanCredits. Skip the lot close when 
 | credits+subscriptions | save-offer-grants-credits |
 | addons+catalog-versions+discounts+metered-overage+seats+subscriptions | checkout-reads-discounts-addons-and-seats |
 | agent-payments+credit-reservations | prune-deletes-challenges-and-reservations |
-| credits+custom-contracts | manual-plan-expiry-closes-credits |
+| credits+custom-contracts | manual-plan-expiry-closes-credits, custom-contract-grants-credits, manual-plan-grants-credits |
+| account-purchases+credits | credit-package-grants-credits |
+| account-purchases+subscriptions | credit-package-checks-active-subscription |
+| catalog+credits+guest-orders | one-time-price-grants-credits |
+| catalog-versions+credit-drips+credits+seats | seat-increase-grants-credits |
+| subscriptions+trials | invoice-paid-completes-trial |
+| account-purchases+discounts+guest-orders+subscriptions | settlement-records-discount-redemption |

@@ -4,7 +4,7 @@
 
 ### Feature map
 
-`docs/internal/feature-map.md` and `docs/internal/feature-map.json` name one owner for every table, route, webhook, task, event, config key, and command, and the cross-feature reads and writes. This is a map only. Behavior is unchanged.
+`docs/internal/feature-map.md` and `docs/internal/feature-map.json` name one owner for every table, route, webhook, task, event, config key, and command, and the cross-feature reads and writes. Credit grants from packs, one-time prices, contracts, seats, and manual plans are included. `prune`, `catalog upsert-pack`, `catalog upsert-one-time`, and `help` are listed even though they are not in the capability command list. This is a map only. Behavior is unchanged.
 
 ### Tax lookup failures stay inside reconcile
 
