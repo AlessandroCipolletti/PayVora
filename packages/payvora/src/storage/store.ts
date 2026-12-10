@@ -20,6 +20,7 @@ export { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAu
 export class PayvoraStore {
   migrated = false
   featuresChecked = false
+  allowIncompleteActivation = false
   reportAmount: ((currency: string, amountCents: number, at: string) => { currency: string; amountCents: number } | null) | null = null
   readonly db: SqlDriver
   private readonly clock: () => Date

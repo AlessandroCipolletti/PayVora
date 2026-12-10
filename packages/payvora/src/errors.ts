@@ -35,6 +35,11 @@ export const ERRORS = {
     retryable: false,
     message: 'A migrated feature that is not configured still has active data.',
   },
+  ACTIVATION_INCOMPLETE: {
+    httpStatus: 503,
+    retryable: true,
+    message: 'Feature activation is incomplete.',
+  },
   UNSUPPORTED_DATABASE: {
     httpStatus: 400,
     retryable: false,

@@ -10,6 +10,7 @@
 | `FEATURE_DEPENDENCY_MISSING` | 422 | no | A selected feature is missing a required feature |
 | `UNKNOWN_FEATURE` | 422 | no | The feature id is not in the registry |
 | `FEATURE_HAS_ACTIVE_STATE` | 409 | no | A migrated feature that is not configured still has active data |
+| `ACTIVATION_INCOMPLETE` | 503 | yes | Feature activation did not finish. Run `payvora features enable` for that id with `--apply` |
 | `UNSUPPORTED_DATABASE` | 400 | no | URL scheme is not sqlite, postgres, or mysql |
 | `STORAGE_DRIVER_MISSING` | 500 | no | `pg` or `mysql2` is not installed |
 | `INVALID_AMOUNT` | 422 | no | Amount is not a positive safe integer |

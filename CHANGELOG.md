@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Feature lifecycle
+
+`payvora features enable <ids> --plan` lists the tables to create, the routes that will appear, the Stripe webhook event types to add, the config keys that become valid, and each activation step with a row count. `--apply` migrates the feature, runs activation, marks it enabled, and prints the `PAYVORA_FEATURES` line to add. A second apply does nothing. Startup fails while activation is incomplete. `credits` grants existing subscribers at the next renewal, and `--grant-now` grants the current period immediately. `catalog-versions` publishes one default catalog from the current prices and binds existing subscribers to those entries. `metered-overage` and `auto-top-up` sync Stripe prices or meters only for plans already configured to use them. Every other feature has no activation step. `payvora features disable <id> --plan` lists live state that blocks disabling and does not change the database. Payvora does not drop tables.
+
 ### Feature runtime
 
 Enabled features are the only routes, OpenAPI paths, merchant index sections, and MCP tools that are mounted. A disabled SDK method fails with `FEATURE_NOT_ENABLED`. Webhooks for a feature that is off are stored as ignored and acknowledged. Reconcile and the worker run sweeps only for enabled features. Credit grants, lot rolls, and cross-feature reads are skipped or rejected when that feature is off. A host with every feature on keeps the same balances and charges.

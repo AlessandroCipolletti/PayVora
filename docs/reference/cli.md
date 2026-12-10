@@ -3,7 +3,7 @@
 `payvora` reads `PAYVORA_*` from the environment. `--features` replaces `PAYVORA_FEATURES` for that command. `--json` is the default except for `docs` and `mcp`.
 
 ```text
-payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconcile|prune|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp
+payvora info|doctor|migrate|migrate status|migrate plan|features enable|features disable|inspect|init|docs|reconcile|prune|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp
 ```
 
 | Command | What it does |
@@ -13,6 +13,9 @@ payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconc
 | `migrate` | Apply one baseline per feature. Until feature selection is configured, that is every feature |
 | `migrate status` | Report each feature baseline |
 | `migrate plan` | List feature baselines that still need apply |
+| `features enable <ids> --plan` | List tables to create, routes that will appear, Stripe webhook event types to add, config keys that become valid, and each activation step with a row count. Does not change the database |
+| `features enable <ids> --apply` | Migrate those features, run activation, mark them enabled, and print the `PAYVORA_FEATURES` line to add. `--grant-now` grants the current credit period immediately. A second apply does nothing |
+| `features disable <id> --plan` | List live state that blocks disabling. Does not change the database |
 | `inspect --json` | Package manager, framework, Payvora, Filevora, database URL presence. No secret values |
 | `init` | Dry-run file plan |
 | `init --recipe nest\|next\|node` | Choose the host example. Nest wins when both Nest and Next are installed |

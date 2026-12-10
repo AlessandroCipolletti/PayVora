@@ -19,7 +19,7 @@ import { createMaintenance } from './modules/maintenance.js'
 import { createWebhooks } from './modules/webhooks.js'
 import { configFromEnv, redactConfig, resolveConfig, type LockAdapter, type PayvoraConfigInput, type ResolvedConfig, type PaymentChannel } from '../config.js'
 import { PayvoraError } from '../errors.js'
-import { activeStateMessage, dormantFeatures } from '../features/active-state.js'
+import { activeStateMessage, dormantFeatures, incompleteActivationMessage, incompleteActivations } from '../features/active-state.js'
 import type { FeatureId } from '../features/registry.js'
 import { featureApi, requireFeature, routeEnabled } from '../features/runtime.js'
 import { openDriver } from '../storage/driver.js'
@@ -254,6 +254,12 @@ export class Payvora {
           { features: status.pending },
           `Features are not migrated: ${status.pending.join(', ')}. Run payvora migrate.`,
         )
+      }
+      if (!store.allowIncompleteActivation) {
+        const incomplete = await incompleteActivations(store.db)
+        if (incomplete.length > 0) {
+          throw new PayvoraError('ACTIVATION_INCOMPLETE', { features: incomplete }, incompleteActivationMessage(incomplete))
+        }
       }
       const dormant = await dormantFeatures(store.db, this.config.features, this.config.now().toISOString())
       const active = dormant.filter((item) => item.active)

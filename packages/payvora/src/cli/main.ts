@@ -1,4 +1,4 @@
-import { buyCommand, catalogCommand, configValidateCommand, discoveryExportCommand, docsCommand, doctorCommand, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, pruneCommand, reconcileCommand, scenarioCommand, workerCommand } from './commands.js'
+import { buyCommand, catalogCommand, configValidateCommand, discoveryExportCommand, docsCommand, doctorCommand, featuresDisableCommand, featuresEnableCommand, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, pruneCommand, reconcileCommand, scenarioCommand, workerCommand } from './commands.js'
 import { serveMcp } from '../mcp/stdio.js'
 
 function flag(argv: string[], name: string): boolean {
@@ -11,7 +11,7 @@ function option(argv: string[], name: string): string | undefined {
 }
 
 const HELP = [
-  'payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconcile|prune|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp',
+  'payvora info|doctor|migrate|migrate status|migrate plan|features enable|features disable|inspect|init|docs|reconcile|prune|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp',
   'Flags: --json --apply --features <ids> --enable-tax-on-existing-subscriptions --force --once --dry-run --register module --recipe nest|next|node --cwd dir --topic name --scenario name --base-url url',
   '--enable-tax-on-existing-subscriptions enables automatic tax on subscriptions that do not already have it. Exclusive prices can change what existing customers pay.',
   'Buy flags: --access-token --account-token --account-id --token --credential --service-id --one-time-price-id --package-id --plan-id --channel --billing-interval --currency --quote-id --order-id --idempotency-key --success-url --cancel-url --challenge-id --reason --amount-minor --input json',
@@ -33,6 +33,12 @@ export async function main(argv: string[]): Promise<number> {
     if (command === 'migrate' && args[1] === 'status') return print(await migrateStatusCommand(env), 0, json)
     if (command === 'migrate' && args[1] === 'plan') return print(await migratePlanCommand(env), 0, json)
     if (command === 'migrate') return print(await migrateCommand(env), 0, json)
+    if (command === 'features' && args[1] === 'enable') {
+      return print(await featuresEnableCommand(env, positionals(args.slice(2)), { apply: flag(args, '--apply'), grantNow: flag(args, '--grant-now') }), 0, json)
+    }
+    if (command === 'features' && args[1] === 'disable') {
+      return print(await featuresDisableCommand(env, positionals(args.slice(2))[0] ?? '', { apply: flag(args, '--apply') }), 0, json)
+    }
     if (command === 'inspect') return print(await inspectCommand(option(args, '--cwd')), 0, json)
     if (command === 'init') {
       const recipe = option(args, '--recipe')
@@ -113,6 +119,22 @@ async function buyFromArgs(args: string[]) {
     amountMinor: option(args, '--amount-minor') ? Number(option(args, '--amount-minor')) : undefined,
     input: rawInput ? JSON.parse(rawInput) as Record<string, unknown> : undefined,
   })
+}
+
+function positionals(argv: string[]): string[] {
+  const valued = new Set(['--features'])
+  const values: string[] = []
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index] ?? ''
+    if (token.startsWith('--')) {
+      if (valued.has(token)) {
+        index += 1
+      }
+      continue
+    }
+    values.push(token)
+  }
+  return values
 }
 
 function print(value: unknown, code: number, asJson: boolean): number {

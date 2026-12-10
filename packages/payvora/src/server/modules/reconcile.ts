@@ -1,5 +1,5 @@
 import { effectiveTaxBehavior, redactConfig, type ResolvedConfig } from '../../config.js'
-import { dormantFeatures } from '../../features/active-state.js'
+import { dormantFeatures, incompleteActivations } from '../../features/active-state.js'
 import { hasFeature } from '../../features/runtime.js'
 import { nowIso } from '../../ids.js'
 import { STRIPE_API_VERSION } from '../../stripe/version.js'
@@ -34,6 +34,14 @@ export async function runDoctor(host: ModuleHost) {
     level: dormantLevel,
     code: activeDormant.length > 0 ? 'FEATURE_HAS_ACTIVE_STATE' : undefined,
     detail: dormant.length === 0 ? 'none' : dormant.map((item) => item.feature).join(', '),
+  })
+  const incomplete = await incompleteActivations(host.store.db)
+  checks.push({
+    id: 'feature_activation',
+    ok: incomplete.length === 0,
+    level: incomplete.length === 0 ? 'pass' : 'fail',
+    code: incomplete.length === 0 ? undefined : 'ACTIVATION_INCOMPLETE',
+    detail: incomplete.length === 0 ? 'complete' : incomplete.join(', '),
   })
   checks.push({ id: 'stripe', ok: host.config.stripe.mode === 'fake' || Boolean(host.config.stripe.secretKey), level: host.stripe ? 'pass' : 'fail', code: host.stripe ? undefined : 'STRIPE_NOT_CONFIGURED' })
   checks.push({ id: 'webhook_secret', ok: host.config.stripe.mode === 'fake' || Boolean(host.config.stripe.webhookSecret), level: host.config.stripe.webhookSecret || host.config.stripe.mode === 'fake' ? 'pass' : 'fail', code: host.config.stripe.webhookSecret ? undefined : 'WEBHOOK_SECRET_MISSING' })

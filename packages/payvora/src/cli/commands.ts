@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createBuyer } from '../buyer/client.js'
 import { configFromEnv, redactConfig, resolveConfig, validateConfigEnv } from '../config.js'
 import { readManifest } from '../manifest/index.js'
+import { disableFeature, enableFeatures } from '../features/lifecycle.js'
 import { hasFeature } from '../features/runtime.js'
 import { Payvora } from '../server/payvora.js'
 import { seedStarterCatalog } from '../server/seed.js'
@@ -406,6 +407,14 @@ export async function workerCommand(env: NodeJS.ProcessEnv = process.env, option
   } finally {
     await payvora.close()
   }
+}
+
+export async function featuresEnableCommand(env: NodeJS.ProcessEnv, ids: readonly string[], options: { apply?: boolean; grantNow?: boolean; failAfter?: number } = {}) {
+  return enableFeatures(env, ids, options)
+}
+
+export async function featuresDisableCommand(env: NodeJS.ProcessEnv, id: string, options: { apply?: boolean } = {}) {
+  return disableFeature(env, id, options)
 }
 
 async function runWorkerSweep(payvora: Payvora) {
