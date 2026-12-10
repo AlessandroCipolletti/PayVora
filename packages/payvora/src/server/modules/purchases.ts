@@ -1,6 +1,7 @@
 import { isPayvoraError, PayvoraError } from '../../errors.js'
 import type { ModuleHost } from './host.js'
 import { taxedPayOffSession } from './tax-charge.js'
+import { invoiceTax, storedTax } from './tax-record.js'
 
 export function createPurchases(host: ModuleHost) {
   return {
@@ -35,7 +36,9 @@ export function createPurchases(host: ModuleHost) {
       }
       if (paid.status === 'paid') {
         const granted = await host.credits.grant({ accountId: account.accountId, amount: pack.creditsAmount, reason: 'credit_package', idempotencyKey: `pack-offsession:${input.idempotencyKey}`, kind: 'topup', metadata: { invoiceId: paid.invoiceId ?? null, packageId: pack.id, sourceType: 'credit_package' } })
-        await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: paid.amountCents ?? price.amountCents, currency: price.currency, providerObjectId: paid.invoiceId, packageId: pack.id, channel: 'off_session', metadata: { packageId: pack.id, grantKey: `pack-offsession:${input.idempotencyKey}`, ...(paid.untaxedCode ? { untaxedCode: paid.untaxedCode } : {}) } })
+        const packInvoice = paid.invoiceId ? await host.requireStripe().retrieveInvoice(paid.invoiceId) : null
+        const packTax = packInvoice ? invoiceTax(packInvoice, host.config.stripe.tax, price.taxBehavior ?? pack.taxBehavior, paid.untaxedCode) : invoiceTax({ amountPaid: paid.amountCents ?? price.amountCents }, host.config.stripe.tax, price.taxBehavior ?? pack.taxBehavior, paid.untaxedCode)
+        await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: paid.amountCents ?? price.amountCents, currency: price.currency, providerObjectId: paid.invoiceId, packageId: pack.id, channel: 'off_session', metadata: { packageId: pack.id, grantKey: `pack-offsession:${input.idempotencyKey}`, ...(paid.untaxedCode ? { untaxedCode: paid.untaxedCode } : {}) }, ...storedTax(packTax) })
         return { status: 'paid' as const, replayed: granted.replayed, balanceAfter: granted.balanceAfter, invoiceId: paid.invoiceId ?? null }
       }
       const session = await host.checkout.createCreditPackage({ accountId: account.accountId, packageId: pack.id, currency: input.currency, successUrl: input.successUrl, cancelUrl: input.cancelUrl, idempotencyKey: `offsession-checkout:${input.idempotencyKey}` })

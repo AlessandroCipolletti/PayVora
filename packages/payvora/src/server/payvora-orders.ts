@@ -3,6 +3,7 @@ import type { ModuleHost } from './modules/host.js'
 import { applyChargeRefund, applyDispute } from './modules/money.js'
 import { isPayvoraError, PayvoraError } from '../errors.js'
 import { createId, sha256, safeEqual } from '../ids.js'
+import { checkoutTax, machineChargeTax, storedTax, taxEventData } from './modules/tax-record.js'
 import { PayvoraStore } from '../storage/store.js'
 import type { StripeEvent } from '../stripe/types.js'
 
@@ -53,14 +54,14 @@ export async function reserveAttempt(host: ModuleHost, order: { id: string; tota
 }
 
 export async function markOrderPaid(host: ModuleHost, session: Record<string, any>): Promise<void> {
-  await host.finishOrderPayment(session.metadata.orderId, session.payment_intent, 'checkout', session.metadata.attemptId, session.metadata.untaxedCode)
+  await host.finishOrderPayment(session.metadata.orderId, session.payment_intent, 'checkout', session.metadata.attemptId, session.metadata.untaxedCode, session)
 }
 
-export async function finishOrderPayment(host: ModuleHost, orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string, untaxedCode?: string): Promise<void> {
-  await host.withLock(`order:${orderId}`, () => host.applyOrderPayment(orderId, paymentIntentId, channel, attemptId, untaxedCode))
+export async function finishOrderPayment(host: ModuleHost, orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string, untaxedCode?: string, checkoutSession?: Record<string, any>): Promise<void> {
+  await host.withLock(`order:${orderId}`, () => host.applyOrderPayment(orderId, paymentIntentId, channel, attemptId, untaxedCode, checkoutSession))
 }
 
-export async function applyOrderPayment(host: ModuleHost, orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string, untaxedCode?: string): Promise<void> {
+export async function applyOrderPayment(host: ModuleHost, orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string, untaxedCode?: string, checkoutSession?: Record<string, any>): Promise<void> {
   const store = await host.use()
   let shouldFulfill = false
   await host.withEvents(() => store.transaction(async () => {
@@ -72,17 +73,21 @@ export async function applyOrderPayment(host: ModuleHost, orderId: string, payme
       attempts.find((item) => item.channel === channel && item.state !== 'expired' && item.state !== 'failed') ??
       attempts[attempts.length - 1]
     if (attempt) await store.updateAttempt(attempt.id, { state: 'paid', paymentIntentId: paymentIntentId ?? undefined })
-    await store.updateOrder(orderId, { paymentStatus: 'paid', orderStatus: 'paid' })
     const quote = await store.getQuote(order.quoteId)
+    const offer = quote?.oneTimePriceId ? await store.getOneTime(quote.oneTimePriceId) : null
+    const serviceBehavior = quote && !quote.oneTimePriceId ? host.handlers?.get(quote.serviceId)?.pricing?.taxBehavior : null
+    const paidTax = checkoutSession ? checkoutTax(checkoutSession, host.config.stripe.tax, offer?.taxBehavior ?? serviceBehavior ?? null, Boolean(untaxedCode)) : machineChargeTax(order.totalMinor, host.config.stripe.tax)
+    const chargedTotal = paidTax.totalMinor ?? order.totalMinor
+    await store.updateOrder(orderId, { paymentStatus: 'paid', orderStatus: 'paid', totalMinor: chargedTotal, subtotalMinor: paidTax.subtotalMinor, discountMinor: paidTax.discountMinor, taxMinor: paidTax.taxMinor, taxBehavior: paidTax.taxBehavior, taxStatus: paidTax.taxStatus })
     const paymentMetadata = { ...(quote?.oneTimePriceId ? { priceId: quote.oneTimePriceId } : {}), ...(untaxedCode ? { untaxedCode } : {}) }
-    await store.insertPayment({ orderId, accountId: quote?.accountId ?? null, type: `order_${channel}`, amountCents: order.totalMinor, currency: order.currency, providerObjectId: paymentIntentId, channel, oneTimePriceId: quote?.oneTimePriceId ?? null, metadata: Object.keys(paymentMetadata).length > 0 ? paymentMetadata : undefined })
+    await store.insertPayment({ orderId, accountId: quote?.accountId ?? null, type: `order_${channel}`, amountCents: chargedTotal, currency: order.currency, providerObjectId: paymentIntentId, channel, oneTimePriceId: quote?.oneTimePriceId ?? null, metadata: Object.keys(paymentMetadata).length > 0 ? paymentMetadata : undefined, ...storedTax(paidTax) })
     const purchase = await store.findPurchaseByOrder(orderId)
-    if (purchase && purchase.state !== 'paid') await store.updatePurchase(purchase.id, { state: 'paid', paymentIntentId })
+    if (purchase && purchase.state !== 'paid') await store.updatePurchase(purchase.id, { state: 'paid', paymentIntentId, subtotalMinor: paidTax.subtotalMinor, discountMinor: paidTax.discountMinor, taxMinor: paidTax.taxMinor, totalMinor: paidTax.totalMinor, taxBehavior: paidTax.taxBehavior, taxStatus: paidTax.taxStatus })
     await host.recordEvent({
       type: 'order.paid',
       accountId: quote?.accountId ?? null,
       correlationId: orderId,
-      data: { orderId, channel, amountMinor: order.totalMinor, currency: order.currency },
+      data: { orderId, channel, amountMinor: chargedTotal, currency: order.currency, ...taxEventData(paidTax) },
     })
     shouldFulfill = true
   }))
@@ -224,6 +229,11 @@ export function publicOrder(order: any) {
     fulfillmentStatus: order.fulfillmentStatus,
     orderStatus: order.orderStatus,
     totalMinor: order.totalMinor,
+    subtotalMinor: order.subtotalMinor ?? null,
+    discountMinor: order.discountMinor ?? null,
+    taxMinor: order.taxMinor ?? null,
+    taxBehavior: order.taxBehavior ?? null,
+    taxStatus: order.taxStatus ?? 'unknown',
     currency: order.currency,
     result: order.fulfillmentStatus === 'succeeded' ? order.result : null,
   }
@@ -294,6 +304,17 @@ export async function recoverPurchases(host: ModuleHost, rows: Array<{ id: strin
   return { findings, recoveredPurchases }
 }
 
+async function checkoutSessionFor(host: ModuleHost, sessionId: string): Promise<Record<string, any> | undefined> {
+  if (!host.stripe) {
+    return undefined
+  }
+  try {
+    return await host.stripe.retrieveCheckoutSession(sessionId)
+  } catch {
+    return undefined
+  }
+}
+
 export async function onPaymentIntent(host: ModuleHost, event: StripeEvent): Promise<void> {
   const object = event.data.object
   const paymentIntentId = typeof object?.id === 'string' ? object.id : ''
@@ -311,7 +332,9 @@ export async function onPaymentIntent(host: ModuleHost, event: StripeEvent): Pro
     return
   }
   if (event.type === 'payment_intent.succeeded') {
-    await host.applyOrderPayment(attempt.orderId, paymentIntentId, attempt.channel, attempt.id)
+    const checkoutSession = attempt.channel === 'checkout' && attempt.checkoutSessionId ? await checkoutSessionFor(host, attempt.checkoutSessionId) : undefined
+    const untaxedCode = typeof checkoutSession?.metadata?.untaxedCode === 'string' ? checkoutSession.metadata.untaxedCode : undefined
+    await host.applyOrderPayment(attempt.orderId, paymentIntentId, attempt.channel, attempt.id, untaxedCode, checkoutSession)
     return
   }
   if (event.type === 'payment_intent.payment_failed' || event.type === 'payment_intent.canceled') {
@@ -346,5 +369,7 @@ export async function billingView(host: ModuleHost, accountId: string) {
   const account = await store.getAccount(accountId)
   if (!account) return null
   const pending = account.pendingDowngradePlanId ? await store.getPlan(account.pendingDowngradePlanId) : null
-  return { ...account, pendingDowngradePlanName: pending?.name ?? null, credits: await host.credits.getBalance(accountId) }
+  const payments = await store.listPayments({ accountId, limit: 8 })
+  const latest = payments.items.find((item) => item.type !== 'refund')
+  return { ...account, pendingDowngradePlanName: pending?.name ?? null, credits: await host.credits.getBalance(accountId), tax: { subtotalMinor: latest?.subtotalMinor ?? null, discountMinor: latest?.discountMinor ?? null, taxMinor: latest?.taxMinor ?? null, totalMinor: latest?.totalMinor ?? null, taxBehavior: latest?.taxBehavior ?? null, taxStatus: latest?.taxStatus ?? 'unknown' } }
 }

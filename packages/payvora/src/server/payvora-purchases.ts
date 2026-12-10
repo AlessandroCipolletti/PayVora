@@ -4,6 +4,7 @@ import { overageLine } from './modules/checkout.js'
 import { taxedCheckout, taxedSubscriptionFromCharge } from './modules/tax-charge.js'
 import { isPayvoraError, PayvoraError } from '../errors.js'
 import { canonicalJson, createId, sha256 } from '../ids.js'
+import { taxTreatmentFor } from './modules/tax-record.js'
 import { PayvoraStore } from '../storage/store.js'
 import type { StripeEvent } from '../stripe/types.js'
 import { paidPeriodEndUnix } from './modules/period.js'
@@ -81,7 +82,7 @@ export async function createCatalogQuote(host: ModuleHost, input: { oneTimePrice
   const payload = input.input ?? {}
   const expiresAt = new Date(host.config.now().getTime() + host.config.quoteTtlSeconds * 1000).toISOString()
   await store.insertQuote({ id, serviceId: offer.id, serviceVersion: 'catalog', input: payload, inputDigest: sha256(canonicalJson(payload)), subtotal: total, tax: 0, total, currency: wanted, expiresAt, oneTimePriceId: offer.id, accountId: input.accountId ?? null, quoteKind: 'one_time_catalog' })
-  return { id, oneTimePriceId: offer.id, serviceId: null, serviceVersion: 'catalog', amountSubtotalMinor: total, taxMinor: 0, amountTotalMinor: total, currency: wanted, expiresAt, paymentChannels: host.config.stripe.channels }
+  return { id, oneTimePriceId: offer.id, serviceId: null, serviceVersion: 'catalog', amountSubtotalMinor: total, taxMinor: 0, amountTotalMinor: total, currency: wanted, expiresAt, paymentChannels: host.config.stripe.channels, taxTreatment: taxTreatmentFor(host.config.stripe.tax, priced.taxBehavior ?? offer.taxBehavior) }
 }
 
 export async function fulfillCatalogOrder(host: ModuleHost, order: { id: string }, quote: { oneTimePriceId: string; accountId?: string | null; currency: string }): Promise<void> {

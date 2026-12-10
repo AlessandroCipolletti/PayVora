@@ -3,6 +3,7 @@ import { canonicalJson, createId, createSecret, sha256 } from '../../ids.js'
 import { nonNegative, positive, validateInput } from './helpers.js'
 import type { ModuleHost } from './host.js'
 import { taxedCheckout } from './tax-charge.js'
+import { taxTreatmentFor } from './tax-record.js'
 
 export function createQuotes(host: ModuleHost) {
   return {
@@ -41,7 +42,7 @@ export function createQuotes(host: ModuleHost) {
       const id = createId('qt')
       const expiresAt = new Date(host.config.now().getTime() + host.config.quoteTtlSeconds * 1000).toISOString()
       await store.insertQuote({ id, serviceId: service.id, serviceVersion: service.version, input: input.input ?? {}, inputDigest: sha256(canonicalJson(input.input ?? {})), subtotal, tax, total, currency, expiresAt, quoteKind: 'service' })
-      return { id, serviceId: service.id, serviceVersion: service.version, amountSubtotalMinor: subtotal, taxMinor: tax, amountTotalMinor: total, currency, expiresAt, paymentChannels: host.config.stripe.channels }
+      return { id, serviceId: service.id, serviceVersion: service.version, amountSubtotalMinor: subtotal, taxMinor: tax, amountTotalMinor: total, currency, expiresAt, paymentChannels: host.config.stripe.channels, taxTreatment: taxTreatmentFor(host.config.stripe.tax, handler.pricing.taxBehavior) }
     },
   }
 }
@@ -188,6 +189,11 @@ export function createOrders(host: ModuleHost) {
       return {
         orderId: order.id,
         amountMinor: order.totalMinor,
+        subtotalMinor: order.subtotalMinor ?? null,
+        discountMinor: order.discountMinor ?? null,
+        taxMinor: order.taxMinor ?? null,
+        taxBehavior: order.taxBehavior ?? null,
+        taxStatus: order.taxStatus ?? 'unknown',
         refundedMinor: order.refundedMinor,
         currency: order.currency,
         channel: paid?.channel ?? null,

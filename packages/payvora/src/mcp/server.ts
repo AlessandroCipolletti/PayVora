@@ -50,13 +50,18 @@ export function createMcpServer(payvora: Payvora) {
   }
 }
 
-function publicOrder(order: { id: string; paymentStatus: string; fulfillmentStatus: string; orderStatus: string; totalMinor: number; currency: string; result: unknown }) {
+function publicOrder(order: { id: string; paymentStatus: string; fulfillmentStatus: string; orderStatus: string; totalMinor: number; currency: string; result: unknown; subtotalMinor?: number | null; discountMinor?: number | null; taxMinor?: number | null; taxBehavior?: string | null; taxStatus?: string | null }) {
   return {
     orderId: order.id,
     paymentStatus: order.paymentStatus,
     fulfillmentStatus: order.fulfillmentStatus,
     orderStatus: order.orderStatus,
     totalMinor: order.totalMinor,
+    subtotalMinor: order.subtotalMinor ?? null,
+    discountMinor: order.discountMinor ?? null,
+    taxMinor: order.taxMinor ?? null,
+    taxBehavior: order.taxBehavior ?? null,
+    taxStatus: order.taxStatus ?? 'unknown',
     currency: order.currency,
     result: order.fulfillmentStatus === 'succeeded' ? order.result : null,
   }

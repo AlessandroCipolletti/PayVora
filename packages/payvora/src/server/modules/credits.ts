@@ -3,6 +3,7 @@ import type { AccountRow, CreditBucket, CreditLotRow, CreditReservationRow, Ledg
 import { ledgerResult, nonNegative, positive } from './helpers.js'
 import type { ModuleHost } from './host.js'
 import { taxedPayOffSession } from './tax-charge.js'
+import { invoiceTax, storedTax } from './tax-record.js'
 import { addCalendarMonths } from './period.js'
 
 const BUCKETS: CreditBucket[] = ['rollover', 'plan', 'promo', 'topup', 'trial']
@@ -95,7 +96,9 @@ export function createCredits(host: ModuleHost) {
           kind: 'topup',
           metadata: { invoiceId: paid.invoiceId, packs, currency },
         })
-        await store.insertPayment({ accountId: account.accountId, type: 'auto_top_up', amountCents: paid.amountCents, currency, providerObjectId: paid.invoiceId, planId: plan.id, channel: 'auto_top_up', metadata: { packs, currency, grantKey: `topup-grant:${input.idempotencyKey}`, ...(paid.untaxedCode ? { untaxedCode: paid.untaxedCode } : {}) } })
+        const topUpInvoice = paid.invoiceId ? await host.requireStripe().retrieveInvoice(paid.invoiceId) : null
+        const topUpTax = topUpInvoice ? invoiceTax(topUpInvoice, host.config.stripe.tax, priced?.taxBehavior ?? null, paid.untaxedCode) : invoiceTax({ amountPaid: paid.amountCents }, host.config.stripe.tax, priced?.taxBehavior ?? null, paid.untaxedCode)
+        await store.insertPayment({ accountId: account.accountId, type: 'auto_top_up', amountCents: paid.amountCents, currency, providerObjectId: paid.invoiceId, planId: plan.id, channel: 'auto_top_up', metadata: { packs, currency, grantKey: `topup-grant:${input.idempotencyKey}`, ...(paid.untaxedCode ? { untaxedCode: paid.untaxedCode } : {}) }, ...storedTax(topUpTax) })
         await store.audit({ accountId: account.accountId, action: 'auto_top_up_granted', payload: { packs, invoiceId: paid.invoiceId, currency } })
         return host.mutateCredits({ ...input, direction: 'debit', kind: 'debit' })
       })

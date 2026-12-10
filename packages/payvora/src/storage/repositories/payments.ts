@@ -3,16 +3,18 @@ import { page, mapPayment, clampLimit, decodeCursor, likeTerm } from '../mappers
 import type { StoreContext } from '../context.js'
 import type { ListQuery, Page } from '../rows.js'
 
-export async function insertPayment(ctx: StoreContext, input: { accountId?: string | null; orderId?: string | null; type: string; amountCents: number; currency: string; providerObjectId?: string | null; metadata?: Record<string, unknown>; planId?: string | null; packageId?: string | null; oneTimePriceId?: string | null; channel?: string | null }): Promise<void> {
+export async function insertPayment(ctx: StoreContext, input: { accountId?: string | null; orderId?: string | null; type: string; amountCents: number; currency: string; providerObjectId?: string | null; metadata?: Record<string, unknown>; planId?: string | null; packageId?: string | null; oneTimePriceId?: string | null; channel?: string | null; subtotalMinor?: number | null; discountMinor?: number | null; taxMinor?: number | null; totalMinor?: number | null; taxBehavior?: string | null; taxStatus?: string | null; taxEstimated?: boolean }): Promise<void> {
     if (input.providerObjectId) {
       const existing = await ctx.db.get('SELECT id FROM payvora_payment_logs WHERE provider_object_id=? AND type=?', [input.providerObjectId, input.type])
       if (existing) return
     }
     const createdAt = ctx.iso()
     const reported = input.amountCents > 0 ? ctx.reportAmount?.(input.currency, input.amountCents, createdAt) ?? null : null
+    const reportedTotal = input.totalMinor != null && input.totalMinor >= 0 ? ctx.reportAmount?.(input.currency, input.totalMinor, createdAt) ?? null : null
+    const reportedTax = input.taxMinor != null && input.taxMinor >= 0 ? ctx.reportAmount?.(input.currency, input.taxMinor, createdAt) ?? null : null
     await ctx.db.run(
-      `INSERT INTO payvora_payment_logs (id, account_id, order_id, type, amount_cents, currency, provider_object_id, metadata_json, plan_id, package_id, one_time_price_id, channel, refunded_amount_cents, disputed_amount_cents, reporting_currency, reporting_amount_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)`,
-      [createId('pay'), input.accountId ?? null, input.orderId ?? null, input.type, input.amountCents, input.currency, input.providerObjectId ?? null, input.metadata ? JSON.stringify(input.metadata) : null, input.planId ?? null, input.packageId ?? null, input.oneTimePriceId ?? null, input.channel ?? null, reported?.currency ?? null, reported?.amountCents ?? null, createdAt],
+      `INSERT INTO payvora_payment_logs (id, account_id, order_id, type, amount_cents, currency, provider_object_id, metadata_json, plan_id, package_id, one_time_price_id, channel, refunded_amount_cents, disputed_amount_cents, reporting_currency, reporting_amount_cents, subtotal_minor, discount_minor, tax_minor, total_minor, tax_behavior, tax_status, tax_estimated, reporting_total_cents, reporting_tax_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [createId('pay'), input.accountId ?? null, input.orderId ?? null, input.type, input.amountCents, input.currency, input.providerObjectId ?? null, input.metadata ? JSON.stringify(input.metadata) : null, input.planId ?? null, input.packageId ?? null, input.oneTimePriceId ?? null, input.channel ?? null, reported?.currency ?? null, reported?.amountCents ?? null, input.subtotalMinor ?? null, input.discountMinor ?? null, input.taxMinor ?? null, input.totalMinor ?? null, input.taxBehavior ?? null, input.taxStatus ?? null, input.taxStatus ? (input.taxEstimated ? 1 : 0) : null, reportedTotal?.amountCents ?? null, reportedTax?.amountCents ?? null, createdAt],
     )
   
 }

@@ -204,6 +204,7 @@ export interface StripePort {
     idempotencyKey: string
   }): Promise<CheckoutSessionResult>
   expireCheckoutSession(sessionId: string): Promise<void>
+  retrieveCheckoutSession(sessionId: string): Promise<Record<string, any>>
   createPortalSession(input: { customerId: string; returnUrl: string; configurationId?: string; features?: PortalFeatures }): Promise<{ url: string; configurationId?: string }>
   retrieveSubscription(subscriptionId: string): Promise<StripeSubscription>
   retrieveCustomerTax(customerId: string): Promise<{ status: 'supported' | 'unrecognized_location' | 'not_collecting' | 'failed' }>
@@ -225,7 +226,8 @@ export interface StripePort {
   verifySpt(token: string): Promise<SptRecord>
   retrievePaymentIntent(paymentIntentId: string): Promise<PaymentIntentResult>
   confirmSptPayment(input: { token: string; amount: number; currency: string; idempotencyKey: string; metadata: Record<string, string> }): Promise<PaymentIntentResult>
-  refundPayment(input: { paymentIntentId?: string; chargeId?: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }>
+  refundPayment(input: { paymentIntentId?: string; chargeId?: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number; taxMinor?: number | null }>
+  createCreditNote(input: { invoiceId: string; refundId: string; amount: number }): Promise<{ id: string; taxMinor: number | null }>
   createSubscriptionFromCharge(input: { customerId: string; priceId: string; metadata: Record<string, string>; trialEnd?: number; automaticTax?: boolean; automaticTaxFallback?: boolean; idempotencyKey?: string }): Promise<StripeSubscription & { untaxedCode?: string }>
   listInvoices(input: { customerId: string; status?: string; limit?: number }): Promise<StripeInvoice[]>
   retrieveInvoice(invoiceId: string): Promise<StripeInvoice>

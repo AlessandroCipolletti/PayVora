@@ -4,4 +4,4 @@
 
 `invoices.list` and `invoices.get` read Stripe invoices for the account. `accounts.listTaxIds`, `addTaxId`, and `deleteTaxId` store customer tax IDs on the Stripe customer.
 
-Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quote tax stays zero.
+Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quotes keep the catalog amount and return `taxTreatment`. Invoice-backed refunds add a credit note that references the refund. Checkout payments with no invoice refund the PaymentIntent only. When Stripe does not return the refunded tax, the stored tax is a proportional estimate and is marked estimated.

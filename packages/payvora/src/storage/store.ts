@@ -178,7 +178,7 @@ export class PayvoraStore {
   async lockAccount(accountId: string): Promise<void> {
     return lockAccount(this.ctx, accountId)
   }
-  async insertPayment(input: { accountId?: string | null; orderId?: string | null; type: string; amountCents: number; currency: string; providerObjectId?: string | null; metadata?: Record<string, unknown>; planId?: string | null; packageId?: string | null; oneTimePriceId?: string | null; channel?: string | null }): Promise<void> {
+  async insertPayment(input: { accountId?: string | null; orderId?: string | null; type: string; amountCents: number; currency: string; providerObjectId?: string | null; metadata?: Record<string, unknown>; planId?: string | null; packageId?: string | null; oneTimePriceId?: string | null; channel?: string | null; subtotalMinor?: number | null; discountMinor?: number | null; taxMinor?: number | null; totalMinor?: number | null; taxBehavior?: string | null; taxStatus?: string | null; taxEstimated?: boolean }): Promise<void> {
     return insertPayment(this.ctx, input)
   }
   async getPayment(id: string): Promise<any | null> {
@@ -524,7 +524,7 @@ export class PayvoraStore {
   async findPurchaseByPaymentIntent(paymentIntentId: string): Promise<any | null> {
     return findPurchaseByPaymentIntent(this.ctx, paymentIntentId)
   }
-  async updatePurchase(id: string, patch: { state?: string; paymentIntentId?: string | null; checkoutSessionId?: string | null; checkoutUrl?: string | null; amountMinor?: number; refundedMinor?: number; disputeStatus?: string | null }): Promise<void> {
+  async updatePurchase(id: string, patch: { state?: string; paymentIntentId?: string | null; checkoutSessionId?: string | null; checkoutUrl?: string | null; amountMinor?: number; refundedMinor?: number; disputeStatus?: string | null; subtotalMinor?: number | null; discountMinor?: number | null; taxMinor?: number | null; totalMinor?: number | null; taxBehavior?: string | null; taxStatus?: string | null }): Promise<void> {
     return updatePurchase(this.ctx, id, patch)
   }
   async listPurchasesWithIntent(olderThanIso: string): Promise<any[]> {

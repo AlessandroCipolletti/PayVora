@@ -290,6 +290,10 @@ export class RealStripe implements StripePort {
     await this.request('POST', `/checkout/sessions/${sessionId}/expire`)
   }
 
+  async retrieveCheckoutSession(sessionId: string): Promise<Record<string, any>> {
+    return this.request('GET', `/checkout/sessions/${sessionId}`)
+  }
+
   async createPortalSession(input: { customerId: string; returnUrl: string; configurationId?: string; features?: PortalFeatures }): Promise<{ url: string; configurationId?: string }> {
     let configurationId = input.configurationId
     if (!configurationId && input.features) {
@@ -618,9 +622,18 @@ export class RealStripe implements StripePort {
     return { ...mapSubscription(attempt.value, input.customerId), untaxedCode: attempt.untaxedCode }
   }
 
-  async refundPayment(input: { paymentIntentId?: string; chargeId?: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }> {
+  async refundPayment(input: { paymentIntentId?: string; chargeId?: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number; taxMinor?: number | null }> {
     const refund = await this.request('POST', '/refunds', { payment_intent: input.paymentIntentId, charge: input.chargeId, amount: input.amount, reason: input.reason }, input.idempotencyKey)
-    return { id: refund.id, status: refund.status, amount: refund.amount }
+    return { id: refund.id, status: refund.status, amount: refund.amount, taxMinor: stripeTaxMinor(refund) }
+  }
+
+  async createCreditNote(input: { invoiceId: string; refundId: string; amount: number }): Promise<{ id: string; taxMinor: number | null }> {
+    const note = await this.request('POST', '/credit_notes', {
+      invoice: input.invoiceId,
+      refund: input.refundId,
+      lines: [{ type: 'custom_line_item', description: 'Refund', quantity: 1, unit_amount: input.amount }],
+    })
+    return { id: note.id, taxMinor: stripeTaxMinor(note) }
   }
 
   async listInvoices(input: { customerId: string; status?: string; limit?: number }): Promise<StripeInvoice[]> {
@@ -768,7 +781,23 @@ function mapInvoice(invoice: Record<string, any>): StripeInvoice {
     periodEnd: end,
     paymentIntentId: paymentIntentFromInvoice(invoice)?.id || null,
     chargeId: typeof invoice.charge === 'string' ? invoice.charge : invoice.charge?.id ?? null,
+    subtotal: Number(invoice.subtotal ?? 0),
+    discount: sumAmountList(invoice.total_discount_amounts),
+    tax: sumAmountList(invoice.total_taxes),
+    total: Number(invoice.total ?? invoice.amount_paid ?? 0),
+    automaticTaxEnabled: invoice.automatic_tax?.enabled === true,
+    automaticTaxDisabledReason: invoice.automatic_tax?.disabled_reason ?? null,
   }
+}
+
+function stripeTaxMinor(object: Record<string, any>): number | null {
+  if (typeof object.tax === 'number') {
+    return object.tax
+  }
+  if (Array.isArray(object.tax_amounts) || Array.isArray(object.total_taxes)) {
+    return sumAmountList(object.tax_amounts ?? object.total_taxes)
+  }
+  return null
 }
 
 function mapTaxId(taxId: Record<string, any>, customerId: string): StripeTaxId {

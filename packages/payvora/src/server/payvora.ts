@@ -107,7 +107,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 2
+export const REQUIRED_SCHEMA_VERSION = 3
 
 
 export class Payvora {
@@ -491,12 +491,12 @@ export class Payvora {
     return markOrderPaid(this as unknown as ModuleHost, session)
   }
 
-  private async finishOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string, untaxedCode?: string): Promise<void> {
-    return finishOrderPayment(this as unknown as ModuleHost, orderId, paymentIntentId, channel, attemptId, untaxedCode)
+  private async finishOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string, untaxedCode?: string, checkoutSession?: Record<string, any>): Promise<void> {
+    return finishOrderPayment(this as unknown as ModuleHost, orderId, paymentIntentId, channel, attemptId, untaxedCode, checkoutSession)
   }
 
-  private async applyOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string, untaxedCode?: string): Promise<void> {
-    return applyOrderPayment(this as unknown as ModuleHost, orderId, paymentIntentId, channel, attemptId, untaxedCode)
+  private async applyOrderPayment(orderId: string, paymentIntentId: string | null, channel: string, attemptId?: string, untaxedCode?: string, checkoutSession?: Record<string, any>): Promise<void> {
+    return applyOrderPayment(this as unknown as ModuleHost, orderId, paymentIntentId, channel, attemptId, untaxedCode, checkoutSession)
   }
 
   private async settleMachineCharge(orderId: string, attempt: { id: string }, intent: { id: string; status: string }, channel: string): Promise<void> {
@@ -623,7 +623,7 @@ export const HTTP_ROUTES = [
   { method: 'GET', path: '/v1/catalog/resolve', auth: 'public', summary: 'Resolve the catalog for an account' },
   { method: 'GET', path: '/v1/credit-packages', auth: 'public', summary: 'Public credit packages' },
   { method: 'GET', path: '/v1/one-time-prices', auth: 'public', summary: 'Public one-time prices' },
-  { method: 'GET', path: '/v1/accounts/{accountId}', auth: 'owner', summary: 'Account billing state' },
+  { method: 'GET', path: '/v1/accounts/{accountId}', auth: 'owner', summary: 'Account billing state, including subtotalMinor, discountMinor, taxMinor, totalMinor, taxBehavior, and taxStatus' },
   { method: 'PATCH', path: '/v1/accounts/{accountId}/settings', auth: 'owner', summary: 'Update auto top-up and metered overage' },
   { method: 'PATCH', path: '/v1/accounts/{accountId}/customer', auth: 'owner', summary: 'Update the Stripe customer profile' },
   { method: 'POST', path: '/v1/accounts/{accountId}/transfer-ownership', auth: 'owner', summary: 'Transfer account ownership' },
@@ -688,16 +688,16 @@ export const HTTP_ROUTES = [
   { method: 'GET', path: '/v1/services', auth: 'public', summary: 'Paid service catalog' },
   { method: 'GET', path: '/v1/services/{serviceId}', auth: 'public', summary: 'Service description' },
   { method: 'GET', path: '/v1/payment-capabilities', auth: 'public', summary: 'Enabled payment channels' },
-  { method: 'POST', path: '/v1/quotes', auth: 'public', summary: 'Create a quote' },
+  { method: 'POST', path: '/v1/quotes', auth: 'public', summary: 'Create a quote. The response includes taxTreatment included, added_at_checkout, or none. Quote amounts stay the catalog price' },
   { method: 'POST', path: '/v1/orders', auth: 'public', summary: 'Create a guest order' },
-  { method: 'GET', path: '/v1/orders/{orderId}', auth: 'order', summary: 'Order status' },
+  { method: 'GET', path: '/v1/orders/{orderId}', auth: 'order', summary: 'Order status, including subtotalMinor, discountMinor, taxMinor, taxBehavior, and taxStatus' },
   { method: 'GET', path: '/v1/orders/{orderId}/result', auth: 'order', summary: 'Authorized result' },
   { method: 'POST', path: '/v1/orders/{orderId}/pay/checkout', auth: 'order', summary: 'Pay an order with Checkout' },
   { method: 'POST', path: '/v1/orders/{orderId}/pay/spt', auth: 'order', summary: 'Pay an order with a Shared Payment Token' },
   { method: 'POST', path: '/v1/orders/{orderId}/pay/mpp', auth: 'order', summary: 'Machine Payments Protocol charge' },
   { method: 'POST', path: '/v1/orders/{orderId}/refund-request', auth: 'order', summary: 'Request a refund' },
   { method: 'POST', path: '/v1/orders/{orderId}/cancel', auth: 'order', summary: 'Cancel an unpaid order' },
-  { method: 'GET', path: '/v1/orders/{orderId}/receipt', auth: 'order', summary: 'Order receipt' },
+  { method: 'GET', path: '/v1/orders/{orderId}/receipt', auth: 'order', summary: 'Order receipt, including subtotalMinor, discountMinor, taxMinor, taxBehavior, and taxStatus' },
   { method: 'GET', path: '/v1/accounts/{accountId}/credits/balance', auth: 'owner', summary: 'Credit balance by bucket' },
   { method: 'POST', path: '/v1/accounts/{accountId}/credits/reservations', auth: 'owner', summary: 'Reserve credits for a job' },
   { method: 'POST', path: '/v1/accounts/{accountId}/credits/reservations/{reservationId}/capture', auth: 'owner', summary: 'Capture a credit reservation' },
@@ -709,8 +709,8 @@ export const HTTP_ROUTES = [
   { method: 'POST', path: '/v1/accounts/{accountId}/purchases/credit-package', auth: 'owner', summary: 'Buy a credit package' },
   { method: 'GET', path: '/v1/admin/accounts/{accountId}/credits/ledger', auth: 'admin', summary: 'Admin credit ledger history' },
   { method: 'POST', path: '/v1/accounts/{accountId}/purchases/subscription', auth: 'owner', summary: 'Start a subscription' },
-  { method: 'GET', path: '/v1/accounts/{accountId}/invoices', auth: 'owner', summary: 'List Stripe invoices' },
-  { method: 'GET', path: '/v1/accounts/{accountId}/invoices/{invoiceId}', auth: 'owner', summary: 'Read a Stripe invoice' },
+  { method: 'GET', path: '/v1/accounts/{accountId}/invoices', auth: 'owner', summary: 'List Stripe invoices, including subtotal, discount, tax, total, and taxStatus' },
+  { method: 'GET', path: '/v1/accounts/{accountId}/invoices/{invoiceId}', auth: 'owner', summary: 'Read a Stripe invoice, including subtotal, discount, tax, total, and taxStatus' },
   { method: 'GET', path: '/v1/accounts/{accountId}/tax-ids', auth: 'owner', summary: 'List customer tax IDs' },
   { method: 'POST', path: '/v1/accounts/{accountId}/tax-ids', auth: 'owner', summary: 'Add a customer tax ID' },
   { method: 'DELETE', path: '/v1/accounts/{accountId}/tax-ids/{taxId}', auth: 'owner', summary: 'Delete a customer tax ID' },

@@ -1,5 +1,6 @@
 import type { ModuleHost } from './modules/host.js'
 import { recordChargedUntaxed } from './modules/tax-charge.js'
+import { checkoutTax, invoiceTax, refundTaxAmount, storedTax, taxEventData, type TaxRecord, type TaxStatus } from './modules/tax-record.js'
 import { disputeBlocksRefund } from './modules/helpers.js'
 import { applyClawback, releaseSubscriptionCredits, resetUnbilledMeter } from './modules/credits.js'
 import { clawbackMode, rememberedSourceIds } from './modules/money.js'
@@ -14,6 +15,48 @@ function chargedUntaxedMetadata(code: unknown): { untaxedCode?: string } {
     return {}
   }
   return { untaxedCode: code }
+}
+
+async function planBehavior(host: ModuleHost, planId: string, interval: string, currency: string): Promise<string | null> {
+  const prices = await (await host.use()).listPrices(planId)
+  return prices.find((price) => price.interval === interval && price.currency === currency)?.taxBehavior ?? prices.find((price) => price.interval === interval)?.taxBehavior ?? null
+}
+
+function locationUntaxed(invoice: { automatic_tax?: { enabled?: boolean; disabled_reason?: string | null } | null }, code: unknown): string | undefined {
+  if (invoice.automatic_tax?.enabled === false && invoice.automatic_tax.disabled_reason === 'requires_location_inputs') {
+    return invoice.automatic_tax.disabled_reason
+  }
+  if (typeof code === 'string' && code.length > 0) {
+    return code
+  }
+  return undefined
+}
+
+async function issueRefund(host: ModuleHost, input: { paymentIntentId?: string | null; chargeId?: string | null; invoiceId?: string | null; amount: number; reason?: string; idempotencyKey: string; chargedTaxMinor: number | null; chargedTotalMinor: number | null; chargedStatus: TaxStatus }): Promise<{ id: string; status: string; amount: number; tax: TaxRecord }> {
+  const stripe = host.requireStripe()
+  const refund = await stripe.refundPayment({ paymentIntentId: input.paymentIntentId ?? undefined, chargeId: input.chargeId ?? undefined, amount: input.amount, reason: input.reason, idempotencyKey: input.idempotencyKey })
+  let stripeTax = refund.taxMinor
+  if (input.invoiceId) {
+    const note = await stripe.createCreditNote({ invoiceId: input.invoiceId, refundId: refund.id, amount: refund.amount })
+    if (note.taxMinor != null) {
+      stripeTax = note.taxMinor
+    }
+  }
+  const recorded = refundTaxAmount(input.chargedTaxMinor, input.chargedTotalMinor, refund.amount, stripeTax)
+  return {
+    id: refund.id,
+    status: refund.status,
+    amount: refund.amount,
+    tax: {
+      subtotalMinor: null,
+      discountMinor: null,
+      taxMinor: recorded.taxMinor,
+      totalMinor: refund.amount,
+      taxBehavior: null,
+      taxStatus: input.chargedStatus,
+      taxEstimated: recorded.taxEstimated,
+    },
+  }
 }
 
 function checkoutDiscountCents(session: { total_details?: { amount_discount?: number | null } | null }): number {
@@ -46,7 +89,7 @@ export async function refundOrder(host: ModuleHost, input: { orderId: string; re
   const remaining = order.totalMinor - order.refundedMinor
   const requested = input.amountMinor ?? remaining
   if (requested <= 0 || requested > remaining) throw new PayvoraError('REFUND_EXCEEDS_PAYMENT', { remaining, requested })
-  const refund = await host.requireStripe().refundPayment({ paymentIntentId: paid.paymentIntentId, amount: requested, reason: input.reason, idempotencyKey: `refund:${order.id}:${order.refundedMinor}:${requested}` })
+  const refund = await issueRefund(host, { paymentIntentId: paid.paymentIntentId, invoiceId: null, amount: requested, reason: input.reason, idempotencyKey: `refund:${order.id}:${order.refundedMinor}:${requested}`, chargedTaxMinor: order.taxMinor ?? null, chargedTotalMinor: order.totalMinor, chargedStatus: order.taxStatus ?? 'unknown' })
   const refundedMinor = order.refundedMinor + refund.amount
   const paymentStatus = refundedMinor >= order.totalMinor ? 'refunded' : 'partially_refunded'
   const quote = await store.getQuote(order.quoteId)
@@ -54,7 +97,7 @@ export async function refundOrder(host: ModuleHost, input: { orderId: string; re
   await host.withEvents(() => store.transaction(async () => {
     await store.updateOrder(order.id, { paymentStatus, refundedMinor, orderStatus: paymentStatus === 'refunded' ? 'closed' : order.orderStatus })
     for (const log of await store.listPaymentsForOrder(order.id)) await store.setPaymentRefunded(log.id, log.refundedAmountCents + refund.amount)
-    await store.insertPayment({ accountId: quote?.accountId ?? null, orderId: order.id, type: 'refund', amountCents: -refund.amount, currency: order.currency, providerObjectId: refund.id, oneTimePriceId: quote?.oneTimePriceId ?? null, channel: paid.channel, metadata: { reason: input.reason ?? null, actor: input.actor ?? 'buyer' } })
+    await store.insertPayment({ accountId: quote?.accountId ?? null, orderId: order.id, type: 'refund', amountCents: -refund.amount, currency: order.currency, providerObjectId: refund.id, oneTimePriceId: quote?.oneTimePriceId ?? null, channel: paid.channel, metadata: { reason: input.reason ?? null, actor: input.actor ?? 'buyer' }, ...storedTax(refund.tax) })
     if (input.actor === 'admin') await store.audit({ accountId: quote?.accountId ?? null, actorType: 'admin', action: 'admin_refund', payload: { orderId: order.id, amount: refund.amount } })
     if (paymentStatus === 'refunded') {
       await applyClawback(store, host as unknown as ModuleHost, { accountId: quote?.accountId ?? null, sourceIds: await rememberedSourceIds(store, order.id, paid.paymentIntentId), mode, idempotencyKey: `clawback:order:${order.id}` })
@@ -63,7 +106,7 @@ export async function refundOrder(host: ModuleHost, input: { orderId: string; re
       type: 'payment.refunded',
       accountId: quote?.accountId ?? null,
       correlationId: refund.id,
-      data: { orderId: order.id, purchaseId: null, amountMinor: refund.amount, currency: order.currency, refundId: refund.id },
+      data: { orderId: order.id, purchaseId: null, amountMinor: refund.amount, currency: order.currency, refundId: refund.id, ...taxEventData(refund.tax), taxEstimated: refund.tax.taxEstimated },
     })
   }))
   return { refundId: refund.id, status: refund.status, amount: refund.amount, refundedMinor, paymentStatus }
@@ -76,18 +119,20 @@ export async function refundPurchase(host: ModuleHost, input: { purchaseId: stri
   if (purchase.state !== 'paid' && purchase.state !== 'partially_refunded') throw new PayvoraError('INVALID_INPUT', {}, 'Purchase is not paid')
   if (!purchase.paymentIntentId) throw new PayvoraError('INVALID_INPUT', {}, 'No payment intent to refund')
   if (disputeBlocksRefund(purchase.disputeStatus)) throw new PayvoraError('DISPUTE_OPEN', { status: purchase.disputeStatus })
-  const remaining = purchase.amountMinor - purchase.refundedMinor
+  const chargedTotal = purchase.totalMinor ?? purchase.amountMinor
+  const remaining = chargedTotal - purchase.refundedMinor
   const requested = input.amountMinor ?? remaining
   if (requested <= 0 || requested > remaining) throw new PayvoraError('REFUND_EXCEEDS_PAYMENT', { remaining, requested })
-  const refund = await host.requireStripe().refundPayment({ paymentIntentId: purchase.paymentIntentId, amount: requested, reason: input.reason, idempotencyKey: `refund:${purchase.id}:${purchase.refundedMinor}:${requested}` })
-  const refundedMinor = purchase.refundedMinor + refund.amount
-  const state = refundedMinor >= purchase.amountMinor ? 'refunded' : 'partially_refunded'
-  const mode = clawbackMode(input.creditClawback, 'none')
   const log = await store.findPaymentByProvider(purchase.paymentIntentId)
+  const invoiceId = typeof log?.providerObjectId === 'string' && log.providerObjectId.startsWith('in_') ? log.providerObjectId : null
+  const refund = await issueRefund(host, { paymentIntentId: purchase.paymentIntentId, invoiceId, amount: requested, reason: input.reason, idempotencyKey: `refund:${purchase.id}:${purchase.refundedMinor}:${requested}`, chargedTaxMinor: purchase.taxMinor ?? log?.taxMinor ?? null, chargedTotalMinor: chargedTotal, chargedStatus: purchase.taxStatus ?? log?.taxStatus ?? 'unknown' })
+  const refundedMinor = purchase.refundedMinor + refund.amount
+  const state = refundedMinor >= chargedTotal ? 'refunded' : 'partially_refunded'
+  const mode = clawbackMode(input.creditClawback, 'none')
   await host.withEvents(() => store.transaction(async () => {
     await store.updatePurchase(purchase.id, { state, refundedMinor })
     if (log) await store.setPaymentRefunded(log.id, log.refundedAmountCents + refund.amount)
-    await store.insertPayment({ accountId: purchase.accountId, type: 'refund', amountCents: -refund.amount, currency: purchase.currency, providerObjectId: refund.id, planId: purchase.kind === 'subscription' ? purchase.targetId : null, packageId: purchase.kind === 'credit_package' ? purchase.targetId : null, oneTimePriceId: purchase.kind === 'one_time_catalog' ? purchase.targetId : null, channel: purchase.channel, metadata: { purchaseId: purchase.id, reason: input.reason ?? null, actor: 'admin' } })
+    await store.insertPayment({ accountId: purchase.accountId, type: 'refund', amountCents: -refund.amount, currency: purchase.currency, providerObjectId: refund.id, planId: purchase.kind === 'subscription' ? purchase.targetId : null, packageId: purchase.kind === 'credit_package' ? purchase.targetId : null, oneTimePriceId: purchase.kind === 'one_time_catalog' ? purchase.targetId : null, channel: purchase.channel, metadata: { purchaseId: purchase.id, reason: input.reason ?? null, actor: 'admin' }, ...storedTax(refund.tax) })
     await store.audit({ accountId: purchase.accountId, actorType: 'admin', action: 'admin_refund', payload: { purchaseId: purchase.id, amount: refund.amount } })
     if (state === 'refunded') {
       await applyClawback(store, host as unknown as ModuleHost, { accountId: purchase.accountId, sourceIds: await rememberedSourceIds(store, null, purchase.paymentIntentId), mode, idempotencyKey: `clawback:purchase:${purchase.id}` })
@@ -96,7 +141,7 @@ export async function refundPurchase(host: ModuleHost, input: { purchaseId: stri
       type: 'payment.refunded',
       accountId: purchase.accountId,
       correlationId: refund.id,
-      data: { orderId: purchase.orderId ?? null, purchaseId: purchase.id, amountMinor: refund.amount, currency: purchase.currency, refundId: refund.id },
+      data: { orderId: purchase.orderId ?? null, purchaseId: purchase.id, amountMinor: refund.amount, currency: purchase.currency, refundId: refund.id, ...taxEventData(refund.tax), taxEstimated: refund.tax.taxEstimated },
     })
   }))
   return { refundId: refund.id, status: refund.status, amount: refund.amount, refundedMinor, state }
@@ -130,20 +175,21 @@ export async function refundPaymentLog(host: ModuleHost, input: { paymentLogId?:
     chargeId = invoice.chargeId
   }
   if (!paymentIntentId && !chargeId) throw new PayvoraError('INVALID_INPUT', {}, 'No payment intent to refund')
-  const refund = await host.requireStripe().refundPayment({ paymentIntentId: paymentIntentId ?? undefined, chargeId: chargeId ?? undefined, amount: requested, reason: input.reason, idempotencyKey: `refund:${log.id}:${log.refundedAmountCents}:${requested}` })
+  const invoiceId = input.stripeInvoiceId ?? (String(log.providerObjectId ?? '').startsWith('in_') ? String(log.providerObjectId) : null)
+  const refund = await issueRefund(host, { paymentIntentId, chargeId, invoiceId, amount: requested, reason: input.reason, idempotencyKey: `refund:${log.id}:${log.refundedAmountCents}:${requested}`, chargedTaxMinor: log.taxMinor ?? null, chargedTotalMinor: log.totalMinor ?? log.amountCents, chargedStatus: log.taxStatus ?? 'unknown' })
   const refundedAmountCents = log.refundedAmountCents + refund.amount
   const full = refundedAmountCents >= log.amountCents
   const mode = clawbackMode(input.creditClawback, 'none')
   await host.withEvents(() => store.transaction(async () => {
     await store.setPaymentRefunded(log.id, refundedAmountCents)
-    await store.insertPayment({ accountId: log.accountId, orderId: log.orderId, type: 'refund', amountCents: -refund.amount, currency: log.currency, providerObjectId: refund.id, planId: log.planId, packageId: log.packageId, oneTimePriceId: log.oneTimePriceId, channel: log.channel, metadata: { paymentLogId: log.id, reason: input.reason ?? null, actor: 'admin' } })
+    await store.insertPayment({ accountId: log.accountId, orderId: log.orderId, type: 'refund', amountCents: -refund.amount, currency: log.currency, providerObjectId: refund.id, planId: log.planId, packageId: log.packageId, oneTimePriceId: log.oneTimePriceId, channel: log.channel, metadata: { paymentLogId: log.id, reason: input.reason ?? null, actor: 'admin' }, ...storedTax(refund.tax) })
     await store.audit({ accountId: log.accountId, actorType: 'admin', action: 'admin_refund', payload: { paymentLogId: log.id, amount: refund.amount } })
     if (full) await applyClawback(store, host as unknown as ModuleHost, { accountId: log.accountId, sourceIds: await rememberedSourceIds(store, log.orderId, log.providerObjectId), mode, idempotencyKey: `clawback:log:${log.id}` })
     await host.recordEvent({
       type: 'payment.refunded',
       accountId: log.accountId,
       correlationId: refund.id,
-      data: { orderId: log.orderId, purchaseId: null, amountMinor: refund.amount, currency: log.currency, refundId: refund.id },
+      data: { orderId: log.orderId, purchaseId: null, amountMinor: refund.amount, currency: log.currency, refundId: refund.id, ...taxEventData(refund.tax), taxEstimated: refund.tax.taxEstimated },
     })
   }))
   return { refundId: refund.id, status: refund.status, amount: refund.amount, refundedAmountCents, paymentLogId: log.id }
@@ -201,7 +247,10 @@ export async function onCheckoutCompleted(host: ModuleHost, session: Record<stri
   if (kind === 'credit_package') await host.grantPackage(session)
   if (kind === 'one_time') await host.grantOneTime(session)
   if (kind === 'order') await host.markOrderPaid(session)
-  if (session.metadata?.purchaseId) await (await host.use()).updatePurchase(session.metadata.purchaseId, { state: 'paid', paymentIntentId: session.payment_intent ?? null, checkoutSessionId: session.id })
+  if (session.metadata?.purchaseId) {
+    const paidTax = checkoutTax(session, host.config.stripe.tax, null, Boolean(session.metadata.untaxedCode))
+    await (await host.use()).updatePurchase(session.metadata.purchaseId, { state: 'paid', paymentIntentId: session.payment_intent ?? null, checkoutSessionId: session.id, subtotalMinor: paidTax.subtotalMinor, discountMinor: paidTax.discountMinor, taxMinor: paidTax.taxMinor, totalMinor: paidTax.totalMinor, taxBehavior: paidTax.taxBehavior, taxStatus: paidTax.taxStatus })
+  }
 }
 
 export async function activateSubscription(host: ModuleHost, session: Record<string, any>): Promise<void> {
@@ -221,6 +270,7 @@ export async function activateSubscription(host: ModuleHost, session: Record<str
   }
   const previous = await store.getAccount(accountId)
   const previousSubscriptionId = previous?.stripeSubscriptionId ?? null
+  const subscriptionTax = checkoutTax(session, host.config.stripe.tax, await planBehavior(host, plan.id, interval, String(session.currency ?? plan.currency).toLowerCase()), Boolean(session.metadata.untaxedCode))
   await host.withEvents(() => store.transaction(async () => {
     await store.ensureAccount(accountId, session.metadata.userId || undefined)
     await store.updateAccount(accountId, {
@@ -241,7 +291,7 @@ export async function activateSubscription(host: ModuleHost, session: Record<str
       type: 'subscription.created',
       accountId,
       correlationId: String(session.id),
-      data: { planId: plan.id, billingInterval: interval, stripeSubscriptionId: session.subscription ?? null },
+      data: { planId: plan.id, billingInterval: interval, stripeSubscriptionId: session.subscription ?? null, ...taxEventData(subscriptionTax) },
     })
     await releaseSubscriptionCredits(host as unknown as ModuleHost, {
       accountId,
@@ -258,7 +308,7 @@ export async function activateSubscription(host: ModuleHost, session: Record<str
     if (subscriptionStatus === 'trialing') {
       await host.recordEvent({ type: 'trial.started', accountId, correlationId: String(session.id), data: { planId: plan.id, endsAt: periodEnd } })
     }
-    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription ?? session.payment_intent, planId: plan.id, channel: session.metadata.channel || 'checkout', metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: checkoutDiscountCents(session), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, planId: plan.id, grantKey: `checkout:${session.id}`, ...chargedUntaxedMetadata(session.metadata.untaxedCode) } })
+    await store.insertPayment({ accountId, type: 'initial', amountCents: subscriptionTax.totalMinor ?? Number(session.amount_total ?? 0), currency: session.currency ?? plan.currency, providerObjectId: session.subscription ?? session.payment_intent, planId: plan.id, channel: session.metadata.channel || 'checkout', metadata: { billingInterval: interval, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: checkoutDiscountCents(session), discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, planId: plan.id, grantKey: `checkout:${session.id}`, ...chargedUntaxedMetadata(session.metadata.untaxedCode) }, ...storedTax(subscriptionTax) })
   }))
   await host.cancelReplacedSubscription(previousSubscriptionId, session.subscription)
   await host.recordRedemption(session, 'subscription_initial')
@@ -285,7 +335,8 @@ export async function grantPackage(host: ModuleHost, session: Record<string, any
     return
   }
   await host.credits.grant({ accountId: account.accountId, amount: pack.creditsAmount, reason: 'credit_package', idempotencyKey: `pack:${session.id}`, kind: 'grant' })
-  await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: Number(session.amount_total ?? pack.amountCents), currency: session.currency ?? pack.currency, providerObjectId: session.payment_intent, packageId: pack.id, channel: session.metadata.channel || 'checkout', metadata: { packageId: pack.id, discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: checkoutDiscountCents(session), grantKey: `pack:${session.id}`, ...chargedUntaxedMetadata(session.metadata.untaxedCode) } })
+  const packageTax = checkoutTax(session, host.config.stripe.tax, pack.taxBehavior, Boolean(session.metadata.untaxedCode))
+  await store.insertPayment({ accountId: account.accountId, type: 'credit_package', amountCents: packageTax.totalMinor ?? Number(session.amount_total ?? pack.amountCents), currency: session.currency ?? pack.currency, providerObjectId: session.payment_intent, packageId: pack.id, channel: session.metadata.channel || 'checkout', metadata: { packageId: pack.id, discountCodeId: session.metadata.discountCodeId || null, promotionCode: session.metadata.promotionCode || null, subtotalCents: session.amount_subtotal ?? null, discountAmountCents: checkoutDiscountCents(session), grantKey: `pack:${session.id}`, ...chargedUntaxedMetadata(session.metadata.untaxedCode) }, ...storedTax(packageTax) })
   await store.audit({ accountId: account.accountId, action: 'credit_package_purchased', payload: { sessionId: session.id, packageId: pack.id } })
   await host.recordRedemption(session, 'credit_package')
 }
@@ -300,7 +351,8 @@ export async function grantOneTime(host: ModuleHost, session: Record<string, any
   if (credits > 0 && session.metadata.accountId) {
     await host.credits.grant({ accountId: session.metadata.accountId, amount: credits, reason: 'one_time_price', idempotencyKey: `once:${session.id}`, kind: 'grant' })
   }
-  await store.insertPayment({ accountId: session.metadata.accountId, type: 'one_time', amountCents: Number(session.amount_total ?? price.amountCents), currency: session.currency ?? price.currency, providerObjectId: session.payment_intent, oneTimePriceId: price.id, channel: 'checkout', metadata: { priceId: price.id, grantKey: `once:${session.id}`, ...chargedUntaxedMetadata(session.metadata.untaxedCode) } })
+  const oneTimeTax = checkoutTax(session, host.config.stripe.tax, price.taxBehavior, Boolean(session.metadata.untaxedCode))
+  await store.insertPayment({ accountId: session.metadata.accountId, type: 'one_time', amountCents: oneTimeTax.totalMinor ?? Number(session.amount_total ?? price.amountCents), currency: session.currency ?? price.currency, providerObjectId: session.payment_intent, oneTimePriceId: price.id, channel: 'checkout', metadata: { priceId: price.id, grantKey: `once:${session.id}`, ...chargedUntaxedMetadata(session.metadata.untaxedCode) }, ...storedTax(oneTimeTax) })
   await host.recordRedemption(session, 'one_time')
 }
 
@@ -337,6 +389,7 @@ export async function activateCustomCheckout(host: ModuleHost, session: Record<s
     periodEnd = period ? new Date(period * 1000).toISOString() : null
   }
   const previousSubscriptionId = (await store.getAccount(accountId))?.stripeSubscriptionId ?? null
+  const contractTax = checkoutTax(session, host.config.stripe.tax, null, Boolean(session.metadata.untaxedCode))
   await host.withEvents(() => store.transaction(async () => {
     await store.updateAccount(accountId, {
       stripeCustomerId: session.customer,
@@ -353,11 +406,12 @@ export async function activateCustomCheckout(host: ModuleHost, session: Record<s
       await store.cancelAccountCreditDrips(accountId)
       if (credits > 0) await host.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
     }
+    await store.insertPayment({ accountId, type: 'initial', amountCents: contractTax.totalMinor ?? Number(session.amount_total ?? 0), currency: session.currency ?? 'usd', providerObjectId: session.subscription ?? session.payment_intent, planId: session.metadata.planId, channel: 'checkout', metadata: { contractId: session.metadata.payvora_contract_id ?? null, grantKey: `checkout:${session.id}`, ...chargedUntaxedMetadata(session.metadata.untaxedCode) }, ...storedTax(contractTax) })
     await host.recordEvent({
       type: 'subscription.created',
       accountId,
       correlationId: String(session.id),
-      data: { planId: session.metadata.planId, billingInterval: interval, stripeSubscriptionId: session.subscription ?? null },
+      data: { planId: session.metadata.planId, billingInterval: interval, stripeSubscriptionId: session.subscription ?? null, ...taxEventData(contractTax) },
     })
   }))
   await host.cancelReplacedSubscription(previousSubscriptionId, session.subscription)
@@ -388,12 +442,13 @@ export async function activateSendInvoiceContract(host: ModuleHost, invoice: Rec
       await store.cancelAccountCreditDrips(accountId)
       if (credits > 0) await host.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
     }
-    await store.insertPayment({ accountId, type: 'initial', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? 'usd', providerObjectId: String(invoice.id), planId: subscription.metadata.planId, channel: 'invoice', metadata: { contractId, grantKey: `invoice:${invoice.id}`, ...chargedUntaxedMetadata(invoice.automatic_tax?.enabled === false && invoice.automatic_tax?.disabled_reason === 'requires_location_inputs' ? invoice.automatic_tax.disabled_reason : subscription.metadata.untaxedCode) } })
+    const contractTax = invoiceTax(invoice, host.config.stripe.tax, null, locationUntaxed(invoice, subscription.metadata.untaxedCode))
+    await store.insertPayment({ accountId, type: 'initial', amountCents: contractTax.totalMinor ?? Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? 'usd', providerObjectId: String(invoice.id), planId: subscription.metadata.planId, channel: 'invoice', metadata: { contractId, grantKey: `invoice:${invoice.id}`, ...chargedUntaxedMetadata(locationUntaxed(invoice, subscription.metadata.untaxedCode)) }, ...storedTax(contractTax) })
     await host.recordEvent({
       type: 'subscription.created',
       accountId,
       correlationId: String(invoice.id),
-      data: { planId: subscription.metadata.planId, billingInterval: interval, stripeSubscriptionId: subscription.id },
+      data: { planId: subscription.metadata.planId, billingInterval: interval, stripeSubscriptionId: subscription.id, ...taxEventData(contractTax) },
     })
   }))
   await host.cancelReplacedSubscription(previousSubscriptionId, subscription.id)
@@ -436,6 +491,7 @@ export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, an
   const resumePending = subscription.metadata.payvora_resume === 'pending'
   const earlyRenewal = subscription.metadata.payvora_early_renewal === '1' || reason === 'subscription_cycle'
   const lifecycle = resumePending ? 'subscription.resumed' : earlyRenewal ? 'subscription.renewed' : 'subscription.upgraded'
+  const renewalTax = invoiceTax(invoice, host.config.stripe.tax, await planBehavior(host, plan.id, interval, String(invoice.currency ?? plan.currency).toLowerCase()), locationUntaxed(invoice, subscription.metadata.untaxedCode))
   await host.withEvents(() => store.transaction(async () => {
     await store.updateAccount(accountId, {
       planId: plan.id,
@@ -469,14 +525,14 @@ export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, an
         ...(await syncSubscriptionItems(host as unknown as ModuleHost, accountId, subscription)),
       })
     }
-    await store.insertPayment({ accountId, type: lifecycle === 'subscription.upgraded' ? 'upgrade' : 'renewal', amountCents: Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, planId: plan.id, channel: 'invoice', metadata: { billingInterval: interval, grantKey: `invoice:${invoice.id}`, ...chargedUntaxedMetadata(invoice.automatic_tax?.enabled === false && invoice.automatic_tax?.disabled_reason === 'requires_location_inputs' ? invoice.automatic_tax.disabled_reason : subscription.metadata.untaxedCode) } })
+    await store.insertPayment({ accountId, type: lifecycle === 'subscription.upgraded' ? 'upgrade' : 'renewal', amountCents: renewalTax.totalMinor ?? Number(invoice.amount_paid ?? 0), currency: invoice.currency ?? plan.currency, providerObjectId: invoice.id, planId: plan.id, channel: 'invoice', metadata: { billingInterval: interval, grantKey: `invoice:${invoice.id}`, ...chargedUntaxedMetadata(locationUntaxed(invoice, subscription.metadata.untaxedCode)) }, ...storedTax(renewalTax) })
     await store.audit({ accountId, action: 'invoice_paid', payload: { invoiceId: invoice.id, billingReason: reason } })
     await store.resolveUpgradeAttempts(accountId)
     await host.recordEvent({
       type: 'invoice.paid',
       accountId,
       correlationId: String(invoice.id),
-      data: { invoiceId: String(invoice.id), billingReason: String(reason), amountMinor: Number(invoice.amount_paid ?? 0), currency: String(invoice.currency ?? plan.currency) },
+      data: { invoiceId: String(invoice.id), billingReason: String(reason), amountMinor: renewalTax.totalMinor ?? Number(invoice.amount_paid ?? 0), currency: String(invoice.currency ?? plan.currency), ...taxEventData(renewalTax) },
     })
     if (lifecycle === 'subscription.resumed') {
       await host.recordEvent({
@@ -490,7 +546,7 @@ export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, an
         type: lifecycle,
         accountId,
         correlationId: String(invoice.id),
-        data: { planId: plan.id, billingInterval: interval },
+        data: { planId: plan.id, billingInterval: interval, ...taxEventData(renewalTax) },
       })
     }
   }))

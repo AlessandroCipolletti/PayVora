@@ -1,5 +1,12 @@
 import type { AccountAddonRow, AccountRow, AddonRow, CatalogEntryRow, CatalogRow, CreditDripRow, CreditLotRow, CreditReservationRow, OneTimeRow, PackageRow, Page, PlanRow, PriceRow, TrialRow, VoucherBatchRow, VoucherRedemptionRow, VoucherRow } from './rows.js'
 
+function readTaxStatus(value: unknown): 'taxed' | 'untaxed' | 'not_applicable' | 'unknown' {
+  if (value === 'taxed' || value === 'untaxed' || value === 'not_applicable' || value === 'unknown') {
+    return value
+  }
+  return 'unknown'
+}
+
 export function readAggregate(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null
   const record = data as Record<string, unknown>
@@ -54,6 +61,15 @@ export function mapPayment(row: any) {
     reportingAmountCents: row.reporting_amount_cents == null ? null : Number(row.reporting_amount_cents),
     reportingRefundedCents: row.reporting_refunded_cents == null ? null : Number(row.reporting_refunded_cents),
     reportingDisputedCents: row.reporting_disputed_cents == null ? null : Number(row.reporting_disputed_cents),
+    subtotalMinor: row.subtotal_minor == null ? null : Number(row.subtotal_minor),
+    discountMinor: row.discount_minor == null ? null : Number(row.discount_minor),
+    taxMinor: row.tax_minor == null ? null : Number(row.tax_minor),
+    totalMinor: row.total_minor == null ? null : Number(row.total_minor),
+    taxBehavior: row.tax_behavior ?? null,
+    taxStatus: readTaxStatus(row.tax_status),
+    taxEstimated: row.tax_estimated === 1 || row.tax_estimated === true,
+    reportingTotalCents: row.reporting_total_cents == null ? null : Number(row.reporting_total_cents),
+    reportingTaxCents: row.reporting_tax_cents == null ? null : Number(row.reporting_tax_cents),
     createdAt: row.created_at,
   }
 }
@@ -484,6 +500,14 @@ export function mapPurchase(row: any) {
     metadata: row.metadata_json ? JSON.parse(row.metadata_json) : null,
     refundedMinor: Number(row.refunded_minor ?? 0),
     disputeStatus: row.dispute_status ?? null,
+    subtotalMinor: row.subtotal_minor == null ? null : Number(row.subtotal_minor),
+    discountMinor: row.discount_minor == null ? null : Number(row.discount_minor),
+    taxMinor: row.tax_minor == null ? null : Number(row.tax_minor),
+    totalMinor: row.total_minor == null ? null : Number(row.total_minor),
+    taxBehavior: row.tax_behavior ?? null,
+    taxStatus: readTaxStatus(row.tax_status),
+    reportingTotalMinor: row.reporting_total_minor == null ? null : Number(row.reporting_total_minor),
+    reportingTaxMinor: row.reporting_tax_minor == null ? null : Number(row.reporting_tax_minor),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -550,6 +574,13 @@ export function mapOrder(row: any) {
     result: row.result_json ? JSON.parse(row.result_json) : null,
     refundedMinor: Number(row.refunded_minor ?? 0),
     disputeStatus: row.dispute_status ?? null,
+    subtotalMinor: row.subtotal_minor == null ? null : Number(row.subtotal_minor),
+    discountMinor: row.discount_minor == null ? null : Number(row.discount_minor),
+    taxMinor: row.tax_minor == null ? null : Number(row.tax_minor),
+    taxBehavior: row.tax_behavior ?? null,
+    taxStatus: readTaxStatus(row.tax_status),
+    reportingTotalMinor: row.reporting_total_minor == null ? null : Number(row.reporting_total_minor),
+    reportingTaxMinor: row.reporting_tax_minor == null ? null : Number(row.reporting_tax_minor),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }

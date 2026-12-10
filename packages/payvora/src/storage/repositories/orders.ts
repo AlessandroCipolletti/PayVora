@@ -92,6 +92,12 @@ export async function updateOrder(ctx: StoreContext, id: string, patch: Record<s
       result: 'result_json',
       refundedMinor: 'refunded_minor',
       disputeStatus: 'dispute_status',
+      totalMinor: 'total_minor',
+      subtotalMinor: 'subtotal_minor',
+      discountMinor: 'discount_minor',
+      taxMinor: 'tax_minor',
+      taxBehavior: 'tax_behavior',
+      taxStatus: 'tax_status',
     }
     const sets: string[] = []
     const values: unknown[] = []
@@ -101,6 +107,16 @@ export async function updateOrder(ctx: StoreContext, id: string, patch: Record<s
         sets.push(`${column}=?`)
         values.push(value)
       }
+    }
+    if ('taxMinor' in patch || 'totalMinor' in patch) {
+      const current = await ctx.db.get<any>('SELECT currency, total_minor FROM payvora_orders WHERE id=?', [id])
+      const total = patch.totalMinor == null ? Number(current?.total_minor ?? 0) : Number(patch.totalMinor)
+      const reportedTotal = current ? ctx.reportAmount?.(current.currency, total, ctx.iso()) ?? null : null
+      const reportedTax = patch.taxMinor == null || !current ? null : ctx.reportAmount?.(current.currency, Number(patch.taxMinor), ctx.iso()) ?? null
+      sets.push('reporting_total_minor=?')
+      values.push(reportedTotal?.amountCents ?? null)
+      sets.push('reporting_tax_minor=?')
+      values.push(reportedTax?.amountCents ?? null)
     }
     sets.push('updated_at=?')
     values.push(ctx.iso(), id)
@@ -259,7 +275,10 @@ export async function findPurchaseByPaymentIntent(ctx: StoreContext, paymentInte
   
 }
 
-export async function updatePurchase(ctx: StoreContext, id: string, patch: { state?: string; paymentIntentId?: string | null; checkoutSessionId?: string | null; checkoutUrl?: string | null; amountMinor?: number; refundedMinor?: number; disputeStatus?: string | null }): Promise<void> {
+export async function updatePurchase(ctx: StoreContext, id: string, patch: { state?: string; paymentIntentId?: string | null; checkoutSessionId?: string | null; checkoutUrl?: string | null; amountMinor?: number; refundedMinor?: number; disputeStatus?: string | null; subtotalMinor?: number | null; discountMinor?: number | null; taxMinor?: number | null; totalMinor?: number | null; taxBehavior?: string | null; taxStatus?: string | null }): Promise<void> {
+    const current = patch.taxMinor !== undefined || patch.totalMinor !== undefined ? await ctx.db.get<any>('SELECT currency FROM payvora_purchases WHERE id=?', [id]) : null
+    const reportedTotal = current && patch.totalMinor != null ? ctx.reportAmount?.(current.currency, patch.totalMinor, ctx.iso()) ?? null : null
+    const reportedTax = current && patch.taxMinor != null ? ctx.reportAmount?.(current.currency, patch.taxMinor, ctx.iso()) ?? null : null
     await ctx.db.run(
       `UPDATE payvora_purchases SET
          state=COALESCE(?, state),
@@ -269,9 +288,17 @@ export async function updatePurchase(ctx: StoreContext, id: string, patch: { sta
          amount_minor=COALESCE(?, amount_minor),
          refunded_minor=COALESCE(?, refunded_minor),
          dispute_status=COALESCE(?, dispute_status),
+         subtotal_minor=COALESCE(?, subtotal_minor),
+         discount_minor=COALESCE(?, discount_minor),
+         tax_minor=COALESCE(?, tax_minor),
+         total_minor=COALESCE(?, total_minor),
+         tax_behavior=COALESCE(?, tax_behavior),
+         tax_status=COALESCE(?, tax_status),
+         reporting_total_minor=COALESCE(?, reporting_total_minor),
+         reporting_tax_minor=COALESCE(?, reporting_tax_minor),
          updated_at=?
        WHERE id=?`,
-      [patch.state ?? null, patch.paymentIntentId ?? null, patch.checkoutSessionId ?? null, patch.checkoutUrl ?? null, patch.amountMinor ?? null, patch.refundedMinor ?? null, patch.disputeStatus ?? null, ctx.iso(), id],
+      [patch.state ?? null, patch.paymentIntentId ?? null, patch.checkoutSessionId ?? null, patch.checkoutUrl ?? null, patch.amountMinor ?? null, patch.refundedMinor ?? null, patch.disputeStatus ?? null, patch.subtotalMinor ?? null, patch.discountMinor ?? null, patch.taxMinor ?? null, patch.totalMinor ?? null, patch.taxBehavior ?? null, patch.taxStatus ?? null, reportedTotal?.amountCents ?? null, reportedTax?.amountCents ?? null, ctx.iso(), id],
     )
   
 }

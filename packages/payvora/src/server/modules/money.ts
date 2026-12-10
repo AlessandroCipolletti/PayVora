@@ -1,5 +1,6 @@
 import { disputeBlocksRefund } from './helpers.js'
 import { applyClawback } from './credits.js'
+import { refundTaxAmount, taxEventData, type TaxRecord } from './tax-record.js'
 import type { ModuleHost } from './host.js'
 import type { PayvoraStore } from '../../storage/store.js'
 
@@ -56,11 +57,13 @@ export async function applyChargeRefund(host: ModuleHost, charge: Record<string,
         idempotencyKey: `clawback:${log?.id ?? purchase?.id ?? order?.id}`,
       })
     }
+    const recorded = refundTaxAmount(log?.taxMinor ?? order?.taxMinor ?? purchase?.taxMinor ?? null, log?.totalMinor ?? order?.totalMinor ?? purchase?.totalMinor ?? purchase?.amountMinor ?? null, amountRefunded, typeof charge.tax === 'number' ? charge.tax : null)
+    const refundTax: TaxRecord = { subtotalMinor: null, discountMinor: null, taxMinor: recorded.taxMinor, totalMinor: amountRefunded, taxBehavior: log?.taxBehavior ?? order?.taxBehavior ?? purchase?.taxBehavior ?? null, taxStatus: log?.taxStatus ?? order?.taxStatus ?? purchase?.taxStatus ?? 'unknown', taxEstimated: recorded.taxEstimated }
     await host.recordEvent({
       type: 'payment.refunded',
       accountId,
       correlationId: String(charge.id ?? invoiceId ?? paymentIntentId),
-      data: { orderId: order?.id ?? null, purchaseId: purchase?.id ?? null, amountMinor: amountRefunded, currency: String(charge.currency ?? log?.currency ?? purchase?.currency ?? 'usd'), refundId: String(charge.id ?? '') },
+      data: { orderId: order?.id ?? null, purchaseId: purchase?.id ?? null, amountMinor: amountRefunded, currency: String(charge.currency ?? log?.currency ?? purchase?.currency ?? 'usd'), refundId: String(charge.id ?? ''), ...taxEventData(refundTax), taxEstimated: refundTax.taxEstimated },
     })
   }))
 }

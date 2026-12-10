@@ -227,6 +227,15 @@ CREATE TABLE IF NOT EXISTS payvora_payment_logs (
   reporting_amount_cents INTEGER,
   reporting_refunded_cents INTEGER,
   reporting_disputed_cents INTEGER,
+  subtotal_minor INTEGER,
+  discount_minor INTEGER,
+  tax_minor INTEGER,
+  total_minor INTEGER,
+  tax_behavior TEXT,
+  tax_status TEXT,
+  tax_estimated INTEGER,
+  reporting_total_cents INTEGER,
+  reporting_tax_cents INTEGER,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payvora_audit_logs (
@@ -333,6 +342,13 @@ CREATE TABLE IF NOT EXISTS payvora_orders (
   result_json TEXT,
   refunded_minor INTEGER NOT NULL DEFAULT 0,
   dispute_status TEXT,
+  subtotal_minor INTEGER,
+  discount_minor INTEGER,
+  tax_minor INTEGER,
+  tax_behavior TEXT,
+  tax_status TEXT,
+  reporting_total_minor INTEGER,
+  reporting_tax_minor INTEGER,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -452,6 +468,14 @@ CREATE TABLE IF NOT EXISTS payvora_purchases (
   metadata_json TEXT,
   refunded_minor INTEGER NOT NULL DEFAULT 0,
   dispute_status TEXT,
+  subtotal_minor INTEGER,
+  discount_minor INTEGER,
+  tax_minor INTEGER,
+  total_minor INTEGER,
+  tax_behavior TEXT,
+  tax_status TEXT,
+  reporting_total_minor INTEGER,
+  reporting_tax_minor INTEGER,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

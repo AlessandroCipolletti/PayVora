@@ -83,6 +83,7 @@ export class FakeStripe implements StripePort {
   readonly portalConfigurations: Array<{ id: string; features?: PortalFeatures }> = []
   readonly voidedInvoiceIds: string[] = []
   readonly chargeTrialEnds: number[] = []
+  readonly creditNotes: Array<{ id: string; invoiceId: string; refundId: string; amount: number; taxMinor: number | null }> = []
   readonly meterEvents: Array<{ eventName: string; customerId: string; value: number; identifier: string; timestamp: number }> = []
   readonly contractInvoices = new Map<string, { subscriptionId: string; customFields: Array<{ name: string; value: string }>; sent: boolean }>()
   readonly offSessionScript: Array<'paid' | 'requires_action' | { declineCode: string }> = []
@@ -241,8 +242,21 @@ export class FakeStripe implements StripePort {
     const open = this.contractInvoices.get(invoiceId)
     if (!open) throw new PayvoraError('STRIPE_ERROR', { invoiceId }, 'Invoice not found')
     const invoice = this.invoiceRecords.get(invoiceId)
-    if (invoice) invoice.status = 'paid'
     const subscription = this.subscriptions.get(open.subscriptionId)
+    const price = subscription?.items.data[0]?.price
+    const amount = price?.unit_amount ?? 0
+    const storedPrice = price?.id ? this.prices.get(price.id) : undefined
+    const rated = subscription?.automaticTax ? taxMinor(amount, this.rateFor(subscription.customer), storedPrice?.taxBehavior === 'inclusive' ? 'inclusive' : 'exclusive') : { tax: 0, total: amount }
+    if (invoice) {
+      invoice.status = 'paid'
+      invoice.amountPaid = rated.total
+      invoice.subtotal = amount
+      invoice.discount = 0
+      invoice.tax = rated.tax
+      invoice.total = rated.total
+      invoice.automaticTaxEnabled = subscription?.automaticTax === true
+      invoice.automaticTaxDisabledReason = null
+    }
     return {
       id: createId('evt'),
       type: 'invoice.paid',
@@ -252,9 +266,14 @@ export class FakeStripe implements StripePort {
           object: 'invoice',
           billing_reason: 'subscription_create',
           subscription: open.subscriptionId,
-          amount_paid: subscription?.items.data[0]?.price.unit_amount ?? 0,
-          currency: subscription?.items.data[0]?.price.currency ?? 'usd',
+          amount_paid: rated.total,
+          subtotal: amount,
+          total_discount_amounts: [{ amount: 0 }],
+          total_taxes: [{ amount: rated.tax }],
+          total: rated.total,
+          currency: price?.currency ?? 'usd',
           metadata: {},
+          ...(subscription?.automaticTax ? { automatic_tax: { enabled: true, disabled_reason: null } } : {}),
           payment_method_type: payment.type,
           payment_method: payment.paymentMethodId ?? (payment.type === 'card' ? 'pm_card' : ''),
         },
@@ -381,6 +400,26 @@ export class FakeStripe implements StripePort {
     }
     this.sessions.set(id, session)
     return { id, url: session.url, untaxedCode }
+  }
+
+  async retrieveCheckoutSession(sessionId: string): Promise<Record<string, any>> {
+    const session = this.sessions.get(sessionId)
+    if (!session) {
+      throw new PayvoraError('STRIPE_ERROR', { sessionId }, 'Checkout session not found')
+    }
+    return {
+      id: session.id,
+      mode: session.mode,
+      customer: session.customerId,
+      subscription: session.subscriptionId ?? null,
+      payment_intent: session.paymentIntentId ?? null,
+      metadata: session.metadata,
+      amount_subtotal: session.amountSubtotal,
+      amount_total: session.trialPeriodDays ? 0 : session.amountTotal,
+      total_details: { amount_discount: session.amountDiscount, amount_tax: session.trialPeriodDays ? 0 : session.amountTax },
+      currency: session.currency,
+      status: session.status,
+    }
   }
 
   async expireCheckoutSession(sessionId: string): Promise<void> {
@@ -676,12 +715,20 @@ export class FakeStripe implements StripePort {
     return { ...structuredClone(subscription), untaxedCode }
   }
 
-  async refundPayment(input: { paymentIntentId?: string; chargeId?: string; amount?: number; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number }> {
+  async refundPayment(input: { paymentIntentId?: string; chargeId?: string; amount?: number; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number; taxMinor?: number | null }> {
     const intent = input.paymentIntentId ? this.paymentIntents.get(input.paymentIntentId) : undefined
     const amount = input.amount ?? intent?.amount ?? 0
     const id = createId('re')
     this.refunds.push({ id, paymentIntentId: input.paymentIntentId ?? input.chargeId ?? '', amount })
-    return { id, status: 'succeeded', amount }
+    return { id, status: 'succeeded', amount, taxMinor: null }
+  }
+
+  async createCreditNote(input: { invoiceId: string; refundId: string; amount: number }): Promise<{ id: string; taxMinor: number | null }> {
+    const invoice = this.invoiceRecords.get(input.invoiceId)
+    const taxMinor = invoice?.tax == null || !invoice.total ? invoice?.tax ?? null : Math.round((invoice.tax * input.amount) / invoice.total)
+    const id = createId('cn')
+    this.creditNotes.push({ id, invoiceId: input.invoiceId, refundId: input.refundId, amount: input.amount, taxMinor })
+    return { id, taxMinor }
   }
 
   completeCheckout(sessionId: string): StripeEvent {

@@ -12,9 +12,9 @@ type EventEnvelope<T extends string, D> = {
 }
 
 export type PayvoraDomainEvent =
-  | EventEnvelope<'subscription.created', { planId: string; billingInterval: string; stripeSubscriptionId: string | null }>
-  | EventEnvelope<'subscription.renewed', { planId: string; billingInterval: string }>
-  | EventEnvelope<'subscription.upgraded', { planId: string; billingInterval: string }>
+  | EventEnvelope<'subscription.created', { planId: string; billingInterval: string; stripeSubscriptionId: string | null; subtotalMinor: number | null; discountMinor: number | null; taxMinor: number | null; totalMinor: number | null; taxBehavior: string | null; taxStatus: 'taxed' | 'untaxed' | 'not_applicable' | 'unknown' }>
+  | EventEnvelope<'subscription.renewed', { planId: string; billingInterval: string; subtotalMinor: number | null; discountMinor: number | null; taxMinor: number | null; totalMinor: number | null; taxBehavior: string | null; taxStatus: 'taxed' | 'untaxed' | 'not_applicable' | 'unknown' }>
+  | EventEnvelope<'subscription.upgraded', { planId: string; billingInterval: string; subtotalMinor: number | null; discountMinor: number | null; taxMinor: number | null; totalMinor: number | null; taxBehavior: string | null; taxStatus: 'taxed' | 'untaxed' | 'not_applicable' | 'unknown' }>
   | EventEnvelope<'subscription.downgrade_scheduled', { planId: string; billingInterval: string; scheduleId: string | null }>
   | EventEnvelope<'subscription.downgraded', { planId: string; billingInterval: string }>
   | EventEnvelope<'subscription.canceled', { stripeSubscriptionId: string | null }>
@@ -28,7 +28,7 @@ export type PayvoraDomainEvent =
   | EventEnvelope<'subscription.addon_detached', { addonId: string }>
   | EventEnvelope<'subscription.past_due', { stripeSubscriptionId: string | null }>
   | EventEnvelope<'subscription.recovered', { stripeSubscriptionId: string | null }>
-  | EventEnvelope<'invoice.paid', { invoiceId: string; billingReason: string; amountMinor: number; currency: string }>
+  | EventEnvelope<'invoice.paid', { invoiceId: string; billingReason: string; amountMinor: number; currency: string; subtotalMinor: number | null; discountMinor: number | null; taxMinor: number | null; totalMinor: number | null; taxBehavior: string | null; taxStatus: 'taxed' | 'untaxed' | 'not_applicable' | 'unknown' }>
   | EventEnvelope<'invoice.payment_failed', { invoiceId: string | null }>
   | EventEnvelope<'invoice.uncollectible', { invoiceId: string | null; subscriptionId: string | null }>
   | EventEnvelope<'credit.granted', { amount: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
@@ -45,10 +45,10 @@ export type PayvoraDomainEvent =
   | EventEnvelope<'credit.debt_repaid', { amount: number; debtAfter: number; balanceAfter: number; idempotencyKey: string }>
   | EventEnvelope<'credit.debt_forgiven', { amount: number; debtAfter: number; balanceAfter: number; reason: string | null; idempotencyKey: string }>
   | EventEnvelope<'credit.drip_issued', { scheduleId: string; dripIndex: number; amount: number; balanceAfter: number; nextDripAt: string | null }>
-  | EventEnvelope<'order.paid', { orderId: string; channel: string; amountMinor: number; currency: string }>
+  | EventEnvelope<'order.paid', { orderId: string; channel: string; amountMinor: number; currency: string; subtotalMinor: number | null; discountMinor: number | null; taxMinor: number | null; totalMinor: number | null; taxBehavior: string | null; taxStatus: 'taxed' | 'untaxed' | 'not_applicable' | 'unknown' }>
   | EventEnvelope<'order.fulfilled', { orderId: string }>
   | EventEnvelope<'order.failed', { orderId: string }>
-  | EventEnvelope<'payment.refunded', { orderId: string | null; purchaseId: string | null; amountMinor: number; currency: string; refundId: string }>
+  | EventEnvelope<'payment.refunded', { orderId: string | null; purchaseId: string | null; amountMinor: number; currency: string; refundId: string; subtotalMinor: number | null; discountMinor: number | null; taxMinor: number | null; totalMinor: number | null; taxBehavior: string | null; taxStatus: 'taxed' | 'untaxed' | 'not_applicable' | 'unknown'; taxEstimated: boolean }>
   | EventEnvelope<'dispute.created', { orderId: string | null; purchaseId: string | null; paymentLogId: string | null; status: string; amountMinor: number; disputeType: string }>
   | EventEnvelope<'dispute.updated', { orderId: string | null; purchaseId: string | null; paymentLogId: string | null; status: string; amountMinor: number; disputeType: string }>
   | EventEnvelope<'dispute.closed', { orderId: string | null; purchaseId: string | null; paymentLogId: string | null; status: string; amountMinor: number; disputeType: string }>

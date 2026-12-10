@@ -202,7 +202,13 @@ test('off-session location, untaxed fallback, and checkout discount with exclusi
   await taxed.payvora.webhooks.handleEvent(taxed.stripe.completeCheckout(session.id))
   const payment = (await taxed.payvora.admin.listPayments('ws_tax_discount')).items.find((item: { type: string }) => item.type === 'initial')
   assert.equal(payment.metadata.discountAmountCents, 100)
+  assert.equal(payment.subtotalMinor, 1000)
+  assert.equal(payment.discountMinor, 100)
+  assert.equal(payment.taxMinor, 180)
+  assert.equal(payment.totalMinor, 1080)
+  assert.equal(payment.taxStatus, 'taxed')
   assert.equal(payment.amountCents, 1080)
+  assert.equal((await taxed.payvora.accounts.get('ws_tax_discount'))?.tax.taxMinor, 180)
   const subscriptionId = (await taxed.payvora.accounts.get('ws_tax_discount'))?.stripeSubscriptionId ?? ''
   taxed.stripe.renewalTaxDisabledReason = 'requires_location_inputs'
   const untaxedEvents: Array<{ type: string; data: { code: string; path: string; amount: number } }> = []
@@ -218,6 +224,8 @@ test('off-session location, untaxed fallback, and checkout discount with exclusi
   assert.equal(audits.items.some((item: { action: string }) => item.action === 'tax.charged_untaxed'), true)
   const renewalLog = (await taxed.payvora.admin.listPayments('ws_tax_discount')).items.find((item: { type: string }) => item.type === 'renewal')
   assert.equal(renewalLog.metadata.untaxedCode, 'requires_location_inputs')
+  assert.equal(renewalLog.taxStatus, 'untaxed')
+  assert.equal(renewalLog.taxMinor, 0)
   await taxed.payvora.close()
 
   const missing = await createTestPayvora({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive' } })
@@ -247,6 +255,9 @@ test('off-session location, untaxed fallback, and checkout discount with exclusi
   assert.equal(zeroInvoice.tax, 0)
   assert.equal(zeroInvoice.automaticTaxEnabled, true)
   assert.equal(zeroInvoice.amountPaid, 500)
+  const zeroLog = (await missing.payvora.admin.listPayments('ws_loc')).items.find((item: { channel: string }) => item.channel === 'off_session')
+  assert.equal(zeroLog.taxStatus, 'taxed')
+  assert.equal(zeroLog.taxMinor, 0)
   await missing.payvora.close()
 
   const fallback = await createTestPayvora({ tax: { mode: 'stripe_tax', defaultTaxBehavior: 'exclusive', onCalculationError: 'charge_untaxed' } })
@@ -276,11 +287,14 @@ test('off-session location, untaxed fallback, and checkout discount with exclusi
   const log = (await fallback.payvora.admin.listPayments('ws_fallback')).items.find((item: { channel: string }) => item.channel === 'off_session')
   assert.equal(log.amountCents, 500)
   assert.equal(log.metadata.untaxedCode, 'unrecognized_location')
+  assert.equal(log.taxStatus, 'untaxed')
+  assert.equal(log.taxMinor, 0)
   fallback.stripe.taxOutcome = 'fail'
   const untaxedCheckout = await fallback.payvora.checkout.createCreditPackage({ accountId: 'ws_fallback', packageId: fallbackPack.id, ...urls, idempotencyKey: 'untaxed-checkout' })
   await fallback.payvora.webhooks.handleEvent(fallback.stripe.completeCheckout(untaxedCheckout.id))
   const checkoutLog = (await fallback.payvora.admin.listPayments('ws_fallback')).items.find((item: { metadata: { grantKey?: string } }) => item.metadata?.grantKey === `pack:${untaxedCheckout.id}`)
   assert.equal(checkoutLog.metadata.untaxedCode, 'customer_tax_location_invalid')
+  assert.equal(checkoutLog.taxStatus, 'untaxed')
   assert.equal([...charged].includes('customer_tax_location_invalid'), true)
   await fallback.payvora.close()
 })

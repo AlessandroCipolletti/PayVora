@@ -3,6 +3,7 @@ import type { TrialRow } from '../../storage/store.js'
 import type { StripeSubscription } from '../../stripe/types.js'
 import { releaseSubscriptionCredits } from './credits.js'
 import type { ModuleHost } from './host.js'
+import { machineChargeTax, storedTax, taxEventData } from './tax-record.js'
 import { taxedSubscriptionOffSession } from './tax-charge.js'
 
 const RETRYABLE_DECLINES = new Set(['try_again_later', 'processing_error', 'issuer_not_available', 'approve_with_id', 'reenter_transaction', 'insufficient_funds'])
@@ -365,9 +366,10 @@ async function applyConversion(host: ModuleHost, subscription: StripeSubscriptio
       periodEnd,
     })
     await store.updateTrial(trial.id, { status: 'converted', nextChargeAt: null, targetPlanId: plan.id })
-    await store.insertPayment({ accountId: trial.accountId, type: 'initial', amountCents: 0, currency: trial.currency ?? plan.currency, providerObjectId: subscription.id, planId: plan.id, channel: 'trial', metadata: { trialId: trial.id, grantKey: `trial-convert:${trial.id}`, ...(subscription.metadata.untaxedCode ? { untaxedCode: subscription.metadata.untaxedCode } : {}) } })
+    const trialTax = { ...machineChargeTax(0, host.config.stripe.tax), taxStatus: subscription.metadata.untaxedCode ? 'untaxed' as const : host.config.stripe.tax.mode === 'stripe_tax' ? 'unknown' as const : 'not_applicable' as const }
+    await store.insertPayment({ accountId: trial.accountId, type: 'initial', amountCents: 0, currency: trial.currency ?? plan.currency, providerObjectId: subscription.id, planId: plan.id, channel: 'trial', metadata: { trialId: trial.id, grantKey: `trial-convert:${trial.id}`, ...(subscription.metadata.untaxedCode ? { untaxedCode: subscription.metadata.untaxedCode } : {}) }, ...storedTax(trialTax) })
     await host.recordEvent({ type: 'trial.converted', accountId: trial.accountId, correlationId: trial.id, data: { planId: plan.id, endsAt: periodEnd } })
-    await host.recordEvent({ type: 'subscription.created', accountId: trial.accountId, correlationId: trial.id, data: { planId: plan.id, billingInterval: interval, stripeSubscriptionId: subscription.id } })
+    await host.recordEvent({ type: 'subscription.created', accountId: trial.accountId, correlationId: trial.id, data: { planId: plan.id, billingInterval: interval, stripeSubscriptionId: subscription.id, ...taxEventData(trialTax) } })
   }))
 }
 

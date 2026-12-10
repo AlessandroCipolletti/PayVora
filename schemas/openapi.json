@@ -63,14 +63,14 @@
     },
     "/v1/accounts/{accountId}": {
       "get": {
-        "summary": "Account billing state",
+        "summary": "Account billing state, including subtotalMinor, discountMinor, taxMinor, totalMinor, taxBehavior, and taxStatus",
         "operationId": "get_v1_accounts_accountId_",
         "tags": [
           "owner"
         ],
         "responses": {
           "200": {
-            "description": "Account billing state"
+            "description": "Account billing state, including subtotalMinor, discountMinor, taxMinor, totalMinor, taxBehavior, and taxStatus"
           }
         }
       }
@@ -526,14 +526,14 @@
     },
     "/v1/quotes": {
       "post": {
-        "summary": "Create a quote",
+        "summary": "Create a quote. The response includes taxTreatment included, added_at_checkout, or none. Quote amounts stay the catalog price",
         "operationId": "post_v1_quotes",
         "tags": [
           "public"
         ],
         "responses": {
           "200": {
-            "description": "Create a quote"
+            "description": "Create a quote. The response includes taxTreatment included, added_at_checkout, or none. Quote amounts stay the catalog price"
           }
         }
       }
@@ -554,14 +554,14 @@
     },
     "/v1/orders/{orderId}": {
       "get": {
-        "summary": "Order status",
+        "summary": "Order status, including subtotalMinor, discountMinor, taxMinor, taxBehavior, and taxStatus",
         "operationId": "get_v1_orders_orderId_",
         "tags": [
           "order"
         ],
         "responses": {
           "200": {
-            "description": "Order status"
+            "description": "Order status, including subtotalMinor, discountMinor, taxMinor, taxBehavior, and taxStatus"
           }
         }
       }
@@ -652,14 +652,14 @@
     },
     "/v1/orders/{orderId}/receipt": {
       "get": {
-        "summary": "Order receipt",
+        "summary": "Order receipt, including subtotalMinor, discountMinor, taxMinor, taxBehavior, and taxStatus",
         "operationId": "get_v1_orders_orderId_receipt",
         "tags": [
           "order"
         ],
         "responses": {
           "200": {
-            "description": "Order receipt"
+            "description": "Order receipt, including subtotalMinor, discountMinor, taxMinor, taxBehavior, and taxStatus"
           }
         }
       }
@@ -710,18 +710,18 @@
     },
     "/v1/accounts/{accountId}/invoices": {
       "get": {
-        "summary": "List Stripe invoices",
+        "summary": "List Stripe invoices, including subtotal, discount, tax, total, and taxStatus",
         "operationId": "get_v1_accounts_accountId_invoices",
         "tags": ["owner"],
-        "responses": { "200": { "description": "List Stripe invoices" } }
+        "responses": { "200": { "description": "List Stripe invoices, including subtotal, discount, tax, total, and taxStatus" } }
       }
     },
     "/v1/accounts/{accountId}/invoices/{invoiceId}": {
       "get": {
-        "summary": "Read a Stripe invoice",
+        "summary": "Read a Stripe invoice, including subtotal, discount, tax, total, and taxStatus",
         "operationId": "get_v1_accounts_accountId_invoices_invoiceId",
         "tags": ["owner"],
-        "responses": { "200": { "description": "Read a Stripe invoice" } }
+        "responses": { "200": { "description": "Read a Stripe invoice, including subtotal, discount, tax, total, and taxStatus" } }
       }
     },
     "/v1/accounts/{accountId}/tax-ids": {

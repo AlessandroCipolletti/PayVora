@@ -408,7 +408,7 @@ function bearer(request: Request): string {
 }
 
 function publicOrder(order: any) {
-  return { orderId: order.id, paymentStatus: order.paymentStatus, fulfillmentStatus: order.fulfillmentStatus, orderStatus: order.orderStatus, totalMinor: order.totalMinor, currency: order.currency, result: order.fulfillmentStatus === 'succeeded' ? order.result : null }
+  return { orderId: order.id, paymentStatus: order.paymentStatus, fulfillmentStatus: order.fulfillmentStatus, orderStatus: order.orderStatus, totalMinor: order.totalMinor, subtotalMinor: order.subtotalMinor ?? null, discountMinor: order.discountMinor ?? null, taxMinor: order.taxMinor ?? null, taxBehavior: order.taxBehavior ?? null, taxStatus: order.taxStatus ?? 'unknown', currency: order.currency, result: order.fulfillmentStatus === 'succeeded' ? order.result : null }
 }
 
 function match(path: string, pattern: string): Record<string, string> | null {

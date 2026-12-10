@@ -11,7 +11,8 @@
 - `enabledLive` is false unless live mode, channel selection, and `PAYVORA_LIVE_AUTHORIZED=true` all agree. SPT can be configured without a business profile. MPP `configured` and `enabledLive` also require that profile.
 - A shared payment token or MPP charge pays a credit package or the first subscription period. Later periods are Stripe invoices. Automatic top-up uses the plan's primary currency. Creating the Stripe subscription after that first charge must be revalidated before live mode so the first period is not collected twice.
 - Guest catalog orders and `defineService` orders do not require an account. Plans and credit packages do. The order access token has no expiry. Unpaid and failed guest orders can be canceled. A processing payment cannot.
-- Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quote tax stays zero. `automaticTax` and `customerTaxIds` are `tested`.
+- Checkout and off-session invoices send Stripe Automatic Tax only when `stripe.tax.mode` is `stripe_tax`. `stripe.tax.onCalculationError` set to `charge_untaxed` retries without tax. Guest quotes keep the catalog amount and add `taxTreatment` instead of estimating tax. `automaticTax` and `customerTaxIds` are `tested`.
+- A refund stores the tax from the Stripe refund or credit note when that object includes it. When it does not, Payvora stores a proportional estimate of the charged tax and marks that amount estimated. Invoice-backed refunds also create a credit note that references the refund. Checkout payments that have no invoice are refunded on the PaymentIntent only.
 - The published package ships `capabilities.json`, `payvora.integration.json`, and `schemas/`. Those copies must match the repository files.
 
 ## Revalidate with live Stripe
