@@ -1,8 +1,8 @@
-// Feature set: all
+// Feature set: paid-api
 import assert from 'node:assert/strict'
 import { createTestPayvora } from '../../packages/payvora/dist/testing/index.js'
 
-const { payvora, stripe } = await createTestPayvora()
+const { payvora, stripe } = await createTestPayvora({ features: 'paid-api' })
 await payvora.registerService({
   id: 'echo',
   version: '1.0',

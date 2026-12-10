@@ -2,7 +2,7 @@
 
 Feature set: paid-api
 
-Choose `paid-api` before migrating. The buyer HTTP API reads guest orders. `examples/buyer-http` runs with `all` through the test helper. A host copy should set `features: 'paid-api'`.
+Choose `paid-api` before migrating. The buyer HTTP API reads guest orders. `examples/buyer-http` runs with that set.
 
 `examples/buyer-http` uses `payvora/buyer` against the merchant handler. `payvora buy` is the same client from the command line.
 

@@ -1,11 +1,11 @@
-// Feature set: all
+// Feature set: paid-api
 import assert from 'node:assert/strict'
 import { createBuyer } from '../../packages/payvora/dist/buyer/index.js'
 import { createPayvoraHandler } from '../../packages/payvora/dist/http/index.js'
 import { createTestPayvora } from '../../packages/payvora/dist/testing/index.js'
 
 const urls = { successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel' }
-const { payvora } = await createTestPayvora()
+const { payvora } = await createTestPayvora({ features: 'paid-api' })
 await payvora.registerService({
   id: 'doc',
   version: '1.0',

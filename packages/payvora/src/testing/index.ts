@@ -5,6 +5,7 @@ import { signStripeHeader } from '../stripe/webhook.js'
 
 export interface TestPayvoraOptions {
   databaseUrl?: string
+  features?: string
   now?: () => Date
   channels?: Array<'checkout' | 'spt' | 'mpp'>
   businessProfileId?: string
@@ -31,7 +32,7 @@ export async function createTestPayvora(options: TestPayvoraOptions = {}): Promi
   const payvora = createPayvora(
     {
       storage: { databaseUrl: options.databaseUrl ?? 'sqlite::memory:' },
-      features: 'all',
+      features: options.features ?? 'all',
       featureEnv: null,
       autoMigrate: true,
       now: options.now,

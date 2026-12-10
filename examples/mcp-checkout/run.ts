@@ -1,9 +1,9 @@
-// Feature set: all
+// Feature set: paid-api
 import assert from 'node:assert/strict'
 import { createMcpServer } from '../../packages/payvora/dist/mcp/index.js'
 import { createTestPayvora } from '../../packages/payvora/dist/testing/index.js'
 
-const { payvora } = await createTestPayvora()
+const { payvora } = await createTestPayvora({ features: 'paid-api' })
 await payvora.registerService({
   id: 'doc',
   version: '1.0',

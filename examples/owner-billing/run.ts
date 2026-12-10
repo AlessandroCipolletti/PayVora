@@ -1,9 +1,9 @@
-// Feature set: all
+// Feature set: saas-credits
 import assert from 'node:assert/strict'
 import { createTestPayvora } from '../../packages/payvora/dist/testing/index.js'
 
 const urls = { successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel' }
-const { payvora, stripe } = await createTestPayvora()
+const { payvora, stripe } = await createTestPayvora({ features: 'saas-credits', channels: ['checkout'] })
 const plan = await payvora.catalog.upsertPlan({
   slug: 'starter',
   name: 'Starter',

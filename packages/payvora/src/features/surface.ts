@@ -357,7 +357,7 @@ const METHOD_OVERRIDE: Record<string, string> = {
   'accounts.setSpendingLimit': 'credits',
   'accounts.getSpendingLimitUsage': 'credits',
   'accounts.expireDueManualPlans': 'custom-contracts',
-  'accounts.createSession': 'subscriptions',
+  'portal.createSession': 'subscriptions',
   'admin.grantCredits': 'credits',
   'admin.adjustCredits': 'credits',
   'admin.createCustomContract': 'custom-contracts',
@@ -392,6 +392,12 @@ const NAMESPACE_FEATURE: Record<string, string> = {
   purchases: 'account-purchases',
   discounts: 'discounts',
   orders: 'guest-orders',
+  quotes: 'guest-orders',
+  fulfillment: 'guest-orders',
+  portal: 'subscriptions',
+  services: 'guest-orders',
+  events: 'core',
+  outbox: 'core',
   vouchers: 'vouchers',
   catalogs: 'catalog-versions',
   buyer: 'guest-orders',
@@ -435,15 +441,30 @@ export function methodMarkers(srcRoot: string): MethodMarker[] {
     if (!file.endsWith('.ts')) {
       continue
     }
-    const namespace = file.slice(0, -3)
+    let namespace = file.slice(0, -3)
     const text = readFileSync(join(modules, file), 'utf8')
-    for (const match of text.matchAll(/^ {4}([A-Za-z][A-Za-z0-9]*): (?:async )?\(/gm)) {
-      const name = match[1]
+    for (const line of text.split('\n')) {
+      const factory = line.match(/^export function (create[A-Za-z0-9]+)/)
+      const factoryName = factory?.[1]
+      if (factoryName) {
+        const body = factoryName.slice('create'.length)
+        namespace = body.charAt(0).toLowerCase() + body.slice(1)
+      }
+      const method = line.match(/^ {4}([A-Za-z][A-Za-z0-9]*): (?:async )?\(/)
+      const name = method?.[1]
       if (name) {
         add(namespace, name)
       }
     }
   }
+  add('events', 'on')
+  add('events', 'off')
+  add('outbox', 'processBatch')
+  add('outbox', 'listDeadLetters')
+  add('outbox', 'replay')
+  add('services', 'list')
+  add('services', 'get')
+  add('admin', 'prune')
   const payvora = readFileSync(join(srcRoot, 'server/payvora.ts'), 'utf8')
   for (const match of payvora.matchAll(/^ {2}(?!private )(?:async )?(?:static async )?([A-Za-z][A-Za-z0-9]*)(?:<[^>\n]+>)?\(/gm)) {
     const name = match[1]

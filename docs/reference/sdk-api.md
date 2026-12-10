@@ -76,7 +76,6 @@ The feature is the registry owner. `core` is always on.
 | Method | Feature |
 | --- | --- |
 | `accounts.addTaxId` | core |
-| `accounts.createSession` | subscriptions |
 | `accounts.deleteTaxId` | core |
 | `accounts.ensure` | core |
 | `accounts.expireDueManualPlans` | custom-contracts |
@@ -98,6 +97,7 @@ The feature is the registry owner. `core` is always on.
 | `admin.listAccounts` | core |
 | `admin.listAudit` | core |
 | `admin.listPayments` | core |
+| `admin.prune` | core |
 | `admin.refund` | core |
 | `admin.unblockAccount` | core |
 | `admin.updateManualPlanExpiry` | custom-contracts |
@@ -180,6 +180,9 @@ The feature is the registry owner. `core` is always on.
 | `discovery.merchantLlms` | core |
 | `discovery.openapi` | core |
 | `discovery.paymentCapabilities` | core |
+| `events.off` | core |
+| `events.on` | core |
+| `fulfillment.runOnce` | guest-orders |
 | `http.createPayvoraHandler` | core |
 | `invoices.get` | core |
 | `invoices.list` | core |
@@ -195,7 +198,9 @@ The feature is the registry owner. `core` is always on.
 | `orders.paySpt` | agent-payments |
 | `orders.receipt` | guest-orders |
 | `orders.requestRefund` | guest-orders |
-| `orders.runOnce` | guest-orders |
+| `outbox.listDeadLetters` | core |
+| `outbox.processBatch` | core |
+| `outbox.replay` | core |
 | `payvora.close` | core |
 | `payvora.doctor` | core |
 | `payvora.fromEnv` | core |
@@ -206,9 +211,11 @@ The feature is the registry owner. `core` is always on.
 | `payvora.redactedConfig` | core |
 | `payvora.registerService` | core |
 | `payvora.withEvents` | core |
+| `portal.createSession` | subscriptions |
 | `purchases.buyCreditPackageOffSession` | account-purchases |
 | `purchases.payCreditPackage` | account-purchases |
 | `purchases.paySubscription` | account-purchases |
+| `quotes.create` | guest-orders |
 | `server.configFromEnv` | core |
 | `server.createPayvora` | core |
 | `server.defineService` | core |
@@ -220,6 +227,8 @@ The feature is the registry owner. `core` is always on.
 | `server.REQUIRED_SCHEMA_VERSION` | core |
 | `server.seedStarterCatalog` | core |
 | `server.validateIntegration` | core |
+| `services.get` | guest-orders |
+| `services.list` | guest-orders |
 | `stripe.FakeStripe` | core |
 | `stripe.parseStripeEvent` | core |
 | `stripe.RealStripe` | core |

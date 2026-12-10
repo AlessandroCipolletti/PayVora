@@ -82,7 +82,7 @@ export async function applyOrderPayment(host: ModuleHost, orderId: string, payme
     await store.updateOrder(orderId, { paymentStatus: 'paid', orderStatus: 'paid', totalMinor: chargedTotal, subtotalMinor: paidTax.subtotalMinor, discountMinor: paidTax.discountMinor, taxMinor: paidTax.taxMinor, taxBehavior: paidTax.taxBehavior, taxStatus: paidTax.taxStatus })
     const paymentMetadata = { ...(quote?.oneTimePriceId ? { priceId: quote.oneTimePriceId } : {}), ...(untaxedCode ? { untaxedCode } : {}) }
     await store.insertPayment({ orderId, accountId: quote?.accountId ?? null, type: `order_${channel}`, amountCents: chargedTotal, currency: order.currency, providerObjectId: paymentIntentId, channel, oneTimePriceId: quote?.oneTimePriceId ?? null, metadata: Object.keys(paymentMetadata).length > 0 ? paymentMetadata : undefined, ...storedTax(paidTax) })
-    const purchase = await store.findPurchaseByOrder(orderId)
+    const purchase = hasFeature(host, 'account-purchases') ? await store.findPurchaseByOrder(orderId) : null
     if (purchase && purchase.state !== 'paid') await store.updatePurchase(purchase.id, { state: 'paid', paymentIntentId, subtotalMinor: paidTax.subtotalMinor, discountMinor: paidTax.discountMinor, taxMinor: paidTax.taxMinor, totalMinor: paidTax.totalMinor, taxBehavior: paidTax.taxBehavior, taxStatus: paidTax.taxStatus })
     await host.recordEvent({
       type: 'order.paid',

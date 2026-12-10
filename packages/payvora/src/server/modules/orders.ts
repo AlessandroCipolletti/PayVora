@@ -1,4 +1,5 @@
 import { isPayvoraError, PayvoraError } from '../../errors.js'
+import { hasFeature } from '../../features/runtime.js'
 import { canonicalJson, createId, createSecret, sha256 } from '../../ids.js'
 import { nonNegative, positive, validateInput } from './helpers.js'
 import type { ModuleHost } from './host.js'
@@ -74,7 +75,9 @@ export function createOrders(host: ModuleHost) {
         const consumed = await store.consumeQuote(current.id, id)
         if (!consumed) throw new PayvoraError('QUOTE_CONSUMED')
         await store.insertOrder({ id, quoteId: current.id, accessTokenHash: sha256(accessToken), idempotencyKey: input.idempotencyKey, total: current.total, currency: current.currency })
-        await store.insertPurchase({ kind: current.oneTimePriceId ? 'one_time_catalog' : 'guest_order', orderId: id, accountId: current.accountId, targetId: current.oneTimePriceId ?? current.serviceId, amountMinor: current.total, currency: current.currency, state: 'attempting', idempotencyKey: input.idempotencyKey })
+        if (hasFeature(host, 'account-purchases')) {
+          await store.insertPurchase({ kind: current.oneTimePriceId ? 'one_time_catalog' : 'guest_order', orderId: id, accountId: current.accountId, targetId: current.oneTimePriceId ?? current.serviceId, amountMinor: current.total, currency: current.currency, state: 'attempting', idempotencyKey: input.idempotencyKey })
+        }
         await store.putIdempotency('order', input.idempotencyKey, digest, 201, response)
       })
       return { ...response, accessToken, accessTokenReturned: true }
@@ -178,8 +181,10 @@ export function createOrders(host: ModuleHost) {
         await store.updateAttempt(attempt.id, { state: 'canceled' })
       }
       await store.updateOrder(order.id, { paymentStatus: 'canceled', orderStatus: 'closed' })
-      const purchase = await store.findPurchaseByOrder(order.id)
-      if (purchase && purchase.state !== 'paid') await store.updatePurchase(purchase.id, { state: 'canceled' })
+      if (hasFeature(host, 'account-purchases')) {
+        const purchase = await store.findPurchaseByOrder(order.id)
+        if (purchase && purchase.state !== 'paid') await store.updatePurchase(purchase.id, { state: 'canceled' })
+      }
       return host.publicOrder(await store.getOrder(order.id))
     },
     receipt: async (input: { orderId: string; accessToken: string }) => {

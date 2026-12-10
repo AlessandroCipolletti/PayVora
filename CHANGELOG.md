@@ -4,7 +4,7 @@
 
 ### Feature docs
 
-Agents choose a feature set from [docs/features.md](docs/features.md) after reading capabilities. `payvora features list --json` is that registry. Recipes and examples name the set they use. The capability manifest keeps each flag and records which feature owns it, plus preset table and route counts. Docs drift when a table, route, event, or recipe disagrees with the registry. `schemaVersion` stays 1.
+Agents choose a feature set from [docs/features.md](docs/features.md) after reading capabilities. `payvora features list --json` is that registry. Recipes and examples name the set they use. The paid API, buyer, MCP, and owner-billing examples run that set. The capability manifest keeps each flag and records which feature owns it, plus preset table and route counts. Docs drift when a table, route, event, or recipe disagrees with the registry. `schemaVersion` stays 1.
 
 ### Feature agent tools
 
@@ -16,7 +16,7 @@ An agent can list, init, inspect, and doctor a feature set without reading the s
 
 ### Feature runtime
 
-Enabled features are the only routes, OpenAPI paths, merchant index sections, and MCP tools that are mounted. A disabled SDK method fails with `FEATURE_NOT_ENABLED`. Webhooks for a feature that is off are stored as ignored and acknowledged. Reconcile and the worker run sweeps only for enabled features. Credit grants, lot rolls, and cross-feature reads are skipped or rejected when that feature is off. A host with every feature on keeps the same balances and charges.
+Enabled features are the only routes, OpenAPI paths, merchant index sections, and MCP tools that are mounted. A disabled SDK method fails with `FEATURE_NOT_ENABLED`. Webhooks for a feature that is off are stored as ignored and acknowledged. Reconcile and the worker run sweeps only for enabled features. Credit grants, lot rolls, and cross-feature reads are skipped or rejected when that feature is off. A guest order records a purchase only when account-purchases is on. A host with every feature on keeps the same balances and charges.
 
 ### Feature selection
 

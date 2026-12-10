@@ -18,6 +18,7 @@ import {
   errorFeature,
   methodMarkers,
   presetInstall,
+  renderMethodTable,
   renderFeatureGuide,
   routeOwner,
   selectionDocument,
@@ -220,9 +221,9 @@ test('reference markers match the registry', () => {
     assert.equal(row?.[2], commandFeature(command), command)
   }
   const sdk = read('docs/reference/sdk-api.md')
-  const expected = methodMarkers(src)
-  for (const marker of expected) {
-    assert.equal(sdk.includes(`| \`${marker.name}\` | ${marker.feature} |`), true, marker.name)
+  const table = renderMethodTable(src)
+  assert.equal(sdk.includes(table), true)
+  for (const marker of methodMarkers(src)) {
     const bare = marker.name.includes('.') ? marker.name.slice(marker.name.indexOf('.') + 1) : marker.name
     assert.equal(sdk.includes(bare), true, bare)
   }
@@ -233,9 +234,21 @@ test('recipes and examples declare a feature set', () => {
     ...readdirSync(join(root, 'docs/recipes')).filter((name) => name.endsWith('.md')).map((name) => join(root, 'docs/recipes', name)),
     ...walk(join(root, 'examples')).filter((file) => file.endsWith('.md') || file.endsWith('.ts')),
   ]
-  const pattern = new RegExp(`Feature set: (${PRESETS.join('|')})`)
+  const names = [...PRESETS].sort((left, right) => right.length - left.length)
+  const pattern = new RegExp(`Feature set: (${names.join('|')})(?![a-z-])`)
   for (const file of files) {
-    assert.match(readFileSync(file, 'utf8'), pattern, file)
+    const text = readFileSync(file, 'utf8')
+    const declared = text.match(pattern)
+    assert.ok(declared, file)
+    if (!file.endsWith('.ts')) {
+      continue
+    }
+    const assigned = text.match(/features:\s*'([^']+)'/)
+    if (!text.includes('createTestPayvora(') && !assigned) {
+      continue
+    }
+    const constructed = assigned?.[1] ?? 'all'
+    assert.equal(constructed, declared?.[1], file)
   }
 })
 
