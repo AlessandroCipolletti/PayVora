@@ -95,8 +95,25 @@ export interface ScenarioActions {
   portalFields(configurationId: string): Promise<PortalFieldSnapshot>
   scheduleEvent(scheduleId: string, type: 'subscription_schedule.completed' | 'subscription_schedule.released' | 'subscription_schedule.canceled'): Promise<string>
   scheduleStatus(scheduleId: string): Promise<string>
+  scheduleChargesTax(scheduleId: string): Promise<boolean>
+  placeTaxAddress(customerId: string): Promise<void>
+  customerAddress(customerId: string): Promise<{ line1: string; city: string; state: string; postalCode: string; country: string }>
+  creditNoteFor(invoiceId: string): Promise<{ refundId: string | null; taxMinor: number | null }>
+  markTaxLocation(customerId: string, status: 'supported' | 'unrecognized_location'): Promise<void>
+  armTaxCalculation(code: string | null): Promise<void>
+  clearAutomaticTax(subscriptionId: string): Promise<void>
+  subscriptionChargesTax(subscriptionId: string): Promise<boolean>
+  sessionCustomer(sessionId: string): Promise<string>
+  sessionAmounts(sessionId: string): Promise<TaxAmounts>
   stalePastDue(subscriptionId: string): Promise<string>
   subscriptionEvent(subscriptionId: string, type: 'customer.subscription.updated' | 'customer.subscription.deleted'): Promise<string>
+}
+
+export interface TaxAmounts {
+  subtotal: number
+  discount: number
+  tax: number
+  total: number
 }
 
 export interface CheckoutFieldSnapshot {
@@ -126,7 +143,7 @@ export interface Scenario {
   tier: ScenarioTier
   backends: ScenarioBackend[]
   backendsReason?: string
-  tax?: { mode: 'off' | 'stripe_tax'; defaultTaxBehavior?: 'inclusive' | 'exclusive'; defaultTaxCode?: string }
+  tax?: { mode: 'off' | 'stripe_tax'; defaultTaxBehavior?: 'inclusive' | 'exclusive'; defaultTaxCode?: string; onCalculationError?: 'fail' | 'charge_untaxed' }
   creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full'
   allowNegativeCreditBalance?: boolean
   skipReason?: string

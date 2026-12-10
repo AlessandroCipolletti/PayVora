@@ -5,3 +5,5 @@ export const suiteAddress = {
   postalCode: '07310',
   country: 'US',
 } as const
+
+export const suiteTaxRateBps = 662

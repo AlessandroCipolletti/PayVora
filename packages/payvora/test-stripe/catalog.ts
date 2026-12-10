@@ -58,6 +58,17 @@ import { sptSafety } from './scenarios/spt-safety.js'
 import { trialFailures } from './scenarios/trial-failures.js'
 import { trialRefusals } from './scenarios/trial-refusals.js'
 import { vouchersWithPurchase } from './scenarios/vouchers-with-purchase.js'
+import { featureDisableBlocked } from './scenarios/feature-disable-blocked.js'
+import { featureEnableApply } from './scenarios/feature-enable-apply.js'
+import { taxEnableExisting } from './scenarios/tax-enable-existing.js'
+import { taxGuestQuote } from './scenarios/tax-guest-quote.js'
+import { taxInclusiveExclusive } from './scenarios/tax-inclusive-exclusive.js'
+import { taxLocationMissing } from './scenarios/tax-location-missing.js'
+import { taxOffSession } from './scenarios/tax-off-session.js'
+import { taxRefund } from './scenarios/tax-refund.js'
+import { taxSubscriptionRenewal } from './scenarios/tax-subscription-renewal.js'
+import { taxUntaxedFallback } from './scenarios/tax-untaxed-fallback.js'
+import { taxUpgradePreview } from './scenarios/tax-upgrade-preview.js'
 import { subscribersStayOnEntry } from './scenarios/subscribers-stay-on-entry.js'
 import { subscriptionCreate } from './scenarios/subscription-create.js'
 import { subscriptionDowngrade } from './scenarios/subscription-downgrade.js'
@@ -134,4 +145,15 @@ export const scenarios = [
   mpp,
   mcpCheckoutUrl,
   vouchersWithPurchase,
+  taxOffSession,
+  taxInclusiveExclusive,
+  taxSubscriptionRenewal,
+  taxEnableExisting,
+  taxLocationMissing,
+  taxUntaxedFallback,
+  taxUpgradePreview,
+  taxRefund,
+  taxGuestQuote,
+  featureEnableApply,
+  featureDisableBlocked,
 ]

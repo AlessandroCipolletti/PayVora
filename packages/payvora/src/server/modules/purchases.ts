@@ -31,7 +31,8 @@ export function createPurchases(host: ModuleHost) {
           amountMinor: price.amountCents,
         })
       } catch (error) {
-        if (isPayvoraError(error) && (error.code === 'TAX_LOCATION_MISSING' || error.code === 'TAX_CALCULATION_FAILED' || (error.code === 'STRIPE_ERROR' && error.details.code === 'failed'))) {
+        const stripeCode = isPayvoraError(error) && error.code === 'STRIPE_ERROR' ? String(error.details.code ?? '') : ''
+        if (isPayvoraError(error) && (error.code === 'TAX_LOCATION_MISSING' || error.code === 'TAX_CALCULATION_FAILED' || stripeCode === 'failed' || stripeCode.includes('tax'))) {
           throw error
         }
         paid = { status: 'failed' }

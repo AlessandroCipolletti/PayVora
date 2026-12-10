@@ -94,7 +94,7 @@ export class FakeStripe implements StripePort {
 
   readonly products = new Map<string, { id: string; name: string; taxCode?: string }>()
   readonly prices = new Map<string, FakePrice>()
-  readonly customers = new Map<string, { id: string; accountId: string; email?: string; name?: string; country?: string }>()
+  readonly customers = new Map<string, { id: string; accountId: string; email?: string; name?: string; country?: string; line1?: string; city?: string; state?: string; postalCode?: string }>()
   readonly sessions = new Map<string, FakeSession>()
   readonly subscriptions = new Map<string, StripeSubscription>()
   readonly promotionCodes = new Map<string, { id: string; code: string; couponId: string; percentOff?: number; amountOffCents?: number; active: boolean }>()
@@ -102,7 +102,7 @@ export class FakeStripe implements StripePort {
   readonly spt = new Map<string, SptRecord>()
   readonly paymentIntents = new Map<string, PaymentIntentResult & { metadata: Record<string, string>; idempotencyKey: string }>()
   readonly refunds: Array<{ id: string; paymentIntentId: string; amount: number }> = []
-  readonly schedules = new Map<string, { id: string; subscriptionId: string; currentPriceId: string; nextPriceId: string; currentPeriodEnd: number; status: 'active' | 'released'; automaticTax?: boolean }>()
+  readonly schedules = new Map<string, { id: string; subscriptionId: string; currentPriceId: string; nextPriceId: string; currentPeriodEnd: number; status: 'active' | 'released'; automaticTax?: boolean; phases?: Array<{ automaticTax: boolean }> }>()
   offSessionResult: 'paid' | 'failed' = 'paid'
   taxOutcome: 'ok' | 'fail' | 'inactive' = 'ok'
   taxErrorCode: string | null = null
@@ -776,8 +776,25 @@ export class FakeStripe implements StripePort {
     }
     const id = createId('sched')
     const subscription = this.subscriptions.get(input.subscriptionId)
-    this.schedules.set(id, { id, ...input, status: 'active', automaticTax: subscription?.automaticTax === true })
+    const automaticTax = subscription?.automaticTax === true
+    this.schedules.set(id, { id, ...input, status: 'active', automaticTax, phases: [{ automaticTax }, { automaticTax }] })
     return { id }
+  }
+
+  repriceOpenSessions(customerId: string): void {
+    for (const session of this.sessions.values()) {
+      if (session.customerId !== customerId || session.status !== 'open' || session.automaticTaxApplied !== true) {
+        continue
+      }
+      const price = this.prices.get(session.priceId)
+      if (!price) {
+        continue
+      }
+      const taxable = Math.max(0, session.amountSubtotal - session.amountDiscount)
+      const rated = taxMinor(taxable, this.rateFor(customerId), price.taxBehavior === 'inclusive' ? 'inclusive' : 'exclusive')
+      session.amountTax = rated.tax
+      session.amountTotal = rated.total
+    }
   }
 
   async releaseSubscriptionSchedule(scheduleId: string): Promise<void> {

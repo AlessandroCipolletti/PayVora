@@ -289,7 +289,11 @@ test('off-session location, untaxed fallback, and checkout discount with exclusi
   assert.equal(log.metadata.untaxedCode, 'unrecognized_location')
   assert.equal(log.taxStatus, 'untaxed')
   assert.equal(log.taxMinor, 0)
+  fallback.stripe.customerTax.set(fallbackCustomer, 'supported')
   fallback.stripe.taxOutcome = 'fail'
+  fallback.stripe.taxErrorCode = 'tax_id_invalid'
+  await assert.rejects(() => fallback.payvora.purchases.buyCreditPackageOffSession({ accountId: 'ws_fallback', packageId: fallbackPack.id, ...urls, idempotencyKey: 'tax-id' }), (error: PayvoraError) => error.code === 'STRIPE_ERROR' && error.details.code === 'tax_id_invalid')
+  fallback.stripe.taxErrorCode = null
   const untaxedCheckout = await fallback.payvora.checkout.createCreditPackage({ accountId: 'ws_fallback', packageId: fallbackPack.id, ...urls, idempotencyKey: 'untaxed-checkout' })
   await fallback.payvora.webhooks.handleEvent(fallback.stripe.completeCheckout(untaxedCheckout.id))
   const checkoutLog = (await fallback.payvora.admin.listPayments('ws_fallback')).items.find((item: { metadata: { grantKey?: string } }) => item.metadata?.grantKey === `pack:${untaxedCheckout.id}`)

@@ -1,4 +1,5 @@
-import { featuresEnableCommand } from '../dist/cli/commands.js'
+import { featuresDisableCommand, featuresEnableCommand } from '../dist/cli/commands.js'
+import { suiteAddress } from './address.js'
 import type { ScenarioContext } from './types.js'
 
 export const urls = { successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel' }
@@ -52,7 +53,7 @@ export function monthLater(from: Date): Date {
   return next
 }
 
-export async function enablePlannedFeature(databaseUrl: string, currentFeatures: string, id: string, apply: boolean) {
+export async function enablePlannedFeature(databaseUrl: string, currentFeatures: string, id: string, apply: boolean, options: { grantNow?: boolean; failAfter?: number } = {}) {
   let last: unknown
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
@@ -60,7 +61,7 @@ export async function enablePlannedFeature(databaseUrl: string, currentFeatures:
         PAYVORA_DATABASE_URL: databaseUrl,
         PAYVORA_FEATURES: currentFeatures,
         PAYVORA_STRIPE_MODE: 'fake',
-      }, [id], { apply })
+      }, [id], { apply, grantNow: options.grantNow, failAfter: options.failAfter })
     } catch (error) {
       last = error
       const message = error instanceof Error ? error.message : ''
@@ -91,6 +92,35 @@ export async function subscribe(ctx: ScenarioContext, accountId: string, planId:
     throw new Error('Subscription was not started')
   }
   return account
+}
+
+export async function subscribeTaxed(ctx: ScenarioContext, accountId: string, planId: string) {
+  const session = await ctx.payvora.checkout.createSubscription({ accountId, planId, billingInterval: 'month', ...urls })
+  const created = await ctx.payvora.accounts.get(accountId)
+  if (!created?.stripeCustomerId) {
+    throw new Error('Customer was not created')
+  }
+  await ctx.act.placeTaxAddress(created.stripeCustomerId)
+  const address = await ctx.act.customerAddress(created.stripeCustomerId)
+  ctx.assert.equal(address.line1, suiteAddress.line1)
+  ctx.assert.equal(address.city, suiteAddress.city)
+  ctx.assert.equal(address.state, suiteAddress.state)
+  ctx.assert.equal(address.postalCode, suiteAddress.postalCode)
+  ctx.assert.equal(address.country, suiteAddress.country)
+  await ctx.act.completeCheckout(session.id)
+  const account = await ctx.payvora.accounts.get(accountId)
+  if (!account?.stripeSubscriptionId) {
+    throw new Error('Subscription was not started')
+  }
+  return { account, sessionId: session.id }
+}
+
+export async function disablePlannedFeature(databaseUrl: string, currentFeatures: string, id: string, apply: boolean) {
+  return featuresDisableCommand({
+    PAYVORA_DATABASE_URL: databaseUrl,
+    PAYVORA_FEATURES: currentFeatures,
+    PAYVORA_STRIPE_MODE: 'fake',
+  }, id, { apply })
 }
 
 export async function paymentIds(ctx: ScenarioContext, accountId: string, type: string): Promise<Set<string>> {
@@ -148,13 +178,13 @@ export async function sendInvoiceContract(ctx: ScenarioContext, accountId: strin
   return { contractId: contract.id, invoiceId: contract.stripeInvoiceId, subscriptionId: contract.stripeSubscriptionId, intervalCount: contract.intervalCount }
 }
 
-export async function registerGuestService(ctx: ScenarioContext, id: string, amountMinor: number, mode: 'sync' | 'async' = 'sync') {
+export async function registerGuestService(ctx: ScenarioContext, id: string, amountMinor: number, mode: 'sync' | 'async' = 'sync', taxBehavior?: 'inclusive' | 'exclusive') {
   await ctx.payvora.registerService({
     id,
     version: '1.0',
     description: 'Document',
     inputSchema: { type: 'object', additionalProperties: true },
-    pricing: { type: 'fixed', amountMinor, currency: 'usd' },
+    pricing: { type: 'fixed', amountMinor, currency: 'usd', ...(taxBehavior ? { taxBehavior } : {}) },
     fulfillment: { mode, handler: async () => ({ ok: true }) },
   })
 }

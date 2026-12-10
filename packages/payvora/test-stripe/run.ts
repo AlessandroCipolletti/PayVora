@@ -7,6 +7,7 @@ import { createPayvora, type Payvora } from '../dist/server/index.js'
 import { FakeStripe } from '../dist/stripe/fake.js'
 import { RealStripe } from '../dist/stripe/real.js'
 import { randomBytes } from 'node:crypto'
+import { suiteTaxRateBps } from './address.js'
 import { scenarios } from './catalog.js'
 import { createActions } from './act.js'
 import { cleanupCreated, runJanitor } from './cleanup.js'
@@ -97,6 +98,9 @@ async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: Suite
     clock = backend === 'stripe' ? await stripeClock(wrapped, secretKey, runId) : simulatedClock(runId)
     const activeClock = clock
     const fake = backend === 'fake' ? new FakeStripe({ testMode: { customerTestClock: activeClock.id }, now: () => activeClock.now() }) : undefined
+    if (fake && scenario.tax?.mode === 'stripe_tax') {
+      fake.taxRateBps = suiteTaxRateBps
+    }
     const stripe = fake ?? new RealStripe({
       secretKey,
       fetchImpl: wrapped,

@@ -6,9 +6,10 @@ import { signStripeHeader } from '../dist/stripe/webhook.js'
 import { STRIPE_API_VERSION } from '../dist/stripe/version.js'
 import type { Payvora } from '../dist/server/index.js'
 import type { FakeStripe } from '../dist/stripe/fake.js'
+import { suiteAddress, suiteTaxRateBps } from './address.js'
 import { cards } from './cards.js'
 import { redact, stripeCall } from './safety.js'
-import type { CheckoutFieldSnapshot, PortalFieldSnapshot, PostedWebhook, ScenarioActions } from './types.js'
+import type { CheckoutFieldSnapshot, PortalFieldSnapshot, PostedWebhook, ScenarioActions, TaxAmounts } from './types.js'
 
 export function createActions(input: {
   payvora: Payvora
@@ -26,6 +27,7 @@ export function createActions(input: {
   runId: string
 }): ScenarioActions {
   const declinedRenewals = new Set<string>()
+  const taxedSessions = new Map<string, TaxAmounts>()
   const postWebhook = async (event: Record<string, unknown>): Promise<PostedWebhook> => {
     const payload = JSON.stringify(event)
     const signature = signStripeHeader(input.webhookSecret, payload, Math.floor(input.now().getTime() / 1000))
@@ -71,10 +73,11 @@ export function createActions(input: {
       const customer = stringField(session.customer)
       const metadata = session.metadata && typeof session.metadata === 'object' ? session.metadata as Record<string, string> : {}
       if (session.mode === 'payment') {
+        const priced = await taxCheckoutSession(input, session, customer, taxedSessions, sessionId)
         const paymentMethod = options?.card === 'dispute' ? await disputePaymentMethod(input) : 'pm_card_visa'
         const intent = await stripeJson(input, 'POST', '/v1/payment_intents', {
-          amount: session.amount_total,
-          currency: session.currency,
+          amount: priced.amount_total,
+          currency: priced.currency,
           customer,
           payment_method: paymentMethod,
           confirm: true,
@@ -85,7 +88,7 @@ export function createActions(input: {
           object: 'event',
           api_version: STRIPE_API_VERSION,
           type: 'checkout.session.completed',
-          data: { object: checkoutObject(session, { payment_intent: intent.id, subscription: null }) },
+          data: { object: checkoutObject(priced, { payment_intent: intent.id, subscription: null }) },
         })
         if (posted.status >= 400) {
           throw new Error(posted.text || `Checkout webhook failed (${posted.status})`)
@@ -103,19 +106,22 @@ export function createActions(input: {
       }, `${input.runId}:pm:${sessionId}`)
       await stripeJson(input, 'POST', `/v1/payment_methods/${method.id}/attach`, { customer }, `${input.runId}:attach:${sessionId}`)
       const trialDays = trialDaysFor(input.checkoutBodies(), metadata)
+      const automaticTax = session.automatic_tax?.enabled === true
       const subscription = await stripeJson(input, 'POST', '/v1/subscriptions', {
         customer,
         items: [{ price }],
         default_payment_method: method.id,
         metadata,
         ...(trialDays ? { trial_period_days: trialDays } : {}),
+        ...(automaticTax ? { automatic_tax: { enabled: true } } : {}),
       }, `${input.runId}:sub:${sessionId}`)
+      const priced = automaticTax ? await taxSubscriptionSession(input, session, subscription, taxedSessions, sessionId) : session
       const posted = await postWebhook({
         id: `evt_${sessionId}_completed`,
         object: 'event',
         api_version: STRIPE_API_VERSION,
         type: 'checkout.session.completed',
-        data: { object: checkoutObject(session, { payment_intent: null, subscription: subscription.id }) },
+        data: { object: checkoutObject(priced, { payment_intent: null, subscription: subscription.id }) },
       })
       if (posted.status >= 400) {
         throw new Error(posted.text || `Checkout webhook failed (${posted.status})`)
@@ -536,6 +542,162 @@ export function createActions(input: {
       const schedule = await stripeJson(input, 'GET', `/v1/subscription_schedules/${scheduleId}`)
       return String(schedule.status ?? '')
     },
+    async scheduleChargesTax(scheduleId) {
+      if (input.fake) {
+        const schedule = input.fake.schedules.get(scheduleId)
+        if (!schedule) {
+          throw new Error('Schedule was not recorded')
+        }
+        const phases = schedule.phases ?? []
+        if (phases.length < 2) {
+          return false
+        }
+        return phases.every((phase) => phase.automaticTax === true)
+      }
+      const schedule = await stripeJson(input, 'GET', `/v1/subscription_schedules/${scheduleId}`)
+      const phases = Array.isArray(schedule.phases) ? schedule.phases : []
+      if (phases.length < 2) {
+        return false
+      }
+      return phases.every((phase: { automatic_tax?: { enabled?: boolean } }) => phase.automatic_tax?.enabled === true)
+    },
+    async placeTaxAddress(customerId) {
+      if (input.fake) {
+        const customer = input.fake.customers.get(customerId)
+        if (!customer) {
+          throw new Error('Customer was not created')
+        }
+        customer.country = suiteAddress.country
+        customer.line1 = suiteAddress.line1
+        customer.city = suiteAddress.city
+        customer.state = suiteAddress.state
+        customer.postalCode = suiteAddress.postalCode
+        input.fake.countryRates.set(suiteAddress.country, suiteTaxRateBps)
+        input.fake.customerTax.set(customerId, 'supported')
+        input.fake.repriceOpenSessions(customerId)
+        return
+      }
+      await stripeJson(input, 'POST', `/v1/customers/${customerId}`, {
+        address: {
+          line1: suiteAddress.line1,
+          city: suiteAddress.city,
+          state: suiteAddress.state,
+          postal_code: suiteAddress.postalCode,
+          country: suiteAddress.country,
+        },
+      }, `${input.runId}:address:${customerId}`)
+    },
+    async customerAddress(customerId) {
+      if (input.fake) {
+        const customer = input.fake.customers.get(customerId)
+        if (!customer?.line1 || !customer.country) {
+          throw new Error('The tax address was not stored')
+        }
+        return {
+          line1: customer.line1,
+          city: customer.city ?? '',
+          state: customer.state ?? '',
+          postalCode: customer.postalCode ?? '',
+          country: customer.country,
+        }
+      }
+      const customer = await stripeJson(input, 'GET', `/v1/customers/${customerId}`)
+      const address = customer.address ?? {}
+      return {
+        line1: String(address.line1 ?? ''),
+        city: String(address.city ?? ''),
+        state: String(address.state ?? ''),
+        postalCode: String(address.postal_code ?? ''),
+        country: String(address.country ?? ''),
+      }
+    },
+    async creditNoteFor(invoiceId) {
+      if (input.fake) {
+        const note = input.fake.creditNotes.find((item) => item.invoiceId === invoiceId)
+        if (!note) {
+          throw new Error('Credit note was not created')
+        }
+        return { refundId: note.refundId, taxMinor: note.taxMinor }
+      }
+      const listed = await stripeJson(input, 'GET', `/v1/credit_notes?invoice=${invoiceId}&limit=100`)
+      const note = Array.isArray(listed.data) ? listed.data[0] : undefined
+      if (!note) {
+        throw new Error('Credit note was not created')
+      }
+      const refund = note.refund
+      const refundId = typeof refund === 'string' ? refund : typeof refund?.id === 'string' ? refund.id : null
+      const taxes = Array.isArray(note.tax_amounts) ? note.tax_amounts : []
+      const taxMinor = taxes.reduce((sum: number, row: { amount?: number }) => sum + Number(row?.amount ?? 0), 0)
+      return { refundId, taxMinor }
+    },
+    async markTaxLocation(customerId, status) {
+      if (!input.fake) {
+        return
+      }
+      input.fake.customerTax.set(customerId, status)
+    },
+    async armTaxCalculation(code) {
+      if (!input.fake) {
+        throw new Error('A tax calculation error can be armed on the fake backend')
+      }
+      if (!code) {
+        input.fake.taxOutcome = 'ok'
+        input.fake.taxErrorCode = null
+        return
+      }
+      input.fake.taxOutcome = 'fail'
+      input.fake.taxErrorCode = code
+    },
+    async clearAutomaticTax(subscriptionId) {
+      if (input.fake) {
+        const subscription = input.fake.subscriptions.get(subscriptionId)
+        if (!subscription) {
+          throw new Error('Subscription was not created')
+        }
+        subscription.automaticTax = false
+        return
+      }
+      await stripeJson(input, 'POST', `/v1/subscriptions/${subscriptionId}`, {
+        automatic_tax: { enabled: false },
+      }, `${input.runId}:tax-off:${subscriptionId}`)
+    },
+    async subscriptionChargesTax(subscriptionId) {
+      if (input.fake) {
+        return input.fake.subscriptions.get(subscriptionId)?.automaticTax === true
+      }
+      const subscription = await stripeJson(input, 'GET', `/v1/subscriptions/${subscriptionId}`)
+      return subscription.automatic_tax?.enabled === true
+    },
+    async sessionCustomer(sessionId) {
+      if (input.fake) {
+        const session = input.fake.sessions.get(sessionId)
+        if (!session?.customerId) {
+          throw new Error('Checkout session has no customer')
+        }
+        return session.customerId
+      }
+      const session = await stripeJson(input, 'GET', `/v1/checkout/sessions/${sessionId}`)
+      const customer = stringField(session.customer)
+      if (!customer) {
+        throw new Error('Checkout session has no customer')
+      }
+      return customer
+    },
+    async sessionAmounts(sessionId) {
+      const saved = taxedSessions.get(sessionId)
+      if (saved) {
+        return saved
+      }
+      if (input.fake) {
+        const session = input.fake.sessions.get(sessionId)
+        if (!session) {
+          throw new Error('Checkout session was not found')
+        }
+        return { subtotal: session.amountSubtotal, discount: session.amountDiscount, tax: session.amountTax, total: session.amountTotal }
+      }
+      const session = await stripeJson(input, 'GET', `/v1/checkout/sessions/${sessionId}`)
+      return amountsFromSession(session)
+    },
     async stalePastDue(subscriptionId) {
       const id = `evt_stale_past_due_${subscriptionId}`
       const live = input.fake
@@ -869,6 +1031,103 @@ async function mcpCheckoutUrl(input: { payvora: Payvora; fake?: unknown; secretK
   } finally {
     child.stdin.end()
     child.kill()
+  }
+}
+
+async function taxCheckoutSession(input: { fetchImpl: typeof fetch; secretKey: string; runId: string }, session: Record<string, any>, customer: string | null, taxedSessions: Map<string, TaxAmounts>, sessionId: string): Promise<Record<string, any>> {
+  if (session.automatic_tax?.enabled !== true || !customer) {
+    return session
+  }
+  const current = amountsFromSession(session)
+  if (current.tax > 0) {
+    taxedSessions.set(sessionId, current)
+    return session
+  }
+  const buyer = await stripeJson(input, 'GET', `/v1/customers/${customer}`)
+  const address = buyer.address
+  if (!address?.country) {
+    return session
+  }
+  const subtotal = Number(session.amount_subtotal ?? session.amount_total ?? 0)
+  const discount = Number(session.total_details?.amount_discount ?? 0)
+  const calculated = await stripeJson(input, 'POST', '/v1/tax/calculations', {
+    currency: session.currency,
+    customer_details: {
+      address: {
+        line1: address.line1,
+        city: address.city,
+        state: address.state,
+        postal_code: address.postal_code,
+        country: address.country,
+      },
+      address_source: 'billing',
+    },
+    line_items: [{ amount: Math.max(0, subtotal - discount), reference: 'item', tax_behavior: 'exclusive' }],
+  }, `${input.runId}:tax:${sessionId}`)
+  const amounts = amountsFromCalculation(calculated, subtotal, discount)
+  if (!amounts) {
+    return session
+  }
+  taxedSessions.set(sessionId, amounts)
+  return withAmounts(session, amounts)
+}
+
+async function taxSubscriptionSession(input: { fetchImpl: typeof fetch; secretKey: string }, session: Record<string, any>, subscription: Record<string, any>, taxedSessions: Map<string, TaxAmounts>, sessionId: string): Promise<Record<string, any>> {
+  const invoiceId = stringField(subscription.latest_invoice)
+  if (!invoiceId) {
+    return session
+  }
+  const invoice = await stripeJson(input, 'GET', `/v1/invoices/${invoiceId}`)
+  const amounts = amountsFromInvoice(invoice)
+  if (amounts.tax <= 0) {
+    return session
+  }
+  taxedSessions.set(sessionId, amounts)
+  return withAmounts(session, amounts)
+}
+
+function amountsFromSession(session: Record<string, any>): TaxAmounts {
+  return {
+    subtotal: Number(session.amount_subtotal ?? 0),
+    discount: Number(session.total_details?.amount_discount ?? 0),
+    tax: Number(session.total_details?.amount_tax ?? 0),
+    total: Number(session.amount_total ?? 0),
+  }
+}
+
+function amountsFromInvoice(invoice: Record<string, any>): TaxAmounts {
+  const rows = Array.isArray(invoice.total_taxes) ? invoice.total_taxes : []
+  let tax = rows.reduce((sum: number, row: { amount?: number }) => sum + Number(row?.amount ?? 0), 0)
+  if (!tax && invoice.tax != null) {
+    tax = Number(invoice.tax)
+  }
+  const discounts = Array.isArray(invoice.total_discount_amounts) ? invoice.total_discount_amounts : []
+  const discount = discounts.reduce((sum: number, row: { amount?: number }) => sum + Number(row?.amount ?? 0), 0)
+  return {
+    subtotal: Number(invoice.subtotal ?? 0),
+    discount,
+    tax,
+    total: Number(invoice.total ?? 0),
+  }
+}
+
+function amountsFromCalculation(calculated: Record<string, any>, subtotal: number, discount: number): TaxAmounts | null {
+  const exclusive = Number(calculated.tax_amount_exclusive ?? 0)
+  const inclusive = Number(calculated.tax_amount_inclusive ?? 0)
+  const tax = exclusive > 0 ? exclusive : inclusive
+  if (!Number.isFinite(tax) || tax <= 0) {
+    return null
+  }
+  const total = Number(calculated.amount_total ?? (exclusive > 0 ? subtotal - discount + tax : subtotal))
+  return { subtotal, discount, tax, total }
+}
+
+function withAmounts(session: Record<string, any>, amounts: TaxAmounts): Record<string, any> {
+  return {
+    ...session,
+    amount_subtotal: amounts.subtotal,
+    amount_total: amounts.total,
+    total_details: { amount_discount: amounts.discount, amount_tax: amounts.tax },
   }
 }
 
