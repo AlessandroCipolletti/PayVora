@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Tax guide for agents
+
+The integration skill and the repository agent notes link the tax guide. ADR 0009 now points at the tax-scope decision instead of the retired `stripe.automaticTax` flag.
+
 ### Tax doctor and reconcile
 
 `payvora reconcile --json` reports active subscriptions with automatic tax disabled, synced prices whose Stripe tax behavior is unspecified, and customers whose tax location is unrecognized. `--apply` replaces an unspecified price by creating a new price and moving the lookup key. It does not enable tax on an existing subscription. `--enable-tax-on-existing-subscriptions` is the only flag that does. Its help text and JSON notice say that exclusive prices can change what existing customers pay. When tax mode is `stripe_tax`, `payvora doctor` warns with `TAX_SETTINGS_INACTIVE`, `TAX_HEAD_OFFICE_MISSING`, `TAX_REGISTRATION_MISSING`, `TAX_BEHAVIOR_MISSING`, `TAX_PRICE_UNSPECIFIED`, `TAX_UNTAXED_CHARGE`, and `TAX_MACHINE_CHARGE_UNTAXED`. Those warnings do not fail the report. SPT and MPP charges stay untaxed. Managed Payments stays unsupported. Payvora does not compute tax.

@@ -5,7 +5,7 @@ Stop and tell the user when the request needs any of these:
 - A Payvora-hosted account, cloud, or control plane
 - Crypto, stablecoin, or a payer wallet
 - Marketplace Connect payouts
-- Tax collected on an agent or machine payment. Payvora does not cover that path. Checkout, or pricing outside Payvora, are the options. Payvora never computes tax.
+- Tax collected on an agent or machine payment. Payvora does not cover that path. Checkout, or pricing outside Payvora, are the options. Payvora never computes tax. The coverage table is [Tax](../../../docs/guides/tax.md).
 - A claim that live Stripe or live MPP was tested. `liveStripeNetwork` is `unsupported`
 - Publishing `payvora`. That is a maintainer action
 - Importing Filevora from Payvora, or adding a Filevora dependency to this package

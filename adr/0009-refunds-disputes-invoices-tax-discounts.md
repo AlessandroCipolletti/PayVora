@@ -14,4 +14,4 @@ Payvora records money that moves in Stripe even when the refund or dispute did n
 
 ## Consequences
 
-Schema 10 is required. Hosts pass `fxRateProvider` when they want reporting totals. Automatic Tax stays off until `stripe.automaticTax` is true.
+Schema 10 is required. Hosts pass `fxRateProvider` when they want reporting totals. Tax is now `stripe.tax`. Payvora never computes tax. See [0021](0021-tax-scope.md).

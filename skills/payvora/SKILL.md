@@ -62,5 +62,6 @@ Guest cancel of an unpaid order is supported. A processing payment cannot be can
 - [Multi-currency](references/multi-currency.md)
 - [Nest and Next](references/nest-next.md)
 - [Stop conditions](references/stop-conditions.md)
+- [Tax](../../docs/guides/tax.md) — Payvora never computes tax. Stripe Tax covers Checkout and renewals. SPT, MPP, and Managed Payments do not.
 
 Unpaid guest orders can be canceled. A processing payment cannot. Do not put secrets in client bundles, MCP arguments, or git.
