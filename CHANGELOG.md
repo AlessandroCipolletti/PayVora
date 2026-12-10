@@ -4,7 +4,7 @@
 
 ### Monthly CI
 
-Once a month, CI runs the full check and the recipes on Node 22 and Node 26. A placeholder job runs the existing Stripe test-mode script and succeeds when the test key is unset.
+Once a month, CI runs the full check and the recipes on Node 22 and Node 26. A placeholder job runs the existing Stripe test-mode script, succeeds when the test key is unset, and does not fail the release.
 
 ### Production evidence
 

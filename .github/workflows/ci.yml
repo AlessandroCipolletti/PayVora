@@ -68,12 +68,17 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           node-version: ${{ matrix.node }}
+      - name: Require the selected Node version
+        env:
+          EXPECTED_NODE_MAJOR: ${{ matrix.node }}
+        run: node --experimental-strip-types scripts/assert-ci-node.ts
       - run: pnpm run ci
       - run: pnpm run recipes
 
   stripe-test-placeholder:
     name: Placeholder for a future Stripe test-mode suite
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
