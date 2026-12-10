@@ -1,8 +1,12 @@
 import { createId } from '../ids.js'
 import { PayvoraError } from '../errors.js'
 import { metadataWithUntaxed, rethrowTaxFailure, taxMinor, untaxedRetryCode, type CustomerTaxStatus } from './tax.js'
+import { stripeContracts } from '../validation/contracts.js'
+import { installStripeChecks } from '../validation/guard.js'
 import type {
   CheckoutSessionResult,
+  CheckoutSessionSnapshot,
+  WebhookEndpointList,
   CreatedPrice,
   PaymentIntentResult,
   SptRecord,
@@ -60,6 +64,10 @@ interface FakePrice {
 }
 
 export class FakeStripe implements StripePort {
+  constructor() {
+    installStripeChecks(this, stripeContracts)
+  }
+
   readonly products = new Map<string, { id: string; name: string; taxCode?: string }>()
   readonly prices = new Map<string, FakePrice>()
   readonly customers = new Map<string, { id: string; accountId: string; email?: string; name?: string; country?: string }>()
@@ -110,7 +118,7 @@ export class FakeStripe implements StripePort {
     this.failOnceKeys.add(idempotencyKey)
   }
 
-  async listWebhookEndpoints(): Promise<unknown> {
+  async listWebhookEndpoints(): Promise<WebhookEndpointList> {
     throw new Error('Fake mode does not call Stripe')
   }
 
@@ -409,7 +417,7 @@ export class FakeStripe implements StripePort {
     return { id, url: session.url, untaxedCode }
   }
 
-  async retrieveCheckoutSession(sessionId: string): Promise<Record<string, any>> {
+  async retrieveCheckoutSession(sessionId: string): Promise<CheckoutSessionSnapshot> {
     const session = this.sessions.get(sessionId)
     if (!session) {
       throw new PayvoraError('STRIPE_ERROR', { sessionId }, 'Checkout session not found')

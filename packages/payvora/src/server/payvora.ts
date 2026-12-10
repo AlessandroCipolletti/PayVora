@@ -30,6 +30,9 @@ import { FakeStripe } from '../stripe/fake.js'
 import { RealStripe } from '../stripe/real.js'
 import type { StripeEvent, StripePort } from '../stripe/types.js'
 import type { PayvoraDomainEvent, PayvoraDomainEventInput, PayvoraEventHandler } from '../types/index.js'
+import { publicContracts } from '../validation/contracts.js'
+import { guardApi } from '../validation/guard.js'
+import { checkInput, checkOutput } from '../validation/schema.js'
 import { createMemoryLock } from './modules/locks.js'
 import {
   requireSyncedPlanPrice,
@@ -123,23 +126,25 @@ export class Payvora {
   private readonly domainEvents = createDomainBus(this as unknown as ModuleHost)
   private readonly ready: Promise<void>
 
-  events = {
+  events = guardApi({
     on: (type: PayvoraDomainEvent['type'] | '*', handler: PayvoraEventHandler) => this.domainEvents.on(type, handler),
     off: (type: PayvoraDomainEvent['type'] | '*', handler: PayvoraEventHandler) => this.domainEvents.off(type, handler),
-  }
+  }, publicContracts.events)
 
-  outbox = {
+  outbox = guardApi({
     processBatch: (input?: { limit?: number; leaseMs?: number }) => this.domainEvents.processBatch(input),
     listDeadLetters: (input?: { cursor?: string; limit?: number }) => this.domainEvents.listDeadLetters(input),
     replay: (outboxId: string) => this.domainEvents.replay(outboxId),
-  }
+  }, publicContracts.outbox)
 
   recordEvent(input: PayvoraDomainEventInput): Promise<PayvoraDomainEvent> {
-    return this.domainEvents.record(input)
+    const parsed = checkInput(publicContracts.payvora.recordEvent.args[0]!.schema, input)
+    return this.domainEvents.record(parsed as PayvoraDomainEventInput).then((value) => checkOutput(publicContracts.payvora.recordEvent.output, value) as PayvoraDomainEvent)
   }
 
   withEvents<T>(fn: () => Promise<T>): Promise<T> {
-    return this.domainEvents.withEvents(fn)
+    checkInput(publicContracts.payvora.withEvents.args[0]!.schema, fn)
+    return this.domainEvents.withEvents(fn).then((value) => checkOutput(publicContracts.payvora.withEvents.output, value) as T)
   }
 
   constructor(input: PayvoraConfigInput, deps: PayvoraDeps = {}) {
@@ -227,7 +232,9 @@ export class Payvora {
   }
 
   readyPromise(): Promise<void> {
-    return this.ready
+    return this.ready.then((value) => {
+      checkOutput(publicContracts.payvora.readyPromise.output, value)
+    })
   }
 
   private createStripe(): StripePort | null {
@@ -275,12 +282,13 @@ export class Payvora {
   async migrate(): Promise<FeatureMigrationReport> {
     await this.ready
     await this.store.migrateSelection(this.config.features)
-    return this.store.migrationReport(this.config.features)
+    return checkOutput(publicContracts.payvora.migrate.output, await this.store.migrationReport(this.config.features)) as FeatureMigrationReport
   }
 
   async close(): Promise<void> {
     await this.ready
     await this.store.close()
+    checkOutput(publicContracts.payvora.close.output, undefined)
   }
 
   private requireStripe(): StripePort {
@@ -293,7 +301,7 @@ export class Payvora {
     return this.config.stripe.channels.includes(channel)
   }
 
-  catalog = featureApi(this as unknown as ModuleHost, 'catalog', createCatalog(this as unknown as ModuleHost), {
+  catalog = featureApi(this as unknown as ModuleHost, 'catalog', guardApi(createCatalog(this as unknown as ModuleHost), publicContracts.catalog), {
     upsertPlanOveragePrice: 'metered-overage',
     upsertPlanTopUp: 'auto-top-up',
     upsertAddon: 'addons',
@@ -301,20 +309,20 @@ export class Payvora {
     syncAddon: 'addons',
   })
 
-  catalogs = featureApi(this as unknown as ModuleHost, 'catalog-versions', createCatalogs(this as unknown as ModuleHost), {
+  catalogs = featureApi(this as unknown as ModuleHost, 'catalog-versions', guardApi(createCatalogs(this as unknown as ModuleHost), publicContracts.catalogs), {
     termsFor: 'core',
     metadataFor: 'core',
     perPeriodCredits: 'core',
   })
 
-  accounts = featureApi(this as unknown as ModuleHost, 'core', createAccounts(this as unknown as ModuleHost), {
+  accounts = featureApi(this as unknown as ModuleHost, 'core', guardApi(createAccounts(this as unknown as ModuleHost), publicContracts.accounts), {
     updateSettings: 'subscriptions',
     setSpendingLimit: 'credits',
     getSpendingLimitUsage: 'credits',
     expireDueManualPlans: 'custom-contracts',
   })
 
-  credits = featureApi(this as unknown as ModuleHost, 'credits', createCredits(this as unknown as ModuleHost), {
+  credits = featureApi(this as unknown as ModuleHost, 'credits', guardApi(createCredits(this as unknown as ModuleHost), publicContracts.credits), {
     reserve: 'credit-reservations',
     capture: 'credit-reservations',
     release: 'credit-reservations',
@@ -323,13 +331,13 @@ export class Payvora {
     tryDebitWithAutoTopUp: 'auto-top-up',
   })
 
-  trials = featureApi(this as unknown as ModuleHost, 'trials', createTrials(this as unknown as ModuleHost))
+  trials = featureApi(this as unknown as ModuleHost, 'trials', guardApi(createTrials(this as unknown as ModuleHost), publicContracts.trials))
 
   private async mutateCredits(input: { accountId: string; amount: number; reason: string; idempotencyKey: string; direction: 'credit' | 'debit'; kind: string; metadata?: Record<string, unknown>; originalDebitKey?: string }): Promise<{ balanceAfter: number; amount: number; idempotencyKey: string; replayed: boolean; kind: string }> {
     return applyCreditMutation(this as unknown as ModuleHost, input)
   }
 
-  checkout = featureApi(this as unknown as ModuleHost, 'subscriptions', createCheckout(this as unknown as ModuleHost), {
+  checkout = featureApi(this as unknown as ModuleHost, 'subscriptions', guardApi(createCheckout(this as unknown as ModuleHost), publicContracts.checkout), {
     createCreditPackage: 'account-purchases',
     createOneTime: 'account-purchases',
   })
@@ -430,7 +438,7 @@ export class Payvora {
     return syncCustomer(this as unknown as ModuleHost, input, transfer)
   }
 
-  webhooks = createWebhooks(this as unknown as ModuleHost)
+  webhooks = guardApi(createWebhooks(this as unknown as ModuleHost), publicContracts.webhooks)
 
   private async onCheckoutCompleted(session: Record<string, any>): Promise<void> {
     return onCheckoutCompleted(this as unknown as ModuleHost, session)
@@ -476,27 +484,27 @@ export class Payvora {
     return onSubscriptionDeleted(this as unknown as ModuleHost, subscription, eventId)
   }
 
-  discounts = featureApi(this as unknown as ModuleHost, 'discounts', createDiscounts(this as unknown as ModuleHost))
-  invoices = createInvoices(this as unknown as ModuleHost)
+  discounts = featureApi(this as unknown as ModuleHost, 'discounts', guardApi(createDiscounts(this as unknown as ModuleHost), publicContracts.discounts))
+  invoices = guardApi(createInvoices(this as unknown as ModuleHost), publicContracts.invoices)
 
-  portal = featureApi(this as unknown as ModuleHost, 'subscriptions', createPortal(this as unknown as ModuleHost))
+  portal = featureApi(this as unknown as ModuleHost, 'subscriptions', guardApi(createPortal(this as unknown as ModuleHost), publicContracts.portal))
 
-  subscriptions = featureApi(this as unknown as ModuleHost, 'subscriptions', createSubscriptions(this as unknown as ModuleHost), {
+  subscriptions = featureApi(this as unknown as ModuleHost, 'subscriptions', guardApi(createSubscriptions(this as unknown as ModuleHost), publicContracts.subscriptions), {
     updateSeats: 'seats',
     attachAddon: 'addons',
     updateAddonQuantity: 'addons',
     detachAddon: 'addons',
   })
 
-  vouchers = featureApi(this as unknown as ModuleHost, 'vouchers', createVouchers(this as unknown as ModuleHost))
+  vouchers = featureApi(this as unknown as ModuleHost, 'vouchers', guardApi(createVouchers(this as unknown as ModuleHost), publicContracts.vouchers))
 
-  maintenance = createMaintenance(this as unknown as ModuleHost)
+  maintenance = guardApi(createMaintenance(this as unknown as ModuleHost), publicContracts.maintenance)
 
-  admin = featureApi(this as unknown as ModuleHost, 'core', {
+  admin = featureApi(this as unknown as ModuleHost, 'core', guardApi({
     ...createAdmin(this as unknown as ModuleHost),
     vouchers: this.vouchers.admin,
     prune: (input?: { dryRun?: boolean }) => this.maintenance.prune(input),
-  }, {
+  }, publicContracts.admin), {
     grantCredits: 'credits',
     adjustCredits: 'credits',
     createCustomContract: 'custom-contracts',
@@ -510,6 +518,7 @@ export class Payvora {
 
   async registerService(definition: ServiceDefinition): Promise<void> {
     requireFeature(this, 'guest-orders')
+    definition = checkInput(publicContracts.payvora.registerService.args[0]!.schema, definition) as ServiceDefinition
     if (definition.pricing) assertServiceTax(definition.pricing)
     this.handlers.set(definition.id, definition)
     const pricing = definition.pricing.type === 'fixed'
@@ -525,21 +534,22 @@ export class Payvora {
       pricing,
       fulfillmentMode: definition.fulfillment.mode,
     })
+    checkOutput(publicContracts.payvora.registerService.output, undefined)
   }
 
-  services = featureApi(this as unknown as ModuleHost, 'guest-orders', {
+  services = featureApi(this as unknown as ModuleHost, 'guest-orders', guardApi({
     list: async () => (await this.use()).listServices(),
     get: async (id: string) => (await this.use()).getService(id),
-  })
+  }, publicContracts.services))
 
-  quotes = featureApi(this as unknown as ModuleHost, 'guest-orders', createQuotes(this as unknown as ModuleHost))
+  quotes = featureApi(this as unknown as ModuleHost, 'guest-orders', guardApi(createQuotes(this as unknown as ModuleHost), publicContracts.quotes))
 
-  orders = featureApi(this as unknown as ModuleHost, 'guest-orders', createOrders(this as unknown as ModuleHost), {
+  orders = featureApi(this as unknown as ModuleHost, 'guest-orders', guardApi(createOrders(this as unknown as ModuleHost), publicContracts.orders), {
     paySpt: 'agent-payments',
     payMpp: 'agent-payments',
   })
 
-  purchases = featureApi(this as unknown as ModuleHost, 'account-purchases', createPurchases(this as unknown as ModuleHost))
+  purchases = featureApi(this as unknown as ModuleHost, 'account-purchases', guardApi(createPurchases(this as unknown as ModuleHost), publicContracts.purchases))
 
   private async prepareOrderCheckout(order: { id: string; quoteId: string; totalMinor: number; currency: string }): Promise<{ customerId?: string; priceId: string }> {
     return prepareOrderCheckout(this as unknown as ModuleHost, order)
@@ -605,7 +615,7 @@ export class Payvora {
     return fulfill(this as unknown as ModuleHost, orderId)
   }
 
-  fulfillment = featureApi(this as unknown as ModuleHost, 'guest-orders', createFulfillment(this as unknown as ModuleHost))
+  fulfillment = featureApi(this as unknown as ModuleHost, 'guest-orders', guardApi(createFulfillment(this as unknown as ModuleHost), publicContracts.fulfillment))
 
   private async authorizedOrder(orderId: string, accessToken: string): Promise<any> {
     return authorizedOrder(this as unknown as ModuleHost, orderId, accessToken)
@@ -615,14 +625,17 @@ export class Payvora {
     return publicOrder(order)
   }
 
-  discovery = createDiscovery(this as unknown as ModuleHost)
+  discovery = guardApi(createDiscovery(this as unknown as ModuleHost), publicContracts.discovery)
 
   async doctor() {
-    return runDoctor(this as unknown as ModuleHost)
+    const report = await runDoctor(this as unknown as ModuleHost)
+    return checkOutput(publicContracts.payvora.doctor.output, report) as typeof report
   }
 
   async reconcile(input: { dryRun?: boolean; enableTaxOnExistingSubscriptions?: boolean } = { dryRun: true }) {
-    return runReconcile(this as unknown as ModuleHost, { dryRun: input.dryRun !== false, enableTaxOnExistingSubscriptions: Boolean(input.enableTaxOnExistingSubscriptions) })
+    const parsed = checkInput(publicContracts.payvora.reconcile.args[0]!.schema, input) as { dryRun?: boolean; enableTaxOnExistingSubscriptions?: boolean }
+    const report = await runReconcile(this as unknown as ModuleHost, { dryRun: parsed.dryRun !== false, enableTaxOnExistingSubscriptions: parsed.enableTaxOnExistingSubscriptions === true })
+    return checkOutput(publicContracts.payvora.reconcile.output, report) as typeof report
   }
 
   private async recoverAttempts(rows: Array<{ id: string; orderId: string; channel: string; paymentIntentId: string | null }>, dryRun: boolean): Promise<{ findings: Array<{ code: string; detail: string }>; recoveredAttempts: string[] }> {
@@ -662,7 +675,7 @@ export class Payvora {
   }
 
   redactedConfig(): Record<string, unknown> {
-    return redactConfig(this.config)
+    return checkOutput(publicContracts.payvora.redactedConfig.output, redactConfig(this.config)) as Record<string, unknown>
   }
 }
 

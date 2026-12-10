@@ -11,6 +11,8 @@ import { suggestPreset } from '../features/suggest.js'
 import { readManifest } from '../manifest/index.js'
 import { Payvora } from '../server/payvora.js'
 import { seedStarterCatalog } from '../server/seed.js'
+import { inputs } from '../validation/contracts.js'
+import { checkInput } from '../validation/schema.js'
 import { runScenario, SCENARIOS } from './scenarios.js'
 
 export const PACKAGE_VERSION = '0.1.0'
@@ -103,6 +105,10 @@ export function scenarioNames() {
 }
 
 export async function catalogCommand(action: string, env: NodeJS.ProcessEnv = process.env, input?: Record<string, unknown>, flags: { all?: boolean; starter?: boolean; planId?: string; packageId?: string; offerId?: string } = {}) {
+  if (action === 'upsert-plan') checkInput(inputs.planUpsert, input ?? {})
+  if (action === 'upsert-pack') checkInput(inputs.packUpsert, input ?? {})
+  if (action === 'upsert-one-time') checkInput(inputs.oneTimeUpsert, input ?? {})
+  if (action === 'set-price') checkCatalogPrice(input ?? {})
   const payvora = new Payvora(configFromEnv(env))
   try {
     await payvora.migrate()
@@ -121,12 +127,48 @@ export async function catalogCommand(action: string, env: NodeJS.ProcessEnv = pr
   }
 }
 
+function priceBody(input: Record<string, unknown>): Record<string, unknown> {
+  const { kind: ignored, ...rest } = input
+  void ignored
+  return rest
+}
+
+function oneTimeBody(input: Record<string, unknown>): Record<string, unknown> {
+  const body = priceBody(input)
+  if (body.offerId === undefined && typeof body.packageId === 'string') {
+    body.offerId = body.packageId
+  }
+  delete body.packageId
+  return body
+}
+
+function checkCatalogPrice(input: Record<string, unknown>): void {
+  const kind = input.kind
+  if (kind === 'plan') {
+    checkInput(inputs.planPrice, priceBody(input))
+    return
+  }
+  if (kind === 'pack') {
+    checkInput(inputs.packPrice, priceBody(input))
+    return
+  }
+  if (kind === 'one-time') {
+    checkInput(inputs.oneTimePrice, oneTimeBody(input))
+    return
+  }
+  if (kind === 'top-up') {
+    checkInput(inputs.topUpPrice, priceBody(input))
+    return
+  }
+  checkInput({ kind: 'enum', values: ['plan', 'pack', 'one-time', 'top-up'] }, kind, 'kind')
+}
+
 async function setCatalogPrice(payvora: Payvora, input: Record<string, unknown>) {
-  const kind = String(input.kind ?? '')
-  if (kind === 'plan') return payvora.catalog.upsertPlanPrice(input as never)
-  if (kind === 'pack') return payvora.catalog.upsertCreditPackagePrice(input as never)
-  if (kind === 'one-time') return payvora.catalog.upsertOneTimeCurrency({ offerId: String(input.offerId ?? input.packageId ?? ''), currency: String(input.currency ?? ''), amountCents: Number(input.amountCents), creditsGranted: input.creditsGranted == null ? undefined : Number(input.creditsGranted) })
-  if (kind === 'top-up') return payvora.catalog.upsertPlanTopUp(input as never)
+  const kind = input.kind
+  if (kind === 'plan') return payvora.catalog.upsertPlanPrice(priceBody(input) as never)
+  if (kind === 'pack') return payvora.catalog.upsertCreditPackagePrice(priceBody(input) as never)
+  if (kind === 'one-time') return payvora.catalog.upsertOneTimeCurrency(oneTimeBody(input) as never)
+  if (kind === 'top-up') return payvora.catalog.upsertPlanTopUp(priceBody(input) as never)
   return { ok: false, code: 'INVALID_INPUT', message: 'set-price needs kind plan, pack, one-time, or top-up' }
 }
 
@@ -187,9 +229,9 @@ export async function buyCommand(input: {
     case 'receipt':
       return buyer.receipt(input.orderId ?? '', input.accessToken ?? '')
     case 'pack':
-      return buyer.payCreditPackage(input.accountId ?? '', input.accountToken ?? '', { packageId: input.packageId, channel: input.channel ?? 'checkout', currency: input.currency, successUrl: input.successUrl ?? 'https://app.test/success', cancelUrl: input.cancelUrl ?? 'https://app.test/cancel', sharedPaymentToken: input.token }, key)
+      return buyer.payCreditPackage(input.accountId ?? '', input.accountToken ?? '', { packageId: input.packageId, channel: input.channel ?? 'checkout', currency: input.currency, successUrl: input.successUrl ?? 'https://app.test/success', cancelUrl: input.cancelUrl ?? 'https://app.test/cancel', sharedPaymentToken: input.token } as { packageId: string; channel: 'checkout' | 'spt' | 'mpp'; currency?: string; successUrl?: string; cancelUrl?: string; sharedPaymentToken?: string }, key)
     case 'plan':
-      return buyer.paySubscription(input.accountId ?? '', input.accountToken ?? '', { planId: input.planId, billingInterval: input.billingInterval ?? 'month', channel: input.channel ?? 'checkout', currency: input.currency, successUrl: input.successUrl ?? 'https://app.test/success', cancelUrl: input.cancelUrl ?? 'https://app.test/cancel', sharedPaymentToken: input.token }, key)
+      return buyer.paySubscription(input.accountId ?? '', input.accountToken ?? '', { planId: input.planId, billingInterval: input.billingInterval ?? 'month', channel: input.channel ?? 'checkout', currency: input.currency, successUrl: input.successUrl ?? 'https://app.test/success', cancelUrl: input.cancelUrl ?? 'https://app.test/cancel', sharedPaymentToken: input.token } as { planId: string; billingInterval: 'month' | 'year'; channel: 'checkout' | 'spt' | 'mpp'; currency?: string; successUrl?: string; cancelUrl?: string; sharedPaymentToken?: string }, key)
     default:
       return { ok: false, code: 'INVALID_INPUT', message: `Unknown buy action ${input.action}` }
   }

@@ -7,6 +7,7 @@ import { createId, sha256, safeEqual } from '../ids.js'
 import { checkoutTax, machineChargeTax, storedTax, taxEventData } from './modules/tax-record.js'
 import { PayvoraStore } from '../storage/store.js'
 import type { StripeEvent } from '../stripe/types.js'
+import { assertJson } from '../validation/schema.js'
 
 export async function prepareOrderCheckout(host: ModuleHost, order: { id: string; quoteId: string; totalMinor: number; currency: string }): Promise<{ customerId?: string; priceId: string }> {
   const store = await host.use()
@@ -211,8 +212,14 @@ export async function fulfill(host: ModuleHost, orderId: string): Promise<void> 
   await store.updateOrder(orderId, { fulfillmentStatus: 'running' })
   try {
     const result = await handler.fulfillment.handler(quote.input, { orderId })
+    if (result !== undefined) {
+      assertJson(result)
+    }
     await host.noteOrderFulfillment(orderId, quote.accountId ?? null, 'fulfilled', { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result })
-  } catch {
+  } catch (error) {
+    if (isPayvoraError(error) && error.code === 'INVALID_OUTPUT') {
+      throw error
+    }
     await host.noteOrderFulfillment(orderId, quote.accountId ?? null, 'failed')
   }
 }

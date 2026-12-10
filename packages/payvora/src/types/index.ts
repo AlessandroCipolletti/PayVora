@@ -73,3 +73,6 @@ export type PayvoraDomainEventInput = {
 }[PayvoraDomainEvent['type']]
 
 export type PayvoraEventHandler = (event: PayvoraDomainEvent) => void | Promise<void>
+
+export type { Infer, Schema } from '../validation/schema.js'
+export { buyerInputs, inputs, publicContracts, purchaseInputs, stripeContracts } from '../validation/contracts.js'

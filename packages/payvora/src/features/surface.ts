@@ -240,6 +240,7 @@ const ERROR_FEATURE: Record<string, string> = {
   STORAGE_DRIVER_MISSING: 'core',
   INVALID_AMOUNT: 'core',
   INVALID_INPUT: 'core',
+  INVALID_OUTPUT: 'core',
   INVALID_CONFIG: 'core',
   TAX_LOCATION_MISSING: 'core',
   TAX_CALCULATION_FAILED: 'core',

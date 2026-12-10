@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Public API validation
+
+Every public host method, HTTP route, MCP tool, guest-service input, buyer call, CLI JSON command, and Stripe port method checks its arguments and its result. A bad input is `INVALID_INPUT` (422). A bad result is `INVALID_OUTPUT` (500). The message names the field, the expected type, and the received value. Secret and payment-token values are left out. Query `limit` must be an integer string. A JSON boolean rejects the string `"false"`.
+
 ### Stripe API version
 
 Once a month, the pinned Stripe API version is compared with the ApiVersion published by the latest stable stripe package. A newer version opens one issue, and the pin stays unchanged.

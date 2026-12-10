@@ -1,5 +1,6 @@
 import { PayvoraError } from '../../errors.js'
 import type { LedgerRow, PlanRow } from '../../storage/store.js'
+import { checkJsonSchema } from '../../validation/schema.js'
 
 export function positive(amount: number, code: 'INVALID_AMOUNT' = 'INVALID_AMOUNT'): void {
   if (!Number.isSafeInteger(amount) || amount <= 0) throw new PayvoraError(code, { amount })
@@ -34,26 +35,8 @@ export function ledgerResult(row: LedgerRow, replayed: boolean) {
   return { balanceAfter: row.balanceAfter, amount: row.amount, idempotencyKey: row.idempotencyKey, replayed, kind: row.kind }
 }
 
-export function validateInput(schema: Record<string, any>, input: Record<string, unknown>): void {
-  if (schema.type === 'object') {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new PayvoraError('INVALID_INPUT')
-    for (const key of schema.required ?? []) {
-      if (!(key in input)) throw new PayvoraError('INVALID_INPUT', { field: key })
-    }
-    if (schema.additionalProperties === false) {
-      for (const key of Object.keys(input)) {
-        if (!schema.properties?.[key]) throw new PayvoraError('INVALID_INPUT', { field: key })
-      }
-    }
-    for (const [key, property] of Object.entries<any>(schema.properties ?? {})) {
-      if (!(key in input) || !property) continue
-      const value = input[key]
-      if (property.type === 'string' && typeof value !== 'string') throw new PayvoraError('INVALID_INPUT', { field: key })
-      if (property.type === 'string' && property.maxLength && String(value).length > property.maxLength) throw new PayvoraError('INVALID_INPUT', { field: key })
-      if (property.type === 'integer' && !Number.isInteger(value)) throw new PayvoraError('INVALID_INPUT', { field: key })
-      if (property.type === 'number' && typeof value !== 'number') throw new PayvoraError('INVALID_INPUT', { field: key })
-    }
-  }
+export function validateInput(schema: Record<string, unknown>, input: Record<string, unknown>): void {
+  checkJsonSchema(schema, input)
 }
 
 export function disputeBlocksRefund(status: string | null | undefined): boolean {

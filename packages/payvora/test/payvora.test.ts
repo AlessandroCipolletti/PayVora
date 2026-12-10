@@ -1364,7 +1364,8 @@ test('m2m catalog, multi-currency, and account purchases', async () => {
   assert.equal(seededHttp.status, 200)
   const mcp = createMcpServer(payvora)
   const rejected = await mcp.handle({ id: 9, method: 'tools/call', params: { name: 'pay_order', arguments: { orderId: 'ord', accessToken: 'tok', successUrl: 'https://app.test/ok', cancelUrl: 'https://app.test/no', idempotencyKey: 'mcp', sharedPaymentToken: 'secret' } } }) as { error?: { data?: { code?: string } } }
-  assert.equal(rejected.error?.data?.code, 'FEATURE_NOT_AVAILABLE')
+  assert.equal(rejected.error?.data?.code, 'INVALID_INPUT')
+  assert.equal(JSON.stringify(rejected).includes('secret'), false)
   const plansTool = await mcp.handle({ id: 10, method: 'tools/call', params: { name: 'list_plans', arguments: {} } }) as { result?: { content?: Array<{ text?: string }> } }
   assert.match(plansTool.result?.content?.[0]?.text ?? '', /eur/)
   const llms = await payvora.discovery.merchantLlms()

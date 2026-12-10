@@ -52,6 +52,7 @@ export const ERRORS = {
   },
   INVALID_AMOUNT: { httpStatus: 422, retryable: false, message: 'Amount must be a positive safe integer.' },
   INVALID_INPUT: { httpStatus: 422, retryable: false, message: 'Input failed validation.' },
+  INVALID_OUTPUT: { httpStatus: 500, retryable: false, message: 'The result did not match the public type.' },
   INVALID_CONFIG: { httpStatus: 422, retryable: false, message: 'Configuration is invalid.' },
   TAX_LOCATION_MISSING: { httpStatus: 422, retryable: false, message: 'The customer tax location is missing.' },
   TAX_CALCULATION_FAILED: { httpStatus: 502, retryable: false, message: 'Stripe could not calculate tax.' },

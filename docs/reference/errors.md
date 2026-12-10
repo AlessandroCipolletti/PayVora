@@ -2,7 +2,9 @@ The Feature column is the registry owner. `core` is always on.
 
 # Errors
 
-`PayvoraError` has `code`, `httpStatus`, `retryable`, `message`, and `details`. HTTP responses use `code`, `message`, `retryable`, and `correlation_id`. `TAX_LOCATION_MISSING` and `TAX_CALCULATION_FAILED` are explained in [Tax](../guides/tax.md).
+`PayvoraError` has `code`, `httpStatus`, `retryable`, `message`, and `details`. HTTP responses use `code`, `message`, `retryable`, and `correlation_id`, and validation details sit beside them. `TAX_LOCATION_MISSING` and `TAX_CALCULATION_FAILED` are explained in [Tax](../guides/tax.md).
+
+A bad public input is `INVALID_INPUT` (422). A public result that does not match its type is `INVALID_OUTPUT` (500), which is a bug on Payvora's side of the boundary. Both use the same details: `field`, `expected`, `receivedType`, and `received`. Secret and payment-token values are omitted. A missing field, an unknown field, and a wrong enum use that same shape. Example: `amount must be an integer, received a string ("10")`.
 
 | Code | HTTP | Retry | Meaning | Feature |
 | --- | --- | --- | --- | --- |
@@ -17,6 +19,7 @@ The Feature column is the registry owner. `core` is always on.
 | `STORAGE_DRIVER_MISSING` | 500 | no | `pg` or `mysql2` is not installed | core |
 | `INVALID_AMOUNT` | 422 | no | Amount is not a positive safe integer | core |
 | `INVALID_INPUT` | 422 | no | Validation failed | core |
+| `INVALID_OUTPUT` | 500 | no | A public result did not match its type | core |
 | `INVALID_CONFIG` | 422 | no | Configuration is invalid, including retired `stripe.automaticTax` keys | core |
 | `TAX_LOCATION_MISSING` | 422 | no | The customer has no recognized tax location. The host needs an address before an off-session charge | core |
 | `TAX_CALCULATION_FAILED` | 502 | no | Stripe could not calculate tax. The details carry the Stripe error type and code | core |

@@ -1,7 +1,9 @@
 import { isPayvoraError, PayvoraError } from '../errors.js'
 import type { RequestMetadataTag } from '../config.js'
 import { subscriptionPeriodEndUnix } from '../server/modules/period.js'
-import type { CreatedPrice, PaymentIntentResult, PortalFeatures, SptRecord, StripeInvoice, StripePort, StripeSubscription, StripeTaxId, UpdateSubscriptionInput, UpdateSubscriptionResult } from './types.js'
+import type { CheckoutSessionSnapshot, CreatedPrice, PaymentIntentResult, PortalFeatures, SptRecord, StripeInvoice, StripePort, StripeSubscription, StripeTaxId, UpdateSubscriptionInput, UpdateSubscriptionResult, WebhookEndpointList } from './types.js'
+import { stripeContracts } from '../validation/contracts.js'
+import { installStripeChecks } from '../validation/guard.js'
 import { isCustomerTaxStatus, metadataWithUntaxed, sumAmountList, untaxedRetryCode, withUntaxedRetry } from './tax.js'
 import { isStripeApiVersion, STRIPE_API_VERSION } from './version.js'
 
@@ -20,6 +22,7 @@ export class RealStripe implements StripePort {
       throw new PayvoraError('INVALID_INPUT', { field: 'stripe.apiVersion' })
     }
     this.options = { ...options, apiVersion }
+    installStripeChecks(this, stripeContracts)
   }
 
   private tag(body?: Record<string, unknown>): Record<string, unknown> | undefined {
@@ -290,7 +293,7 @@ export class RealStripe implements StripePort {
     await this.request('POST', `/checkout/sessions/${sessionId}/expire`)
   }
 
-  async retrieveCheckoutSession(sessionId: string): Promise<Record<string, any>> {
+  async retrieveCheckoutSession(sessionId: string): Promise<CheckoutSessionSnapshot> {
     return this.request('GET', `/checkout/sessions/${sessionId}`)
   }
 
@@ -610,7 +613,8 @@ export class RealStripe implements StripePort {
 
   async retrievePaymentIntent(paymentIntentId: string): Promise<PaymentIntentResult> {
     const intent = await this.request('GET', `/payment_intents/${encodeURIComponent(paymentIntentId)}`)
-    return { id: intent.id, status: mapIntentStatus(intent.status), amount: Number(intent.amount), currency: String(intent.currency ?? '') }
+    const amount = Number(intent.amount)
+    return { id: intent.id, status: mapIntentStatus(intent.status), amount: Number.isFinite(amount) ? amount : 0, currency: String(intent.currency ?? '') }
   }
 
   async confirmSptPayment(input: { token: string; amount: number; currency: string; idempotencyKey: string; metadata: Record<string, string> }): Promise<PaymentIntentResult> {
@@ -759,7 +763,7 @@ export class RealStripe implements StripePort {
     }
   }
 
-  async listWebhookEndpoints(): Promise<unknown> {
+  async listWebhookEndpoints(): Promise<WebhookEndpointList> {
     const data: unknown[] = []
     let startingAfter = ''
     for (let page = 0; page < 10; page += 1) {

@@ -2,6 +2,8 @@ import { isPayvoraError, PayvoraError } from '../errors.js'
 import type { FeatureId } from '../features/registry.js'
 import { requireFeature } from '../features/runtime.js'
 import type { Payvora } from '../server/payvora.js'
+import { inputs } from '../validation/contracts.js'
+import { checkJsonSchema, checkOutput, jsonValue } from '../validation/schema.js'
 
 const TOOL_FEATURES: Record<string, FeatureId | 'core'> = {
   list_plans: 'catalog',
@@ -70,7 +72,7 @@ export function createMcpServer(payvora: Payvora) {
           error: {
             code: -32000,
             message: known?.message ?? (error instanceof Error ? error.message : 'Tool failed'),
-            data: known ? { code: known.code, httpStatus: known.httpStatus, retryable: known.retryable } : undefined,
+            data: known ? { code: known.code, httpStatus: known.httpStatus, retryable: known.retryable, ...known.details } : undefined,
           },
         }
       }
@@ -79,7 +81,7 @@ export function createMcpServer(payvora: Payvora) {
 }
 
 function publicOrder(order: { id: string; paymentStatus: string; fulfillmentStatus: string; orderStatus: string; totalMinor: number; currency: string; result: unknown; subtotalMinor?: number | null; discountMinor?: number | null; taxMinor?: number | null; taxBehavior?: string | null; taxStatus?: string | null }) {
-  return {
+  return checkOutput(inputs.publicOrder, {
     orderId: order.id,
     paymentStatus: order.paymentStatus,
     fulfillmentStatus: order.fulfillmentStatus,
@@ -91,15 +93,27 @@ function publicOrder(order: { id: string; paymentStatus: string; fulfillmentStat
     taxBehavior: order.taxBehavior ?? null,
     taxStatus: order.taxStatus ?? 'unknown',
     currency: order.currency,
-    result: order.fulfillmentStatus === 'succeeded' ? order.result : null,
-  }
+    result: order.fulfillmentStatus === 'succeeded' ? order.result ?? null : null,
+  })
 }
 
-async function callTool(payvora: Payvora, name: string, args: any) {
+async function callTool(payvora: Payvora, name: string, args: unknown) {
+  const tool = TOOLS.find((item) => item.name === name)
+  if (!tool) {
+    return { code: 'FEATURE_NOT_AVAILABLE', message: `Unknown tool ${name}` }
+  }
+  const declared = tool.inputSchema as Record<string, unknown>
+  checkJsonSchema({ ...declared, additionalProperties: declared.additionalProperties ?? false }, args ?? {})
   const owner = TOOL_FEATURES[name]
   if (owner && owner !== 'core') {
     requireFeature(payvora, owner)
   }
+  const input = (args ?? {}) as Record<string, unknown>
+  const result = await dispatchTool(payvora, name, input)
+  return checkOutput(jsonValue, result)
+}
+
+async function dispatchTool(payvora: Payvora, name: string, args: Record<string, any>) {
   switch (name) {
     case 'list_plans':
       return payvora.catalog.listPublicPlans()

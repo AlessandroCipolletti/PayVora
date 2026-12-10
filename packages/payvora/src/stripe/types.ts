@@ -107,6 +107,27 @@ export interface CheckoutSessionResult {
   untaxedCode?: string
 }
 
+export interface CheckoutSessionSnapshot {
+  id: string
+  mode?: string
+  customer?: string | null
+  subscription?: string | null
+  payment_intent?: string | null
+  metadata?: Record<string, string>
+  amount_subtotal?: number | null
+  amount_total?: number | null
+  total_details?: { amount_discount?: number | null; amount_tax?: number | null } | null
+  currency?: string | null
+  status?: string
+}
+
+export interface WebhookEndpointList {
+  object?: string
+  data?: unknown[]
+  has_more?: boolean
+  url?: string
+}
+
 export interface InvoicePreview {
   amountDue: number
   currency: string
@@ -204,7 +225,7 @@ export interface StripePort {
     idempotencyKey: string
   }): Promise<CheckoutSessionResult>
   expireCheckoutSession(sessionId: string): Promise<void>
-  retrieveCheckoutSession(sessionId: string): Promise<Record<string, any>>
+  retrieveCheckoutSession(sessionId: string): Promise<CheckoutSessionSnapshot>
   createPortalSession(input: { customerId: string; returnUrl: string; configurationId?: string; features?: PortalFeatures }): Promise<{ url: string; configurationId?: string }>
   retrieveSubscription(subscriptionId: string): Promise<StripeSubscription>
   retrievePrice(priceId: string): Promise<{ id: string; taxBehavior: string; lookupKey: string | null }>
@@ -258,5 +279,5 @@ export interface StripePort {
     automaticTax?: boolean
     automaticTaxFallback?: boolean
   }): Promise<OffSessionSubscriptionResult>
-  listWebhookEndpoints(): Promise<unknown>
+  listWebhookEndpoints(): Promise<WebhookEndpointList>
 }

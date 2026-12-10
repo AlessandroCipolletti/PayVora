@@ -1,5 +1,6 @@
 import { buyCommand, catalogCommand, configValidateCommand, discoveryExportCommand, docsCommand, doctorCommand, featuresDisableCommand, featuresEnableCommand, featuresListCommand, featuresListText, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, pruneCommand, reconcileCommand, scenarioCommand, workerCommand } from './commands.js'
 import { serveMcp } from '../mcp/stdio.js'
+import { checkInput, checkOutput, integerQuery, jsonValue } from '../validation/schema.js'
 
 function flag(argv: string[], name: string): boolean {
   return argv.includes(name)
@@ -60,7 +61,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (command === 'catalog') {
       const rawInput = option(args, '--input')
-      const result = await catalogCommand(args[1] ?? '', env, rawInput ? JSON.parse(rawInput) as Record<string, unknown> : undefined, { all: flag(args, '--all'), starter: flag(args, '--starter'), planId: option(args, '--plan'), packageId: option(args, '--package'), offerId: option(args, '--offer') })
+      const result = await catalogCommand(args[1] ?? '', env, rawInput ? objectInput(rawInput) : undefined, { all: flag(args, '--all'), starter: flag(args, '--starter'), planId: option(args, '--plan'), packageId: option(args, '--package'), offerId: option(args, '--offer') })
       const failed = Boolean(result && typeof result === 'object' && 'ok' in result && (result as { ok?: boolean }).ok === false)
       return print(result, failed ? 1 : 0, json)
     }
@@ -123,8 +124,8 @@ async function buyFromArgs(args: string[]) {
     planId: option(args, '--plan-id'),
     channel: option(args, '--channel'),
     billingInterval: option(args, '--billing-interval'),
-    amountMinor: option(args, '--amount-minor') ? Number(option(args, '--amount-minor')) : undefined,
-    input: rawInput ? JSON.parse(rawInput) as Record<string, unknown> : undefined,
+    amountMinor: integerQuery('amountMinor', option(args, '--amount-minor') ?? null),
+    input: rawInput ? objectInput(rawInput) : undefined,
   })
 }
 
@@ -144,8 +145,23 @@ function positionals(argv: string[]): string[] {
   return values
 }
 
+function objectInput(raw: string): Record<string, unknown> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Invalid JSON'
+    checkInput({ kind: 'object', fields: {}, open: true }, raw, 'input')
+    throw new Error(message)
+  }
+  return checkInput({ kind: 'object', fields: {}, open: true }, parsed, 'input') as Record<string, unknown>
+}
+
 function print(value: unknown, code: number, asJson: boolean): number {
-  if (asJson) console.log(JSON.stringify(value, null, 2))
+  if (asJson) {
+    checkOutput(jsonValue, value)
+    console.log(JSON.stringify(value, null, 2))
+  }
   else {
     console.log(
       typeof value === 'object' && value && 'markdown' in value

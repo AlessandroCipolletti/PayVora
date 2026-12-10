@@ -2,6 +2,7 @@ import { isPayvoraError, PayvoraError } from '../../errors.js'
 import { hasFeature } from '../../features/runtime.js'
 import { canonicalJson, createId, createSecret, sha256 } from '../../ids.js'
 import { nonNegative, positive, validateInput } from './helpers.js'
+import { assertJson } from '../../validation/schema.js'
 import type { ModuleHost } from './host.js'
 import { taxedCheckout } from './tax-charge.js'
 import { taxTreatmentFor } from './tax-record.js'
@@ -232,10 +233,16 @@ export function createFulfillment(host: ModuleHost) {
       }
       try {
         const result = await handler.fulfillment.handler(quote.input, { orderId: order.id })
+        if (result !== undefined) {
+          assertJson(result)
+        }
         await host.noteOrderFulfillment(order.id, quote.accountId ?? null, 'fulfilled', { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result })
         await store.updateJob(job.id, 'succeeded', undefined, job.attemptToken)
         return { processed: true, status: 'succeeded', orderId: order.id }
-      } catch {
+      } catch (error) {
+        if (isPayvoraError(error) && error.code === 'INVALID_OUTPUT') {
+          throw error
+        }
         await store.updateJob(job.id, 'failed', 'failed', job.attemptToken)
         await host.noteOrderFulfillment(order.id, quote.accountId ?? null, 'failed')
         return { processed: true, status: 'failed', orderId: order.id }
