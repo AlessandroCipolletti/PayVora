@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createBuyer } from '../buyer/client.js'
 import { configFromEnv, redactConfig, resolveConfig, validateConfigEnv } from '../config.js'
 import { readManifest } from '../manifest/index.js'
+import { hasFeature } from '../features/runtime.js'
 import { Payvora } from '../server/payvora.js'
 import { seedStarterCatalog } from '../server/seed.js'
 import { runScenario, SCENARIOS } from './scenarios.js'
@@ -389,36 +390,33 @@ export async function workerCommand(env: NodeJS.ProcessEnv = process.env, option
     const loaded = await loadWorkerHandlers(payvora, options.register)
     if (loaded) return loaded
     if (options.once) {
-      const fulfillment = await payvora.fulfillment.runOnce()
-      await payvora.outbox.processBatch()
-      await payvora.vouchers.expireDue()
-      await payvora.credits.expireDueReservations()
-      await payvora.credits.processDueDrips()
-      await payvora.credits.expireDueLots()
-      await payvora.accounts.expireDueManualPlans()
-      await payvora.trials.processDue()
-      if (payvora.config.retention.autoPruneInWorker) await payvora.maintenance.prune()
-      return fulfillment
+      const swept = await runWorkerSweep(payvora)
+      return swept.fulfillment
     }
     let running = true
     process.once('SIGINT', () => {
       running = false
     })
     while (running) {
-      const result = await payvora.fulfillment.runOnce()
-      const outbox = await payvora.outbox.processBatch()
-      await payvora.vouchers.expireDue()
-      await payvora.credits.expireDueReservations()
-      await payvora.credits.processDueDrips()
-      await payvora.credits.expireDueLots()
-      await payvora.accounts.expireDueManualPlans()
-      await payvora.trials.processDue()
-      if (payvora.config.retention.autoPruneInWorker) await payvora.maintenance.prune()
-      if (!running) return { ok: true, stopped: true, last: result }
-      if (!result.processed && outbox.claimed === 0) await new Promise((resolve) => setTimeout(resolve, options.intervalMs ?? 1000))
+      const swept = await runWorkerSweep(payvora)
+      if (!running) return { ok: true, stopped: true, last: swept.fulfillment }
+      if (!swept.fulfillment.processed && swept.outbox.claimed === 0) await new Promise((resolve) => setTimeout(resolve, options.intervalMs ?? 1000))
     }
     return { ok: true, stopped: true }
   } finally {
     await payvora.close()
   }
+}
+
+async function runWorkerSweep(payvora: Payvora) {
+  const fulfillment = hasFeature(payvora, 'guest-orders') ? await payvora.fulfillment.runOnce() : { processed: false }
+  const outbox = await payvora.outbox.processBatch()
+  if (hasFeature(payvora, 'vouchers')) await payvora.vouchers.expireDue()
+  if (hasFeature(payvora, 'credit-reservations')) await payvora.credits.expireDueReservations()
+  if (hasFeature(payvora, 'credit-drips')) await payvora.credits.processDueDrips()
+  if (hasFeature(payvora, 'credits')) await payvora.credits.expireDueLots()
+  if (hasFeature(payvora, 'custom-contracts')) await payvora.accounts.expireDueManualPlans()
+  if (hasFeature(payvora, 'trials')) await payvora.trials.processDue()
+  if (payvora.config.retention.autoPruneInWorker) await payvora.maintenance.prune()
+  return { fulfillment, outbox }
 }

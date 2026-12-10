@@ -2,7 +2,7 @@ import { nowIso } from '../ids.js'
 import { createStoreContext, type StoreContext } from './context.js'
 import { readMigrationStatus, runMigrations, type FeatureMigrationReport } from './migrations.js'
 import type { FeatureId } from '../features/registry.js'
-import { audit, listAudit, beginWebhook, finishWebhook, failWebhook, getIdempotency, putIdempotency, webhookInboxStatus, pruneWebhookInbox, prunePublishedOutbox, pruneExpiredChallenges, pruneSettledReservations } from './repositories/ops.js'
+import { audit, listAudit, beginWebhook, finishWebhook, ignoreWebhook, failWebhook, getIdempotency, putIdempotency, webhookInboxStatus, pruneWebhookInbox, prunePublishedOutbox, pruneExpiredChallenges, pruneSettledReservations } from './repositories/ops.js'
 import { insertVoucherBatch, getVoucherBatch, updateVoucherBatch, insertVoucher, getVoucher, getVoucherByCode, listVouchers, updateVoucher, claimVoucherSlot, voucherBatchUsage, insertVoucherRedemption, getVoucherRedemption, getVoucherRedemptionForAccount, listVoucherRedemptions, listVoucherRedemptionsForCode, listDueVoucherRedemptions, updateVoucherRedemption } from './repositories/vouchers.js'
 import { insertTrial, updateTrial, getTrial, getTrialBySetupIntent, findOpenTrial, listTrialsNeedingReminder, listTrialsDueForCharge, insertTrialSignal, countTrialSignals } from './repositories/trials.js'
 import { insertOutbox, insertDomainEvent, listPendingOutbox, outboxCounts, claimOutbox, claimOutboxById, markOutboxPublished, failOutbox, resetOutbox, listDeadLetters, publishOutbox, insertJob, claimJob, updateJob, outboxStatus } from './repositories/outbox.js'
@@ -227,6 +227,9 @@ export class PayvoraStore {
   }
   async finishWebhook(eventId: string): Promise<void> {
     return finishWebhook(this.ctx, eventId)
+  }
+  async ignoreWebhook(eventId: string, reason: string): Promise<void> {
+    return ignoreWebhook(this.ctx, eventId, reason)
   }
   async failWebhook(eventId: string, message: string): Promise<void> {
     return failWebhook(this.ctx, eventId, message)

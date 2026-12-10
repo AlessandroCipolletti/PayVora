@@ -1,5 +1,6 @@
 import { effectiveTaxBehavior, redactConfig, type ResolvedConfig } from '../../config.js'
 import { dormantFeatures } from '../../features/active-state.js'
+import { hasFeature } from '../../features/runtime.js'
 import { nowIso } from '../../ids.js'
 import { STRIPE_API_VERSION } from '../../stripe/version.js'
 import type { SqlDriver } from '../../storage/driver.js'
@@ -90,13 +91,28 @@ const TAX_EXCLUSIVE_NOTICE = 'Exclusive prices can change what existing customer
 export async function runReconcile(host: ModuleHost, input: { dryRun: boolean; enableTaxOnExistingSubscriptions?: boolean } = { dryRun: true }) {
   const store = await host.use()
   const cutoff = new Date(host.config.now().getTime() - 15 * 60 * 1000).toISOString()
-  const stale = await store.countStaleAttempts(cutoff)
+  const sweeps: string[] = []
+  const guest = hasFeature(host, 'guest-orders')
+  const purchasesOn = hasFeature(host, 'account-purchases')
+  const subscriptionsOn = hasFeature(host, 'subscriptions')
+  const creditsOn = hasFeature(host, 'credits')
+  const contractsOn = hasFeature(host, 'custom-contracts')
+  const vouchersOn = hasFeature(host, 'vouchers')
+  const reservationsOn = hasFeature(host, 'credit-reservations')
+  const dripsOn = hasFeature(host, 'credit-drips')
+  const stale = guest ? await store.countStaleAttempts(cutoff) : []
+  if (guest) sweeps.push('stale-attempts', 'recover-attempts', 'expire-stale-attempts')
   const outbox = await store.listPendingOutbox()
+  sweeps.push('unpublished-outbox')
   const deadLetters = await store.listDeadLetters({ limit: 50 })
-  const due = await store.listAccountsDueDowngrade(nowIso(host.config.now()))
-  const recoverable = await store.listAttemptsWithIntent(cutoff)
-  const recovered = await host.recoverAttempts(recoverable, input.dryRun)
-  const purchases = await host.recoverPurchases(await store.listPurchasesWithIntent(cutoff), input.dryRun)
+  sweeps.push('dead-letter-outbox')
+  const due = subscriptionsOn ? await store.listAccountsDueDowngrade(nowIso(host.config.now())) : []
+  if (subscriptionsOn) sweeps.push('due-downgrade')
+  const recoverable = guest ? await store.listAttemptsWithIntent(cutoff) : []
+  const recovered = guest ? await host.recoverAttempts(recoverable, input.dryRun) : { findings: [], recoveredAttempts: [] }
+  const purchaseRows = purchasesOn ? await store.listPurchasesWithIntent(cutoff) : []
+  const purchases = purchasesOn ? await host.recoverPurchases(purchaseRows, input.dryRun) : { findings: [], recoveredPurchases: [] }
+  if (purchasesOn) sweeps.push('recover-purchases')
   const findings = [
     ...stale.map((row: { id: string; channel?: string; updated_at?: string }) => ({ code: 'STALE_ATTEMPT', detail: `${row.id} ${row.channel} since ${row.updated_at}` })),
     ...recovered.findings,
@@ -105,26 +121,32 @@ export async function runReconcile(host: ModuleHost, input: { dryRun: boolean; e
     ...deadLetters.items.map((row: { id: string; kind: string }) => ({ code: 'DEAD_LETTER_OUTBOX', detail: `${row.id} ${row.kind}` })),
     ...due.map((account) => ({ code: 'DUE_DOWNGRADE', detail: `${account.accountId} -> ${account.pendingDowngradePlanId}` })),
   ]
-  const expiredAttempts = input.dryRun ? [] : await store.expireStaleAttempts(cutoff)
-  if (!input.dryRun) await host.expireStripeSessions(stale, expiredAttempts)
-  const appliedDowngrades = !input.dryRun && due.length ? (await host.subscriptions.applyDueDowngrades()).applied : []
-  const dueLots = await store.listDueCreditLots(host.config.now().toISOString())
+  const expiredAttempts = !guest || input.dryRun ? [] : await store.expireStaleAttempts(cutoff)
+  if (guest && !input.dryRun) await host.expireStripeSessions(stale, expiredAttempts)
+  const appliedDowngrades = subscriptionsOn && !input.dryRun && due.length ? (await host.subscriptions.applyDueDowngrades()).applied : []
+  const dueLots = creditsOn ? await store.listDueCreditLots(host.config.now().toISOString()) : []
+  if (creditsOn) sweeps.push('due-credit-lots')
   if (dueLots.length) findings.push({ code: 'DUE_CREDIT_EXPIRY', detail: `${dueLots.length} credit lots` })
-  const dueManual = await store.listExpiredManualPlans(nowIso(host.config.now()))
+  const dueManual = contractsOn ? await store.listExpiredManualPlans(nowIso(host.config.now())) : []
+  if (contractsOn) sweeps.push('due-manual-plans')
   if (dueManual.length) findings.push({ code: 'DUE_MANUAL_PLAN', detail: `${dueManual.length} manual plans` })
-  const dueVouchers = await host.store.listDueVoucherRedemptions(host.config.now().toISOString())
+  const dueVouchers = vouchersOn ? await host.store.listDueVoucherRedemptions(host.config.now().toISOString()) : []
+  if (vouchersOn) sweeps.push('due-vouchers')
   if (dueVouchers.length) findings.push({ code: 'DUE_VOUCHER_EXPIRY', detail: `${dueVouchers.length} voucher redemptions` })
-  const dueReservations = await host.store.listDueCreditReservations(host.config.now().toISOString())
+  const dueReservations = reservationsOn ? await host.store.listDueCreditReservations(host.config.now().toISOString()) : []
+  if (reservationsOn) sweeps.push('due-reservations')
   if (dueReservations.length) findings.push({ code: 'DUE_CREDIT_RESERVATION', detail: `${dueReservations.length} credit reservations` })
-  const dueDrips = await host.store.listDueCreditDrips(host.config.now().toISOString())
+  const dueDrips = dripsOn ? await host.store.listDueCreditDrips(host.config.now().toISOString()) : []
+  if (dripsOn) sweeps.push('due-drips')
   if (dueDrips.length) findings.push({ code: 'DUE_CREDIT_DRIP', detail: `${dueDrips.length} credit drips` })
   const tax = host.config.stripe.tax.mode === 'stripe_tax' ? await reconcileTax(host, input) : undefined
+  if (host.config.stripe.tax.mode === 'stripe_tax') sweeps.push('tax')
   if (tax) findings.push(...tax.findings)
-  const expiredReservations = input.dryRun ? 0 : (await host.credits.expireDueReservations()).expired
-  const issuedDrips = input.dryRun ? 0 : (await host.credits.processDueDrips()).issued
-  const expiredVouchers = input.dryRun ? 0 : (await host.vouchers.expireDue()).expired
-  const expiredLots = input.dryRun ? 0 : (await host.credits.expireDueLots()).expired
-  const expiredManualPlans = input.dryRun ? [] : (await host.accounts.expireDueManualPlans()).expired
+  const expiredReservations = !reservationsOn || input.dryRun ? 0 : (await host.credits.expireDueReservations()).expired
+  const issuedDrips = !dripsOn || input.dryRun ? 0 : (await host.credits.processDueDrips()).issued
+  const expiredVouchers = !vouchersOn || input.dryRun ? 0 : (await host.vouchers.expireDue()).expired
+  const expiredLots = !creditsOn || input.dryRun ? 0 : (await host.credits.expireDueLots()).expired
+  const expiredManualPlans = !contractsOn || input.dryRun ? [] : (await host.accounts.expireDueManualPlans()).expired
   return {
     dryRun: input.dryRun,
     findings,
@@ -137,6 +159,7 @@ export async function runReconcile(host: ModuleHost, input: { dryRun: boolean; e
     expiredVouchers,
     expiredReservations,
     issuedDrips,
+    sweeps,
     ...(tax ? { tax: { notice: TAX_EXCLUSIVE_NOTICE, enableOnExistingSubscriptions: Boolean(input.enableTaxOnExistingSubscriptions), enabledSubscriptionIds: tax.enabledSubscriptionIds } } : {}),
   }
 }

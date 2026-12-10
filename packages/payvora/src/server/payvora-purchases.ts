@@ -3,6 +3,7 @@ import { discountMinor, positive } from './modules/helpers.js'
 import { overageLine } from './modules/checkout.js'
 import { taxedCheckout, taxedSubscriptionFromCharge } from './modules/tax-charge.js'
 import { isPayvoraError, PayvoraError } from '../errors.js'
+import { hasFeature, requireFeature } from '../features/runtime.js'
 import { canonicalJson, createId, sha256 } from '../ids.js'
 import { taxTreatmentFor } from './modules/tax-record.js'
 import { PayvoraStore } from '../storage/store.js'
@@ -45,8 +46,10 @@ export async function deactivateCatalog(host: ModuleHost, kind: 'plan' | 'packag
     for (const price of await store.listPrices(plan.id)) {
       if (price.stripePriceId && stripe) await stripe.deactivatePrice(price.stripePriceId)
     }
-    for (const top of await store.listPlanTopUps(plan.id)) {
-      if (top.stripePriceId && stripe) await stripe.deactivatePrice(top.stripePriceId)
+    if (hasFeature(host, 'auto-top-up')) {
+      for (const top of await store.listPlanTopUps(plan.id)) {
+        if (top.stripePriceId && stripe) await stripe.deactivatePrice(top.stripePriceId)
+      }
     }
     await store.setPlanActive(plan.id, false)
     return
@@ -77,6 +80,7 @@ export async function createCatalogQuote(host: ModuleHost, input: { oneTimePrice
   if (!priced) throw new PayvoraError('CURRENCY_NOT_AVAILABLE', { currency: wanted })
   const total = priced.amountCents
   positive(total)
+  if ((priced.creditsGranted ?? offer.creditsGranted) > 0) requireFeature(host, 'credits')
   if (input.maxTotalMinor !== undefined && total > input.maxTotalMinor) throw new PayvoraError('BUDGET_EXCEEDED', { total, maxTotalMinor: input.maxTotalMinor })
   const id = createId('qt')
   const payload = input.input ?? {}
@@ -95,6 +99,7 @@ export async function fulfillCatalogOrder(host: ModuleHost, order: { id: string 
   const priced = (await store.listOneTimeAmounts(offer.id)).find((price) => price.currency === quote.currency)
   const credits = priced?.creditsGranted ?? offer.creditsGranted
   if (quote.accountId && credits > 0) {
+    requireFeature(host, 'credits')
     await host.credits.grant({ accountId: quote.accountId, amount: credits, reason: 'one_time_catalog', idempotencyKey: `catalog-grant:${order.id}`, kind: 'grant', metadata: { oneTimePriceId: offer.id } })
   }
   await host.noteOrderFulfillment(order.id, quote.accountId ?? null, 'fulfilled', { fulfillmentStatus: 'succeeded', orderStatus: 'fulfilled', result: { oneTimePriceId: offer.id, slug: offer.slug, name: offer.name } })
@@ -116,6 +121,9 @@ export async function noteOrderFulfillment(host: ModuleHost, orderId: string, ac
 export async function payPurchase(host: ModuleHost, input: { accountId?: string; kind: 'credit_package' | 'subscription'; targetId: string; billingInterval?: 'month' | 'year'; channel: 'checkout' | 'spt' | 'mpp'; currency?: string; successUrl?: string; cancelUrl?: string; promotionCode?: string; idempotencyKey: string; sharedPaymentToken?: string; paymentCredential?: string; challengeId?: string; userId?: string }): Promise<any> {
   if (!input.accountId) throw new PayvoraError('ACCOUNT_REQUIRED')
   if (input.kind !== 'credit_package' && input.kind !== 'subscription') throw new PayvoraError('PURCHASE_KIND_INVALID')
+  if (input.kind === 'credit_package') requireFeature(host, 'credits')
+  if (input.kind === 'subscription') requireFeature(host, 'subscriptions')
+  if (input.channel === 'spt' || input.channel === 'mpp') requireFeature(host, 'agent-payments')
   if (!host.channelEnabled(input.channel)) throw new PayvoraError('CHANNEL_UNAVAILABLE', { channel: input.channel })
   const accountId = input.accountId
   return host.withLock(`purchase:${accountId}`, async () => {
@@ -152,6 +160,7 @@ export async function priceAccountPurchase(host: ModuleHost, input: { accountId?
     if (!plan?.isActive) throw new PayvoraError('PLAN_NOT_FOUND')
     const interval = input.billingInterval === 'year' ? 'year' : 'month'
     const price = await host.requireSyncedPlanPrice(plan, interval, input.currency)
+    if (input.promotionCode) requireFeature(host, 'discounts')
     const discount = input.promotionCode ? await host.discounts.validate({ code: input.promotionCode, context: 'subscription', planId: plan.id, userId: input.userId, accountId: input.accountId, currency: price.currency }) : null
     const amount = price.promotionalAmountCents - discountMinor(price.promotionalAmountCents, discount)
     return { targetId: plan.id, stripePriceId: price.stripePriceId!, currency: price.currency, subtotal: price.promotionalAmountCents, amount, discount, discountId: discount?.id ?? '', interval, plan }
@@ -159,6 +168,7 @@ export async function priceAccountPurchase(host: ModuleHost, input: { accountId?
   const pack = (await store.getPackage(input.targetId)) ?? (await store.getPackageBySlug(input.targetId))
   if (!pack?.isActive) throw new PayvoraError('PACKAGE_NOT_FOUND')
   const price = await host.requireSyncedPackagePrice(pack, input.currency)
+  if (input.promotionCode) requireFeature(host, 'discounts')
   const discount = input.promotionCode ? await host.discounts.validate({ code: input.promotionCode, context: 'credit_package', userId: input.userId, accountId: input.accountId, currency: price.currency }) : null
   const amount = price.amountCents - discountMinor(price.amountCents, discount)
   return { targetId: pack.id, stripePriceId: price.stripePriceId!, currency: price.currency, subtotal: price.amountCents, amount, discount, discountId: discount?.id ?? '', interval: null as string | null, pack }
@@ -177,6 +187,13 @@ export async function checkoutPurchase(host: ModuleHost, purchase: any, priced: 
   } else {
     metadata.packageId = priced.targetId
   }
+  let overage: Awaited<ReturnType<typeof overageLine>> = {}
+  if (input.kind === 'subscription' && hasFeature(host, 'metered-overage')) {
+    const plan = await (await host.use()).getPlan(priced.targetId)
+    if (plan) {
+      overage = await overageLine(await host.use(), account, plan, input.billingInterval ?? 'month', priced.currency)
+    }
+  }
   const session = await taxedCheckout(host, {
     mode: input.kind === 'subscription' ? 'subscription' : 'payment',
     customerId,
@@ -186,7 +203,7 @@ export async function checkoutPurchase(host: ModuleHost, purchase: any, priced: 
     metadata,
     subscriptionMetadata: input.kind === 'subscription' ? { accountId: account.accountId, planId: priced.targetId, billingInterval: input.billingInterval ?? 'month' } : undefined,
     promotionCodeId: priced.discount?.stripePromotionCodeId ?? undefined,
-    ...(input.kind === 'subscription' ? await overageLine(await host.use(), account, (await (await host.use()).getPlan(priced.targetId))!, input.billingInterval ?? 'month', priced.currency) : {}),
+    ...overage,
     amountMinor: priced.amount,
     idempotencyKey: input.idempotencyKey,
   })

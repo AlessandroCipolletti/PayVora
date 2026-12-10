@@ -126,6 +126,7 @@ export const ERRORS = {
     message: 'Live Stripe mode requires PAYVORA_LIVE_AUTHORIZED=true.',
   },
   FEATURE_NOT_AVAILABLE: { httpStatus: 501, retryable: false, message: 'This feature is not available.' },
+  FEATURE_NOT_ENABLED: { httpStatus: 422, retryable: false, message: 'This feature is not enabled.' },
   CHALLENGE_NOT_FOUND: { httpStatus: 404, retryable: false, message: 'Payment challenge not found.' },
   CURRENCY_NOT_AVAILABLE: { httpStatus: 409, retryable: false, message: 'That currency is not priced on this offer.' },
   CURRENCY_MISMATCH: { httpStatus: 409, retryable: false, message: 'The discount currency does not match the charge.' },

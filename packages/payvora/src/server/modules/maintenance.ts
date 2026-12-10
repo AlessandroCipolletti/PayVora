@@ -1,3 +1,4 @@
+import { hasFeature } from '../../features/runtime.js'
 import type { ModuleHost } from './host.js'
 
 export interface PruneResult {
@@ -22,8 +23,8 @@ export function createMaintenance(host: ModuleHost) {
       const batch = retention.batchSize
       const webhookInbox = await store.pruneWebhookInbox(cutoff(now, retention.webhookInboxDays), batch, dryRun)
       const outbox = await store.prunePublishedOutbox(cutoff(now, retention.publishedOutboxDays), batch, dryRun)
-      const challenges = await store.pruneExpiredChallenges(cutoff(now, retention.expiredChallengesDays), batch, dryRun)
-      const reservations = await store.pruneSettledReservations(cutoff(now, retention.settledReservationsDays), batch, dryRun)
+      const challenges = hasFeature(host, 'agent-payments') ? await store.pruneExpiredChallenges(cutoff(now, retention.expiredChallengesDays), batch, dryRun) : 0
+      const reservations = hasFeature(host, 'credit-reservations') ? await store.pruneSettledReservations(cutoff(now, retention.settledReservationsDays), batch, dryRun) : 0
       const deleted = webhookInbox + outbox + challenges + reservations
       if (!dryRun && deleted > 0) {
         await store.audit({ actorType: 'system', action: 'operational_prune', payload: { webhookInbox, outbox, challenges, reservations } })

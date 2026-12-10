@@ -1,5 +1,24 @@
 import { isPayvoraError, PayvoraError } from '../errors.js'
+import type { FeatureId } from '../features/registry.js'
+import { requireFeature } from '../features/runtime.js'
 import type { Payvora } from '../server/payvora.js'
+
+const TOOL_FEATURES: Record<string, FeatureId | 'core'> = {
+  list_plans: 'catalog',
+  list_credit_packages: 'catalog',
+  list_one_time_prices: 'catalog',
+  get_credit_balance: 'credits',
+  debit_credits: 'credits',
+  list_services: 'guest-orders',
+  describe_service: 'guest-orders',
+  get_payment_options: 'core',
+  create_quote: 'guest-orders',
+  create_order: 'guest-orders',
+  get_order_status: 'guest-orders',
+  pay_order: 'guest-orders',
+  get_result: 'guest-orders',
+  request_refund: 'guest-orders',
+}
 
 const TOOLS = [
   { name: 'list_plans', description: 'List public subscription plans and their currencies. Read-only.', inputSchema: { type: 'object', additionalProperties: false } },
@@ -18,15 +37,24 @@ const TOOLS = [
   { name: 'request_refund', description: 'Request a refund for a paid order.', inputSchema: { type: 'object', required: ['orderId', 'accessToken'], properties: { orderId: { type: 'string' }, accessToken: { type: 'string' }, reason: { type: 'string' } } } },
 ]
 
+function enabledTools(payvora: Payvora) {
+  return TOOLS.filter((tool) => {
+    const owner = TOOL_FEATURES[tool.name] ?? 'core'
+    return owner === 'core' || payvora.config.features.includes(owner)
+  })
+}
+
 export function createMcpServer(payvora: Payvora) {
   return {
-    tools: TOOLS,
+    get tools() {
+      return enabledTools(payvora)
+    },
     async handle(message: { id?: unknown; method?: string; params?: any }) {
       try {
         if (message.method === 'initialize') {
           return { jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'payvora', version: '0.1.0' } } }
         }
-        if (message.method === 'tools/list') return { jsonrpc: '2.0', id: message.id, result: { tools: TOOLS } }
+        if (message.method === 'tools/list') return { jsonrpc: '2.0', id: message.id, result: { tools: enabledTools(payvora) } }
         if (message.method === 'tools/call') {
           const name = message.params?.name as string
           const args = message.params?.arguments ?? {}
@@ -68,6 +96,10 @@ function publicOrder(order: { id: string; paymentStatus: string; fulfillmentStat
 }
 
 async function callTool(payvora: Payvora, name: string, args: any) {
+  const owner = TOOL_FEATURES[name]
+  if (owner && owner !== 'core') {
+    requireFeature(payvora, owner)
+  }
   switch (name) {
     case 'list_plans':
       return payvora.catalog.listPublicPlans()

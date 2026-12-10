@@ -1,4 +1,5 @@
 import { PayvoraError } from '../../errors.js'
+import { hasFeature, requireFeature } from '../../features/runtime.js'
 import { nowIso } from '../../ids.js'
 import type { AccountRow, PayvoraStore, PriceRow } from '../../storage/store.js'
 import type { StripeSubscription } from '../../stripe/types.js'
@@ -70,7 +71,7 @@ export function createSubscriptions(host: ModuleHost) {
         await stripe.releaseSubscriptionSchedule(account.stripeScheduleId)
         await store.updateAccount(account.accountId, { pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
       }
-      const terms = await host.catalogs.termsFor(account, plan.id, input.billingInterval, currency)
+      const terms = hasFeature(host, 'catalog-versions') ? await host.catalogs.termsFor(account, plan.id, input.billingInterval, currency) : null
       const stripePriceId = terms?.stripePriceId ?? (await syncedPrice(store, plan.id, input.billingInterval, currency)).stripePriceId
       if (!stripePriceId) throw new PayvoraError('PRICE_NOT_FOUND')
       const mode = input.prorationMode ?? 'none'
@@ -82,7 +83,7 @@ export function createSubscriptions(host: ModuleHost) {
         if (credit > 0) couponId = (await stripe.createCoupon({ amountOffCents: credit, currency, duration: 'once' })).id
       }
       let updated
-      const overage = await overageLine(store, account, plan, input.billingInterval, currency)
+      const overage = hasFeature(host, 'metered-overage') ? await overageLine(store, account, plan, input.billingInterval, currency) : {}
       try {
         updated = await stripe.updateSubscription({
           subscriptionId: account.stripeSubscriptionId,
@@ -104,7 +105,7 @@ export function createSubscriptions(host: ModuleHost) {
         await store.insertUpgradeAttempt({ accountId: account.accountId, fromPlanId: account.planId, toPlanId: plan.id, toInterval: input.billingInterval, stripeInvoiceId: updated.requiresAction.invoiceId || null, failureCode: 'authentication_required' })
         return { kind: 'requires_action' as const, ...updated.requiresAction }
       }
-      await store.cancelAccountCreditDrips(account.accountId)
+      if (hasFeature(host, 'credit-drips')) await store.cancelAccountCreditDrips(account.accountId)
       await resetUnbilledMeter(host, account, `meter-reset:${account.stripeSubscriptionId}:${account.meteredOverageCredits}`)
       if (updated.invoiceEvent) await host.webhooks.handleEvent(updated.invoiceEvent)
       return { kind: 'applied' as const, account: await host.billingView(account.accountId) }
@@ -235,7 +236,7 @@ export function createSubscriptions(host: ModuleHost) {
         billingCycleAnchor: 'now',
         prorationBehavior: 'none',
         paymentBehavior: 'error_if_incomplete',
-        metadata: { accountId: account.accountId, planId: account.planId ?? '', billingInterval: account.billingInterval ?? 'month', payvora_resume: 'pending', ...(await host.catalogs.metadataFor(account)) },
+        metadata: { accountId: account.accountId, planId: account.planId ?? '', billingInterval: account.billingInterval ?? 'month', payvora_resume: 'pending', ...(hasFeature(host, 'catalog-versions') ? await host.catalogs.metadataFor(account) : {}) },
         creditGrant: 'full',
       })
       if (updated.requiresAction) return { kind: 'requires_action' as const, ...updated.requiresAction }
@@ -251,11 +252,11 @@ export function createSubscriptions(host: ModuleHost) {
         billingCycleAnchor: 'now',
         prorationBehavior: 'none',
         paymentBehavior: 'error_if_incomplete',
-        metadata: { accountId: account.accountId, planId: account.planId, billingInterval: account.billingInterval ?? 'month', payvora_early_renewal: '1', ...(await host.catalogs.metadataFor(account)) },
+        metadata: { accountId: account.accountId, planId: account.planId, billingInterval: account.billingInterval ?? 'month', payvora_early_renewal: '1', ...(hasFeature(host, 'catalog-versions') ? await host.catalogs.metadataFor(account) : {}) },
         creditGrant: 'full',
       })
       if (updated.requiresAction) return { kind: 'requires_action' as const, ...updated.requiresAction }
-      await store.cancelAccountCreditDrips(account.accountId)
+      if (hasFeature(host, 'credit-drips')) await store.cancelAccountCreditDrips(account.accountId)
       if (updated.invoiceEvent) await host.webhooks.handleEvent(updated.invoiceEvent)
       return { kind: 'renewed' as const, account: await host.billingView(account.accountId) }
     },
@@ -263,25 +264,29 @@ export function createSubscriptions(host: ModuleHost) {
       if (!Number.isSafeInteger(input.quantity) || input.quantity < 1) throw new PayvoraError('INVALID_INPUT', { field: 'quantity' })
       const store = await host.use()
       const account = await liveAccount(store, input.accountId)
+      const plan = account.planId ? await store.getPlan(account.planId) : null
+      if ((input.quantity > 1 || plan?.creditsScaleWithSeats) && (plan?.creditsPerPeriod ?? 0) > 0) requireFeature(host, 'credits')
       const behavior = prorationRequest(input.prorationMode ?? 'none').prorationBehavior
       await host.requireStripe().updateSubscription({ subscriptionId: account.stripeSubscriptionId!, quantity: input.quantity, prorationBehavior: behavior, creditGrant: 'none' })
       const previous = account.seatQuantity
-      const plan = account.planId ? await store.getPlan(account.planId) : null
       await host.withEvents(() => store.transaction(async () => {
         await store.updateAccount(account.accountId, { seatQuantity: input.quantity })
         if (plan?.creditsScaleWithSeats) {
-          const perPeriod = await host.catalogs.perPeriodCredits(account.catalogEntryId ?? undefined, plan)
-          if (input.quantity > previous) {
-            const entry = account.catalogEntryId ? await store.getCatalogEntry(account.catalogEntryId) : null
+          const perPeriod = hasFeature(host, 'catalog-versions') ? await host.catalogs.perPeriodCredits(account.catalogEntryId ?? undefined, plan) : plan.creditsPerPeriod
+          if (hasFeature(host, 'credits') && input.quantity > previous) {
+            const entry = hasFeature(host, 'catalog-versions') && account.catalogEntryId ? await store.getCatalogEntry(account.catalogEntryId) : null
             const mode = entry && entry.planId === plan.id ? entry.annualCreditReleaseMode : plan.annualCreditReleaseMode
-            const unit = account.billingInterval === 'year' && mode !== 'monthly_drip' ? perPeriod * 12 : perPeriod
+            const yearly = account.billingInterval === 'year' && mode !== 'monthly_drip'
+            const unit = yearly ? perPeriod * 12 : perPeriod
             const delta = (input.quantity - previous) * unit
             if (delta > 0) {
               await host.credits.grant({ accountId: account.accountId, amount: delta, reason: 'seat_increase', idempotencyKey: `seats:${account.accountId}:${previous}:${input.quantity}:${host.config.now().toISOString()}`, kind: 'grant', metadata: { bucket: 'plan' } })
             }
           }
-          const drip = await store.getActiveCreditDrip(account.accountId)
-          if (drip) await store.updateCreditDrip(drip.id, { creditsPerDrip: perPeriod * input.quantity })
+          if (hasFeature(host, 'credit-drips')) {
+            const drip = await store.getActiveCreditDrip(account.accountId)
+            if (drip) await store.updateCreditDrip(drip.id, { creditsPerDrip: perPeriod * input.quantity })
+          }
         }
         await store.audit({ accountId: account.accountId, action: 'seats_updated', payload: { quantity: input.quantity, previous } })
         await host.recordEvent({ type: 'subscription.seats_updated', accountId: account.accountId, correlationId: account.stripeSubscriptionId!, data: { quantity: input.quantity, previousQuantity: previous } })
@@ -340,6 +345,7 @@ export function createSubscriptions(host: ModuleHost) {
       return { addonId: addon.id, detached: true }
     },
     grantSaveOffer: async (input: { accountId: string; credits: number; cooldownDays: number; idempotencyKey: string }) => {
+      requireFeature(host, 'credits')
       if (!Number.isFinite(input.cooldownDays) || input.cooldownDays < 0) throw new PayvoraError('INVALID_INPUT', { field: 'cooldownDays' })
       if (!input.idempotencyKey?.trim()) throw new PayvoraError('INVALID_INPUT', { field: 'idempotencyKey' })
       const store = await host.use()
@@ -368,14 +374,14 @@ export function createSubscriptions(host: ModuleHost) {
       const applied: string[] = []
       for (const account of due) {
         if (!account.pendingDowngradePlanId || !account.stripeSubscriptionId) continue
-        await host.credits.rollPlanLots(account.accountId)
+        if (hasFeature(host, 'credits')) await host.credits.rollPlanLots(account.accountId)
         const plan = await store.getPlan(account.pendingDowngradePlanId)
         if (!plan) continue
         const interval = account.pendingDowngradeInterval === 'year' ? 'year' : 'month'
         const subscription = await host.requireStripe().retrieveSubscription(account.stripeSubscriptionId)
         const currency = await resolveCurrency(store, plan.currency, undefined, subscription)
         const price = (await store.listPrices(plan.id)).find((item) => item.interval === interval && item.currency === currency && item.stripePriceId)
-        const terms = await host.catalogs.termsFor(account, plan.id, interval, currency)
+        const terms = hasFeature(host, 'catalog-versions') ? await host.catalogs.termsFor(account, plan.id, interval, currency) : null
         const stripePriceId = terms?.stripePriceId ?? price?.stripePriceId
         if (stripePriceId) {
           await host.requireStripe().updateSubscription({
@@ -394,7 +400,7 @@ export function createSubscriptions(host: ModuleHost) {
           }
         }
         await host.withEvents(() => store.transaction(async () => {
-          await store.cancelAccountCreditDrips(account.accountId)
+          if (hasFeature(host, 'credit-drips')) await store.cancelAccountCreditDrips(account.accountId)
           await store.updateAccount(account.accountId, { planId: plan.id, billingInterval: interval, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
           await store.audit({ accountId: account.accountId, action: 'downgrade_applied', payload: { planId: plan.id } })
           await host.recordEvent({
@@ -418,12 +424,12 @@ export async function syncSubscriptionItems(host: ModuleHost, accountId: string,
   const activeAddonIds = new Set<string>()
   let addonCredits = 0
   for (const item of subscription.items?.data ?? []) {
-    const addon = item.price?.id ? await store.findAddonByStripePriceId(item.price.id) : null
+    const addon = hasFeature(host, 'addons') && item.price?.id ? await store.findAddonByStripePriceId(item.price.id) : null
     if (addon) {
       const quantity = Math.max(1, item.quantity ?? 1)
       await store.upsertAccountAddon({ accountId, addonId: addon.id, stripeSubscriptionItemId: item.id ?? null, quantity, status: 'active' })
       activeAddonIds.add(addon.id)
-      addonCredits += addon.creditsPerPeriod * quantity
+      if (hasFeature(host, 'credits')) addonCredits += addon.creditsPerPeriod * quantity
       continue
     }
     if (!baseSeen) {
@@ -433,15 +439,15 @@ export async function syncSubscriptionItems(host: ModuleHost, accountId: string,
   }
   await store.updateAccount(accountId, { seatQuantity })
   const account = await store.getAccount(accountId)
-  if (account?.planId) {
+  if (hasFeature(host, 'credit-drips') && account?.planId) {
     const plan = await store.getPlan(account.planId)
     const drip = plan?.creditsScaleWithSeats ? await store.getActiveCreditDrip(accountId) : null
     if (plan && drip) {
-      const perPeriod = await host.catalogs.perPeriodCredits(account.catalogEntryId ?? undefined, plan)
+      const perPeriod = hasFeature(host, 'catalog-versions') ? await host.catalogs.perPeriodCredits(account.catalogEntryId ?? undefined, plan) : plan.creditsPerPeriod
       await store.updateCreditDrip(drip.id, { creditsPerDrip: perPeriod * seatQuantity })
     }
   }
-  for (const current of await store.listAccountAddons(accountId, 'active')) {
+  if (hasFeature(host, 'addons')) for (const current of await store.listAccountAddons(accountId, 'active')) {
     if (!activeAddonIds.has(current.addonId)) {
       await store.upsertAccountAddon({ accountId, addonId: current.addonId, stripeSubscriptionItemId: current.stripeSubscriptionItemId, quantity: current.quantity, status: 'removed' })
     }

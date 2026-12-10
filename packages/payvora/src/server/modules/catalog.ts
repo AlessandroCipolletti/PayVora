@@ -1,5 +1,6 @@
 import { effectiveTaxBehavior, effectiveTaxCode, type TaxBehavior } from '../../config.js'
 import { PayvoraError } from '../../errors.js'
+import { hasFeature, requireFeature } from '../../features/runtime.js'
 import type { PlanRow } from '../../storage/store.js'
 import type { StripePort } from '../../stripe/types.js'
 import { nonNegative, positive, publicPlan } from './helpers.js'
@@ -87,6 +88,7 @@ export function createCatalog(host: ModuleHost) {
         }
         requireCatalogFeature(host, 'auto-top-up', field)
       }
+      if (input.creditsPerPeriod > 0) requireFeature(host, 'credits')
       return store.upsertPlan({
         slug: input.slug,
         name: input.name,
@@ -154,6 +156,7 @@ export function createCatalog(host: ModuleHost) {
         }))
         if (createdId !== price.stripePriceId) await store.markPriceSynced(price.id, createdId, price.promotionalAmountCents)
       }
+      if (hasFeature(host, 'auto-top-up')) {
       const topUps = await store.listPlanTopUps(plan.id)
       for (const topUp of topUps) {
         if (!topUp.active) continue
@@ -168,7 +171,8 @@ export function createCatalog(host: ModuleHost) {
         if (createdId !== topUp.stripePriceId) await store.markPlanTopUpSynced(topUp.id, createdId, topUp.amountCents)
         if (topUp.currency === plan.currency) await store.markPlanStripe(plan.id, { stripeTopUpPriceId: createdId, topUpSyncedAmountCents: topUp.amountCents })
       }
-      if (plan.overageMode === 'metered') {
+      }
+      if (plan.overageMode === 'metered' && hasFeature(host, 'metered-overage')) {
         const eventName = plan.stripeMeterEventName ?? `payvora_${plan.slug}_overage`
         const meter = await stripe.ensureMeter({ displayName: `${plan.name} overage`, eventName, existingId: plan.stripeMeterId })
         await store.markPlanMeter(plan.id, meter.id, eventName)
@@ -193,6 +197,7 @@ export function createCatalog(host: ModuleHost) {
     upsertCreditPackage: async (input: { slug: string; name: string; creditsAmount: number; amountCents: number; currency?: string; displayOrder?: number; isActive?: boolean; taxCode?: string | null; taxBehavior?: string | null }) => {
       const store = await host.use()
       positive(input.creditsAmount)
+      requireFeature(host, 'credits')
       positive(input.amountCents)
       return store.upsertPackage({
         slug: input.slug,
@@ -246,6 +251,7 @@ export function createCatalog(host: ModuleHost) {
       const store = await host.use()
       positive(input.amountCents)
       nonNegative(input.creditsGranted ?? 0)
+      if ((input.creditsGranted ?? 0) > 0) requireFeature(host, 'credits')
       return store.upsertOneTime({
         slug: input.slug,
         name: input.name,
@@ -348,6 +354,7 @@ export function createCatalog(host: ModuleHost) {
       if (!offer) throw new PayvoraError('PRICE_NOT_FOUND')
       positive(input.amountCents)
       nonNegative(input.creditsGranted ?? offer.creditsGranted)
+      if ((input.creditsGranted ?? offer.creditsGranted) > 0) requireFeature(host, 'credits')
       return store.upsertOneTimeAmount(offer.id, input.currency.toLowerCase(), input.amountCents, input.creditsGranted ?? offer.creditsGranted, acceptedBehavior(input.taxBehavior))
     },
     upsertAddon: async (input: { slug: string; name: string; description?: string | null; creditsPerPeriod?: number; currency?: string; amountCents: number; interval: 'month' | 'year'; intervalCount?: number; visibility?: 'public' | 'private'; isActive?: boolean; taxCode?: string | null; taxBehavior?: string | null }) => {
@@ -356,6 +363,7 @@ export function createCatalog(host: ModuleHost) {
       if (input.interval !== 'month' && input.interval !== 'year') throw new PayvoraError('INVALID_INPUT', { field: 'interval' })
       nonNegative(input.amountCents)
       nonNegative(input.creditsPerPeriod ?? 0)
+      if ((input.creditsPerPeriod ?? 0) > 0) requireFeature(host, 'credits')
       const intervalCount = input.intervalCount ?? 1
       if (!Number.isSafeInteger(intervalCount) || intervalCount < 1) throw new PayvoraError('INVALID_INPUT', { field: 'intervalCount' })
       return store.upsertAddon({
@@ -409,8 +417,10 @@ export function createCatalog(host: ModuleHost) {
         if (offer.isActive) oneTime.push((await host.catalog.syncOneTimePrice(offer.id))?.id)
       }
       const addons = []
-      for (const addon of await store.listAddons()) {
-        if (addon.isActive) addons.push((await host.catalog.syncAddon(addon.id))?.id)
+      if (hasFeature(host, 'addons')) {
+        for (const addon of await store.listAddons()) {
+          if (addon.isActive) addons.push((await host.catalog.syncAddon(addon.id))?.id)
+        }
       }
       return { plans, packages, oneTime, addons }
     },

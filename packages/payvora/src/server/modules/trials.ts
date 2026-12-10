@@ -1,4 +1,5 @@
 import { isPayvoraError, PayvoraError } from '../../errors.js'
+import { hasFeature, requireFeature } from '../../features/runtime.js'
 import type { TrialRow } from '../../storage/store.js'
 import type { StripeSubscription } from '../../stripe/types.js'
 import { releaseSubscriptionCredits } from './credits.js'
@@ -74,8 +75,13 @@ async function startTrial(host: ModuleHost, input: { accountId: string; setupInt
   if (!trial || trial.accountId !== input.accountId || trial.status !== 'pending_card') {
     throw new PayvoraError('INVALID_INPUT', { field: 'setupIntentId' })
   }
-  if (!Number.isSafeInteger(input.trialCredits) || input.trialCredits <= 0) {
+  if (!Number.isSafeInteger(input.trialCredits) || input.trialCredits < 0) {
     throw new PayvoraError('INVALID_AMOUNT', { amount: input.trialCredits })
+  }
+  if (hasFeature(host, 'credits')) {
+    if (input.trialCredits <= 0) throw new PayvoraError('INVALID_AMOUNT', { amount: input.trialCredits })
+  } else if (input.trialCredits > 0) {
+    requireFeature(host, 'credits')
   }
   if (!Number.isSafeInteger(input.durationHours) || input.durationHours <= 0 || input.durationHours > 24 * 90) {
     throw new PayvoraError('INVALID_INPUT', { field: 'durationHours' })
@@ -133,7 +139,9 @@ async function startTrial(host: ModuleHost, input: { accountId: string; setupInt
       autoChargeDiscountCode: input.autoChargeDiscountCode ?? null,
     })
     await store.updateAccount(account.accountId, { status: 'trialing', planId: null, billingInterval: input.targetInterval })
-    await host.credits.grant({ accountId: account.accountId, amount: input.trialCredits, reason: 'trial', idempotencyKey: `trial:${trial.id}`, kind: 'grant', metadata: { bucket: 'trial', expiresAt: endsAt } })
+    if (input.trialCredits > 0) {
+      await host.credits.grant({ accountId: account.accountId, amount: input.trialCredits, reason: 'trial', idempotencyKey: `trial:${trial.id}`, kind: 'grant', metadata: { bucket: 'trial', expiresAt: endsAt } })
+    }
     await host.recordEvent({ type: 'trial.started', accountId: account.accountId, correlationId: trial.id, data: { planId: plan.id, endsAt } })
   }))
   return store.getTrial(trial.id)

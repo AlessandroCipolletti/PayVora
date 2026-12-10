@@ -2,6 +2,7 @@ import { effectiveTaxBehavior, effectiveTaxCode } from '../config.js'
 import type { ModuleHost } from './modules/host.js'
 import { applyChargeRefund, applyDispute } from './modules/money.js'
 import { isPayvoraError, PayvoraError } from '../errors.js'
+import { hasFeature } from '../features/runtime.js'
 import { createId, sha256, safeEqual } from '../ids.js'
 import { checkoutTax, machineChargeTax, storedTax, taxEventData } from './modules/tax-record.js'
 import { PayvoraStore } from '../storage/store.js'
@@ -320,9 +321,9 @@ export async function onPaymentIntent(host: ModuleHost, event: StripeEvent): Pro
   const paymentIntentId = typeof object?.id === 'string' ? object.id : ''
   if (!paymentIntentId) return
   const store = await host.use()
-  const attempt = await store.findAttemptByPaymentIntent(paymentIntentId)
+  const attempt = hasFeature(host, 'guest-orders') ? await store.findAttemptByPaymentIntent(paymentIntentId) : null
   if (!attempt) {
-    const purchase = await store.findPurchaseByPaymentIntent(paymentIntentId)
+    const purchase = hasFeature(host, 'account-purchases') ? await store.findPurchaseByPaymentIntent(paymentIntentId) : null
     if (purchase && purchase.channel !== 'checkout') await host.settlePurchaseIntent(purchase, event)
     else await store.audit({ accountId: null, action: 'uncorrelated_payment_intent', payload: { eventId: event.id, paymentIntentId, type: event.type } })
     return
@@ -371,5 +372,6 @@ export async function billingView(host: ModuleHost, accountId: string) {
   const pending = account.pendingDowngradePlanId ? await store.getPlan(account.pendingDowngradePlanId) : null
   const payments = await store.listPayments({ accountId, limit: 8 })
   const latest = payments.items.find((item) => item.type !== 'refund')
-  return { ...account, pendingDowngradePlanName: pending?.name ?? null, credits: await host.credits.getBalance(accountId), tax: { subtotalMinor: latest?.subtotalMinor ?? null, discountMinor: latest?.discountMinor ?? null, taxMinor: latest?.taxMinor ?? null, totalMinor: latest?.totalMinor ?? null, taxBehavior: latest?.taxBehavior ?? null, taxStatus: latest?.taxStatus ?? 'unknown' } }
+  const credits = hasFeature(host, 'credits') ? await host.credits.getBalance(accountId) : { total: 0, available: 0, reserved: 0, debt: account.creditDebt, netAvailable: 0 - account.creditDebt, frozen: 0, byBucket: { rollover: 0, plan: 0, promo: 0, topup: 0, trial: 0 }, lots: [] }
+  return { ...account, pendingDowngradePlanName: pending?.name ?? null, credits, tax: { subtotalMinor: latest?.subtotalMinor ?? null, discountMinor: latest?.discountMinor ?? null, taxMinor: latest?.taxMinor ?? null, totalMinor: latest?.totalMinor ?? null, taxBehavior: latest?.taxBehavior ?? null, taxStatus: latest?.taxStatus ?? 'unknown' } }
 }

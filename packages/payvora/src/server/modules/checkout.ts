@@ -1,4 +1,5 @@
 import { PayvoraError } from '../../errors.js'
+import { hasFeature, requireFeature } from '../../features/runtime.js'
 import { createId } from '../../ids.js'
 import type { AccountRow, PayvoraStore, PlanRow } from '../../storage/store.js'
 import type { ModuleHost } from './host.js'
@@ -13,7 +14,12 @@ export function createCheckout(host: ModuleHost) {
       if (!plan || !plan.isActive) throw new PayvoraError('PLAN_NOT_FOUND')
       const account = await store.ensureAccount(input.accountId, input.userId)
       if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
-      const terms = await host.catalogs.termsFor(account, plan.id, input.billingInterval, input.currency, input.cohortCatalogId)
+      if (input.promotionCode || input.allowPromotionCodes) requireFeature(host, 'discounts')
+      if ((input.addons?.length ?? 0) > 0) requireFeature(host, 'addons')
+      if ((input.quantity ?? 1) > 1) requireFeature(host, 'seats')
+      if (plan.creditsPerPeriod > 0) requireFeature(host, 'credits')
+      if (plan.creditsScaleWithSeats && plan.creditsPerPeriod > 0 && (input.quantity ?? 1) > 1) requireFeature(host, 'credits')
+      const terms = hasFeature(host, 'catalog-versions') ? await host.catalogs.termsFor(account, plan.id, input.billingInterval, input.currency, input.cohortCatalogId) : null
       const price = terms ?? await host.requireSyncedPlanPrice(plan, input.billingInterval, input.currency)
       const discount = input.promotionCode ? await host.discounts.validate({ code: input.promotionCode, context: 'subscription', planId: plan.id, userId: input.userId, accountId: account.accountId, currency: price.currency }) : null
       if (account.stripeSubscriptionId && (account.status === 'active' || account.status === 'trialing')) {
@@ -39,7 +45,7 @@ export function createCheckout(host: ModuleHost) {
       }
       const customerId = await host.ensureCustomer(account)
       const stripe = host.requireStripe()
-      const overage = await overageLine(store, account, plan, input.billingInterval, price.currency)
+      const overage = hasFeature(host, 'metered-overage') ? await overageLine(store, account, plan, input.billingInterval, price.currency) : {}
       const openSessions = await stripe.listOpenCheckoutSessions(customerId)
       for (const open of openSessions) {
         if (open.mode !== 'subscription') continue
@@ -72,6 +78,8 @@ export function createCheckout(host: ModuleHost) {
       return { id: session.id, url: session.url }
     },
     createCreditPackage: async (input: { accountId: string; packageId: string; successUrl: string; cancelUrl: string; promotionCode?: string; allowPromotionCodes?: boolean; idempotencyKey?: string; currency?: string }) => {
+      requireFeature(host, 'credits')
+      if (input.promotionCode || input.allowPromotionCodes) requireFeature(host, 'discounts')
       const store = await host.use()
       const account = await host.requirePackEligible(input.accountId)
       if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
@@ -98,6 +106,8 @@ export function createCheckout(host: ModuleHost) {
       const store = await host.use()
       const offer = (await store.getOneTime(input.priceId)) ?? (await store.getOneTimeBySlug(input.priceId))
       if (!offer?.isActive) throw new PayvoraError('PRICE_NOT_FOUND')
+      if (offer.creditsGranted > 0) requireFeature(host, 'credits')
+      if (input.promotionCode || input.allowPromotionCodes) requireFeature(host, 'discounts')
       const priced = await host.requireSyncedOneTimePrice(offer, input.currency)
       const account = await store.ensureAccount(input.accountId, input.userId)
       if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')

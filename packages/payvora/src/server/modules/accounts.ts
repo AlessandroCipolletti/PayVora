@@ -1,4 +1,5 @@
 import { PayvoraError } from '../../errors.js'
+import { hasFeature } from '../../features/runtime.js'
 import type { ModuleHost } from './host.js'
 import { overageLine } from './checkout.js'
 import { closePlanCredits } from './credits.js'
@@ -77,7 +78,7 @@ export function createAccounts(host: ModuleHost) {
       const due = await store.listExpiredManualPlans(host.config.now().toISOString())
       const expired: string[] = []
       for (const account of due) {
-        await closePlanCredits(host, account.accountId, `manual-expire:${account.accountId}:${account.manualPlanExpiresAt}`)
+        if (hasFeature(host, 'credits')) await closePlanCredits(host, account.accountId, `manual-expire:${account.accountId}:${account.manualPlanExpiresAt}`)
         await store.updateAccount(account.accountId, {
           manualPlanLabel: null,
           manualPlanExpiresAt: null,
@@ -118,7 +119,7 @@ async function spendingUsage(host: ModuleHost, accountId: string) {
   const period = account.spendingLimitPeriod === 'day' || account.spendingLimitPeriod === 'week' || account.spendingLimitPeriod === 'month' ? account.spendingLimitPeriod : null
   const start = period ? spendingWindowStart(host.config.now(), period) : null
   const debits = start ? await store.sumDebitsSince(account.accountId, start) : 0
-  const held = await store.sumHeldReservations(account.accountId)
+  const held = hasFeature(host, 'credit-reservations') ? await store.sumHeldReservations(account.accountId) : 0
   const used = debits + held
   const limit = account.spendingLimitCredits
   return { credits: limit, period, used, remaining: limit == null ? null : Math.max(0, limit - used) }

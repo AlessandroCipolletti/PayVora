@@ -6,6 +6,7 @@ import { applyClawback, releaseSubscriptionCredits, resetUnbilledMeter } from '.
 import { clawbackMode, rememberedSourceIds } from './modules/money.js'
 import { syncSubscriptionItems } from './modules/subscriptions.js'
 import { PayvoraError } from '../errors.js'
+import { hasFeature, requireFeature } from '../features/runtime.js'
 import { type AccountRow } from '../storage/store.js'
 import type { StripeSubscription } from '../stripe/types.js'
 import { subscriptionPeriodEndUnix } from './modules/period.js'
@@ -207,6 +208,10 @@ export function reportingOf(host: ModuleHost, currency: string, amountCents: num
 
 export async function requirePackEligible(host: ModuleHost, accountId: string): Promise<AccountRow> {
   const account = await (await host.use()).getAccount(accountId)
+  if (!hasFeature(host, 'subscriptions')) {
+    if (!account || account.blockedAt) throw new PayvoraError('CREDIT_PACK_PURCHASE_NOT_ALLOWED')
+    return account
+  }
   if (!account || account.status !== 'active' || account.cancelAtPeriodEnd || !account.stripeSubscriptionId) {
     throw new PayvoraError('CREDIT_PACK_PURCHASE_NOT_ALLOWED')
   }
@@ -242,12 +247,12 @@ export async function syncCustomer(host: ModuleHost, input: { accountId: string;
 
 export async function onCheckoutCompleted(host: ModuleHost, session: Record<string, any>): Promise<void> {
   const kind = session.metadata?.kind
-  if (kind === 'subscription') await host.activateSubscription(session)
-  if (kind === 'custom_contract') await host.activateCustomCheckout(session)
-  if (kind === 'credit_package') await host.grantPackage(session)
-  if (kind === 'one_time') await host.grantOneTime(session)
-  if (kind === 'order') await host.markOrderPaid(session)
-  if (session.metadata?.purchaseId) {
+  if (kind === 'subscription' && hasFeature(host, 'subscriptions')) await host.activateSubscription(session)
+  if (kind === 'custom_contract' && hasFeature(host, 'custom-contracts')) await host.activateCustomCheckout(session)
+  if (kind === 'credit_package' && hasFeature(host, 'credits')) await host.grantPackage(session)
+  if (kind === 'one_time' && hasFeature(host, 'catalog')) await host.grantOneTime(session)
+  if (kind === 'order' && hasFeature(host, 'guest-orders')) await host.markOrderPaid(session)
+  if (session.metadata?.purchaseId && hasFeature(host, 'account-purchases')) {
     const paidTax = checkoutTax(session, host.config.stripe.tax, null, Boolean(session.metadata.untaxedCode))
     await (await host.use()).updatePurchase(session.metadata.purchaseId, { state: 'paid', paymentIntentId: session.payment_intent ?? null, checkoutSessionId: session.id, subtotalMinor: paidTax.subtotalMinor, discountMinor: paidTax.discountMinor, taxMinor: paidTax.taxMinor, totalMinor: paidTax.totalMinor, taxBehavior: paidTax.taxBehavior, taxStatus: paidTax.taxStatus })
   }
@@ -324,6 +329,7 @@ export async function cancelReplacedSubscription(host: ModuleHost, previousSubsc
 }
 
 export async function grantPackage(host: ModuleHost, session: Record<string, any>): Promise<void> {
+  requireFeature(host, 'credits')
   const store = await host.use()
   const account = await store.getAccount(session.metadata.accountId)
   const pack = await store.getPackage(session.metadata.packageId)
@@ -349,6 +355,7 @@ export async function grantOneTime(host: ModuleHost, session: Record<string, any
   const priced = (await store.listOneTimeAmounts(price.id)).find((row) => row.currency === wanted)
   const credits = priced?.creditsGranted ?? price.creditsGranted
   if (credits > 0 && session.metadata.accountId) {
+    requireFeature(host, 'credits')
     await host.credits.grant({ accountId: session.metadata.accountId, amount: credits, reason: 'one_time_price', idempotencyKey: `once:${session.id}`, kind: 'grant' })
   }
   const oneTimeTax = checkoutTax(session, host.config.stripe.tax, price.taxBehavior, Boolean(session.metadata.untaxedCode))
@@ -357,7 +364,7 @@ export async function grantOneTime(host: ModuleHost, session: Record<string, any
 }
 
 export async function recordRedemption(host: ModuleHost, session: Record<string, any>, context: string): Promise<void> {
-  if (!session.metadata?.discountCodeId) return
+  if (!hasFeature(host, 'discounts') || !session.metadata?.discountCodeId) return
   const store = await host.use()
   if (await store.redemptionBySession(session.id)) return
   try {
@@ -402,9 +409,9 @@ export async function activateCustomCheckout(host: ModuleHost, session: Record<s
       ...CONTRACT_ACCOUNT_RESET,
     })
     if (session.metadata.payvora_contract_id) await store.updateCustomContract(session.metadata.payvora_contract_id, { status: 'active', stripeSubscriptionId: session.subscription })
-    if (!(await store.getLedger(`checkout:${session.id}`))) {
-      await store.cancelAccountCreditDrips(accountId)
-      if (credits > 0) await host.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
+    if (hasFeature(host, 'credits') && !(await store.getLedger(`checkout:${session.id}`))) {
+      if (hasFeature(host, 'credit-drips')) await store.cancelAccountCreditDrips(accountId)
+      if (credits > 0 && hasFeature(host, 'credits')) await host.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `checkout:${session.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
     }
     await store.insertPayment({ accountId, type: 'initial', amountCents: contractTax.totalMinor ?? Number(session.amount_total ?? 0), currency: session.currency ?? 'usd', providerObjectId: session.subscription ?? session.payment_intent, planId: session.metadata.planId, channel: 'checkout', metadata: { contractId: session.metadata.payvora_contract_id ?? null, grantKey: `checkout:${session.id}`, ...chargedUntaxedMetadata(session.metadata.untaxedCode) }, ...storedTax(contractTax) })
     await host.recordEvent({
@@ -438,8 +445,8 @@ export async function activateSendInvoiceContract(host: ModuleHost, invoice: Rec
       ...CONTRACT_ACCOUNT_RESET,
     })
     await store.updateCustomContract(contractId, { status: 'active', stripeSubscriptionId: subscription.id, stripeInvoiceId: String(invoice.id) })
-    if (!(await store.getLedger(`invoice:${invoice.id}`))) {
-      await store.cancelAccountCreditDrips(accountId)
+    if (hasFeature(host, 'credits') && !(await store.getLedger(`invoice:${invoice.id}`))) {
+      if (hasFeature(host, 'credit-drips')) await store.cancelAccountCreditDrips(accountId)
       if (credits > 0) await host.credits.grant({ accountId, amount: credits, reason: 'custom_contract', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { interval, bucket: 'plan' } })
     }
     const contractTax = invoiceTax(invoice, host.config.stripe.tax, null, locationUntaxed(invoice, subscription.metadata.untaxedCode))
@@ -472,8 +479,8 @@ export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, an
   if (reason === 'subscription_create') {
     if (invoice.subscription) {
       const created = await host.requireStripe().retrieveSubscription(invoice.subscription)
-      if (created.metadata.payvora_contract_id && created.metadata.collectionMethod === 'send_invoice') await host.activateSendInvoiceContract(invoice, created)
-      else if (created.metadata.payvora_trial_id) await host.trials.completeFromSubscription(created)
+      if (created.metadata.payvora_contract_id && created.metadata.collectionMethod === 'send_invoice' && hasFeature(host, 'custom-contracts')) await host.activateSendInvoiceContract(invoice, created)
+      else if (created.metadata.payvora_trial_id && hasFeature(host, 'trials')) await host.trials.completeFromSubscription(created)
     }
     return
   }
@@ -504,8 +511,8 @@ export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, an
       ...(reason === 'subscription_cycle' ? { meteredOverageCredits: 0 } : {}),
     })
     if (contract) {
-      if (!(await store.getLedger(`invoice:${invoice.id}`))) {
-        await store.cancelAccountCreditDrips(accountId)
+      if (hasFeature(host, 'credits') && !(await store.getLedger(`invoice:${invoice.id}`))) {
+        if (hasFeature(host, 'credit-drips')) await store.cancelAccountCreditDrips(accountId)
         if (contractCredits > 0) {
           await host.credits.grant({ accountId, amount: contractCredits, reason: lifecycle === 'subscription.upgraded' ? 'subscription_upgrade' : 'subscription_renewal', idempotencyKey: `invoice:${invoice.id}`, kind: 'grant', metadata: { billingReason: reason } })
         }
@@ -606,10 +613,10 @@ export async function onSubscriptionUpdated(host: ModuleHost, subscription: Reco
   await host.withEvents(() => store.transaction(async () => {
     await store.updateAccount(accountId, patch)
     if (subscription.items?.data?.length) await syncSubscriptionItems(host as unknown as ModuleHost, accountId, subscription as StripeSubscription)
-    if (nextStatus === 'canceled' || planChanged) {
+    if ((nextStatus === 'canceled' || planChanged) && hasFeature(host, 'credit-drips')) {
       await store.cancelAccountCreditDrips(accountId)
     }
-    if (nextStatus === 'canceled') await store.removeAccountAddons(accountId)
+    if (nextStatus === 'canceled' && hasFeature(host, 'addons')) await store.removeAccountAddons(accountId)
     if (scheduled) {
       await host.recordEvent({
         type: 'subscription.cancel_scheduled',
@@ -655,11 +662,11 @@ export async function onSubscriptionDeleted(host: ModuleHost, subscription: Reco
   if (account.status === 'canceled' && !account.stripeSubscriptionId) return
   await resetUnbilledMeter(host as unknown as ModuleHost, account, `meter-reset:${subscription.id}:${account.meteredOverageCredits}`)
   await host.withEvents(() => store.transaction(async () => {
-    if (account.creditsBalance > 0) {
+    if (account.creditsBalance > 0 && hasFeature(host, 'credits')) {
       await host.mutateCredits({ accountId, amount: account.creditsBalance, reason: 'subscription_ended', idempotencyKey: `sub-end:${subscription.id}:${eventId}`, direction: 'debit', kind: 'expire' })
     }
-    await store.cancelAccountCreditDrips(accountId)
-    await store.removeAccountAddons(accountId)
+    if (hasFeature(host, 'credit-drips')) await store.cancelAccountCreditDrips(accountId)
+    if (hasFeature(host, 'addons')) await store.removeAccountAddons(accountId)
     await store.updateAccount(accountId, { status: 'canceled', stripeSubscriptionId: null, planId: null, billingInterval: null, cancelAtPeriodEnd: false, pendingDowngradePlanId: null, pendingDowngradeInterval: null, stripeScheduleId: null })
     await store.audit({ accountId, action: 'subscription_ended_credits_zeroed', payload: { subscriptionId: subscription.id } })
     await host.recordEvent({

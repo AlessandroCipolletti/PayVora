@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Feature runtime
+
+Enabled features are the only routes, OpenAPI paths, merchant index sections, and MCP tools that are mounted. A disabled SDK method fails with `FEATURE_NOT_ENABLED`. Webhooks for a feature that is off are stored as ignored and acknowledged. Reconcile and the worker run sweeps only for enabled features. Credit grants, lot rolls, and cross-feature reads are skipped or rejected when that feature is off. A host with every feature on keeps the same balances and charges.
+
 ### Feature selection
 
 `PAYVORA_FEATURES` or `createPayvora({ features })` is required. The CLI `--features` flag replaces the env var. Presets and ids must resolve to the same set when both are set. A missing requirement, an unknown id, `spt` or `mpp` without `agent-payments`, and a catalog or config field owned by a disabled feature fail closed. A configured feature that is not migrated fails until `payvora migrate`, unless `autoMigrate` is on. A migrated feature that is not configured and still has active data fails startup. With no active data, doctor warns.

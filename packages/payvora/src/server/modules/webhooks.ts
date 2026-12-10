@@ -1,4 +1,5 @@
 import { PayvoraError } from '../../errors.js'
+import { hasFeature, webhookOwner } from '../../features/runtime.js'
 import type { StripeEvent } from '../../stripe/types.js'
 import { parseStripeEvent, verifyStripeSignature } from '../../stripe/webhook.js'
 import type { ModuleHost } from './host.js'
@@ -20,6 +21,15 @@ export function createWebhooks(host: ModuleHost) {
       if (!fresh) return { duplicate: true }
       try {
         await store.audit({ accountId: event.data.object?.metadata?.accountId ?? null, action: 'webhook_received', payload: { eventId: event.id, type: event.type } })
+        const owner = webhookOwner(event.type)
+        if (!owner) {
+          await store.ignoreWebhook(event.id, 'no enabled feature handles this event')
+          return { duplicate: false, ignored: true }
+        }
+        if (owner !== 'core' && !hasFeature(host, owner)) {
+          await store.ignoreWebhook(event.id, `feature ${owner} is not enabled`)
+          return { duplicate: false, ignored: true }
+        }
         if (event.type === 'checkout.session.completed') await host.onCheckoutCompleted(event.data.object)
         if (event.type === 'invoice.paid') await host.onInvoicePaid(event.data.object)
         if (event.type === 'invoice.marked_uncollectible') {

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { effectiveTaxBehavior, effectiveTaxCode } from '../../config.js'
 import { PayvoraError } from '../../errors.js'
+import { hasFeature } from '../../features/runtime.js'
 import type { AccountRow, CatalogEntryRow, CatalogOverage, CatalogPrice, CatalogRow, CatalogTopUp, PlanRow } from '../../storage/store.js'
 import type { ModuleHost } from './host.js'
 
@@ -160,6 +161,7 @@ async function resolveForAccount(host: ModuleHost, input: { accountId?: string; 
 }
 
 async function termsFor(host: ModuleHost, account: Pick<AccountRow, 'accountId' | 'catalogId'>, planId: string, interval: string, currency?: string, cohortCatalogId?: string) {
+  if (!hasFeature(host, 'catalog-versions')) return null
   const store = await host.use()
   const plan = (await store.getPlan(planId)) ?? (await store.getPlanBySlug(planId))
   if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
@@ -172,14 +174,14 @@ async function termsFor(host: ModuleHost, account: Pick<AccountRow, 'accountId' 
 }
 
 async function metadataFor(host: ModuleHost, account: Pick<AccountRow, 'catalogId' | 'catalogEntryId'>): Promise<Record<string, string>> {
-  if (!account.catalogId || !account.catalogEntryId) return {}
+  if (!hasFeature(host, 'catalog-versions') || !account.catalogId || !account.catalogEntryId) return {}
   const catalog = await (await host.use()).getCatalog(account.catalogId)
   if (!catalog?.configHash) return {}
   return { catalogId: catalog.id, catalogEntryId: account.catalogEntryId, configHash: catalog.configHash }
 }
 
 async function perPeriodCredits(host: ModuleHost, entryId: string | undefined, plan: Pick<PlanRow, 'id' | 'creditsPerPeriod'>): Promise<number> {
-  if (!entryId) return plan.creditsPerPeriod
+  if (!hasFeature(host, 'catalog-versions') || !entryId) return plan.creditsPerPeriod
   const entry = await (await host.use()).getCatalogEntry(entryId)
   if (!entry || entry.planId !== plan.id) return plan.creditsPerPeriod
   return entry.creditsPerPeriod

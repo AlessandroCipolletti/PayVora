@@ -88,3 +88,4 @@
 | `DISPUTE_OPEN` | 409 | no | Refunds wait until the dispute closes |
 | `CHALLENGE_NOT_FOUND` | 404 | no | MPP challenge id is missing |
 | `FEATURE_NOT_AVAILABLE` | 501 | no | The surface refuses this operation. MCP pay is Checkout-only |
+| `FEATURE_NOT_ENABLED` | 422 | no | The feature is not in the enabled set. The message names the id and the `PAYVORA_FEATURES` line |

@@ -1,4 +1,5 @@
 import { PayvoraError } from '../../errors.js'
+import { hasFeature } from '../../features/runtime.js'
 import type { AccountRow, CreditBucket, CreditLotRow, CreditReservationRow, LedgerRow, PayvoraStore, PlanRow } from '../../storage/store.js'
 import { ledgerResult, nonNegative, positive } from './helpers.js'
 import type { ModuleHost } from './host.js'
@@ -13,7 +14,7 @@ export function createCredits(host: ModuleHost) {
     grant: async (input: { accountId: string; amount: number; reason: string; idempotencyKey: string; kind?: string; metadata?: Record<string, unknown> }) => host.mutateCredits({ ...input, direction: 'credit', kind: input.kind ?? 'grant' }),
     tryDebit: async (input: { accountId: string; amount: number; reason: string; idempotencyKey: string }) => host.mutateCredits({ ...input, direction: 'debit', kind: 'debit' }),
     refund: async (input: { accountId: string; amount: number; reason: string; idempotencyKey: string; originalDebitKey?: string }) => host.mutateCredits({ ...input, direction: 'credit', kind: 'refund', originalDebitKey: input.originalDebitKey }),
-    getBalance: async (accountId: string) => balanceView(await host.use(), accountId, host.config.now().toISOString()),
+    getBalance: async (accountId: string) => balanceView(await host.use(), accountId, host.config.now().toISOString(), hasFeature(host, 'credit-reservations')),
     listLedger: async (query: { accountId: string; kind?: string; bucket?: string; from?: string; to?: string; sourceType?: string; cursor?: string; limit?: number }) => (await host.use()).listLedger(query),
     expireDueLots: async () => expireDueLots(await host.use(), host),
     reserve: (input: { accountId: string; amount: number; reason: string; idempotencyKey: string; ttlSeconds?: number; metadata?: Record<string, unknown> }) => host.withLock(`credits:${input.accountId}`, () => reserveCredits(host, input)),
@@ -35,7 +36,7 @@ export function createCredits(host: ModuleHost) {
         const account = await store.getAccount(accountId)
         if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
         await store.lockAccount(account.accountId)
-        await rollPlanLots(store, account, host.config.now())
+        await rollPlanLots(store, account, host.config.now(), { host })
         const balanceAfter = await store.refreshCreditBalance(account.accountId, host.config.now().toISOString())
         return { balanceAfter }
       }))
@@ -49,16 +50,16 @@ export function createCredits(host: ModuleHost) {
         if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')
         const now = host.config.now()
         const nowIsoValue = now.toISOString()
-        if (host.config.blockDebitWhenPastDue && account.status === 'past_due') throw new PayvoraError('SUBSCRIPTION_PAST_DUE')
+        if (hasFeature(host, 'subscriptions') && host.config.blockDebitWhenPastDue && account.status === 'past_due') throw new PayvoraError('SUBSCRIPTION_PAST_DUE')
         if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
-        if (host.config.blockDebitWhenInDebt !== false && account.creditDebt > 0) throw new PayvoraError('CREDIT_DEBT_OUTSTANDING', { debt: account.creditDebt })
-        if (host.config.blockDebitWhenPaused && accountPaused(account, now)) throw new PayvoraError('SUBSCRIPTION_PAUSED')
-        await assertSpendingLimit(store, account, input.amount, now)
-        const live = await balanceView(store, account.accountId, nowIsoValue)
+        if (hasFeature(host, 'credit-debt') && host.config.blockDebitWhenInDebt !== false && account.creditDebt > 0) throw new PayvoraError('CREDIT_DEBT_OUTSTANDING', { debt: account.creditDebt })
+        if (hasFeature(host, 'subscriptions') && host.config.blockDebitWhenPaused && accountPaused(account, now)) throw new PayvoraError('SUBSCRIPTION_PAUSED')
+        await assertSpendingLimit(store, host, account, input.amount, now)
+        const live = await balanceView(store, account.accountId, nowIsoValue, hasFeature(host, 'credit-reservations'))
         const available = live.lots.length ? live.available : account.creditsBalance
         if (available >= input.amount) return host.mutateCredits({ ...input, direction: 'debit', kind: 'debit' })
         const planForOverage = account.planId ? await store.getPlan(account.planId) : null
-        if (planForOverage?.overageMode === 'metered' && account.overageEnabled && account.status === 'active' && !accountPaused(account, now)) {
+        if (hasFeature(host, 'metered-overage') && planForOverage?.overageMode === 'metered' && account.overageEnabled && account.status === 'active' && !accountPaused(account, now)) {
           return host.mutateCredits({ ...input, direction: 'debit', kind: 'debit' })
         }
         if (!account.autoPurchaseExtraCredits) throw new PayvoraError('INSUFFICIENT_CREDITS_RECOVERABLE', { reasonCode: 'TOP_UP_DISABLED' })
@@ -120,20 +121,20 @@ export async function applyCreditMutation(host: ModuleHost, input: { accountId: 
     const nowValue = now.toISOString()
     await ensureOpeningLot(store, account, nowValue)
     if (input.direction === 'debit' && account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
-    if (input.direction === 'debit' && input.kind === 'debit' && host.config.blockDebitWhenPastDue && account.status === 'past_due') {
+    if (input.direction === 'debit' && input.kind === 'debit' && hasFeature(host, 'subscriptions') && host.config.blockDebitWhenPastDue && account.status === 'past_due') {
       throw new PayvoraError('SUBSCRIPTION_PAST_DUE')
     }
-    if (input.direction === 'debit' && input.kind === 'debit' && host.config.blockDebitWhenPaused && accountPaused(account, now)) {
+    if (input.direction === 'debit' && input.kind === 'debit' && hasFeature(host, 'subscriptions') && host.config.blockDebitWhenPaused && accountPaused(account, now)) {
       throw new PayvoraError('SUBSCRIPTION_PAUSED')
     }
-    if (input.direction === 'debit' && input.kind === 'debit') await assertSpendingLimit(store, account, input.amount, now)
-    if (input.direction === 'debit' && input.kind === 'debit' && host.config.blockDebitWhenInDebt !== false && account.creditDebt > 0) {
+    if (input.direction === 'debit' && input.kind === 'debit') await assertSpendingLimit(store, host, account, input.amount, now)
+    if (input.direction === 'debit' && input.kind === 'debit' && hasFeature(host, 'credit-debt') && host.config.blockDebitWhenInDebt !== false && account.creditDebt > 0) {
       throw new PayvoraError('CREDIT_DEBT_OUTSTANDING', { debt: account.creditDebt })
     }
     const metadata: Record<string, unknown> = { ...(input.metadata ?? {}) }
     let ledgerKind = input.kind
     let postedAmount = input.amount
-    if (input.direction === 'credit' && account.creditDebt > 0) {
+    if (input.direction === 'credit' && hasFeature(host, 'credit-debt') && account.creditDebt > 0) {
       const repaid = Math.min(account.creditDebt, input.amount)
       const debtAfter = account.creditDebt - repaid
       postedAmount = input.amount - repaid
@@ -161,7 +162,7 @@ export async function applyCreditMutation(host: ModuleHost, input: { accountId: 
       metadata.originalDebitKey = input.originalDebitKey
       metadata.bucket = 'refund'
     } else if (input.direction === 'credit') {
-      if (input.reason === 'subscription_renewal' || input.reason === 'subscription_upgrade') await rollPlanLots(store, account, now)
+      if (input.reason === 'subscription_renewal' || input.reason === 'subscription_upgrade') await rollPlanLots(store, account, now, { host })
       if (input.reason === 'subscription_checkout') await store.unfreezeCreditLots(account.accountId)
       if (postedAmount > 0) {
         const bucket = bucketFor(input)
@@ -194,7 +195,7 @@ export async function applyCreditMutation(host: ModuleHost, input: { accountId: 
       return ledgerResult(row, false)
     } else {
       const plan = account.planId ? await store.getPlan(account.planId) : null
-      const meteredAllowed = input.kind === 'debit' && plan?.overageMode === 'metered' && account.overageEnabled && account.status === 'active' && !accountPaused(account, now)
+      const meteredAllowed = hasFeature(host, 'metered-overage') && input.kind === 'debit' && plan?.overageMode === 'metered' && account.overageEnabled && account.status === 'active' && !accountPaused(account, now)
       const available = (await store.listCreditLots(account.accountId)).filter((lot) => spendable(lot, nowValue)).reduce((sum, lot) => sum + lot.remainingAmount, 0)
       if (meteredAllowed && available < input.amount) {
         const overflow = input.amount - available
@@ -231,7 +232,7 @@ export async function applyCreditMutation(host: ModuleHost, input: { accountId: 
   return result
 }
 
-export async function balanceView(store: PayvoraStore, accountId: string, nowIsoValue: string) {
+export async function balanceView(store: PayvoraStore, accountId: string, nowIsoValue: string, countHeld = true) {
   const lots = (await store.listCreditLots(accountId)).filter((lot) => lot.remainingAmount > 0 && (!lot.expiresAt || lot.expiresAt > nowIsoValue))
   const byBucket = { rollover: 0, plan: 0, promo: 0, topup: 0, trial: 0 }
   let frozen = 0
@@ -240,7 +241,7 @@ export async function balanceView(store: PayvoraStore, accountId: string, nowIso
     if (lot.frozen) frozen += lot.remainingAmount
   }
   const available = lots.reduce((sum, lot) => sum + (lot.frozen ? 0 : lot.remainingAmount), 0)
-  const reserved = await store.sumHeldReservations(accountId)
+  const reserved = countHeld ? await store.sumHeldReservations(accountId) : 0
   const debt = (await store.getAccount(accountId))?.creditDebt ?? 0
   return {
     total: available + frozen,
@@ -294,13 +295,14 @@ async function ensureOpeningLot(store: PayvoraStore, account: AccountRow, nowIso
   await store.insertCreditLot({ accountId: account.accountId, bucket: 'plan', amount: account.creditsBalance, sourceType: 'backfill', sourceId: nowIsoValue })
 }
 
-async function rollPlanLots(store: PayvoraStore, account: AccountRow, now: Date, options?: { monthlyDrip?: boolean }): Promise<void> {
+async function rollPlanLots(store: PayvoraStore, account: AccountRow, now: Date, options?: { monthlyDrip?: boolean; host?: ModuleHost }): Promise<void> {
   const lots = await store.listCreditLots(account.accountId)
   const planLots = lots.filter((lot) => lot.bucket === 'plan' && lot.remainingAmount > 0 && !lot.frozen)
   const sum = planLots.reduce((total, lot) => total + lot.remainingAmount, 0)
   for (const lot of planLots) await store.updateCreditLot(lot.id, { remainingAmount: 0 })
   if (sum <= 0) return
-  const entry = account.catalogEntryId ? await store.getCatalogEntry(account.catalogEntryId) : null
+  const readCatalog = !options?.host || hasFeature(options.host, 'catalog-versions')
+  const entry = readCatalog && account.catalogEntryId ? await store.getCatalogEntry(account.catalogEntryId) : null
   const plan = account.planId ? await store.getPlan(account.planId) : null
   const policy = (entry && entry.planId === account.planId ? entry.rolloverPolicy : null) ?? plan?.rolloverPolicy ?? { enabled: true, maxRolloverCredits: null, expiresAfterPeriods: null }
   if (!policy.enabled) return
@@ -370,7 +372,7 @@ async function allocateDebit(store: PayvoraStore, accountId: string, amount: num
 
 export async function applyClawback(store: PayvoraStore, host: ModuleHost, input: { accountId: string | null; sourceIds: string[]; mode?: string; idempotencyKey: string; targetAmount?: number }): Promise<number> {
   const mode = input.mode ?? 'none'
-  if (!input.accountId || mode === 'none' || input.sourceIds.length === 0) return 0
+  if (!input.accountId || mode === 'none' || input.sourceIds.length === 0 || !hasFeature(host, 'credits')) return 0
   const existing = await store.getLedger(input.idempotencyKey)
   const existingDebt = await store.getLedger(`${input.idempotencyKey}:debt`)
   if (existing || existingDebt) return existing?.amount ?? 0
@@ -423,7 +425,7 @@ export async function applyClawback(store: PayvoraStore, host: ModuleHost, input
 }
 
 export async function recordCreditDebt(store: PayvoraStore, host: ModuleHost, input: { accountId: string; amount: number; idempotencyKey: string; reason: string; metadata?: Record<string, unknown> }): Promise<number> {
-  if (input.amount <= 0) return 0
+  if (!hasFeature(host, 'credit-debt') || input.amount <= 0) return 0
   if (await store.getLedger(input.idempotencyKey)) return 0
   const account = await store.getAccount(input.accountId)
   if (!account) return 0
@@ -475,11 +477,11 @@ async function restoreDebit(store: PayvoraStore, accountId: string, originalDebi
   if (left > 0) await store.insertCreditLot({ accountId, bucket: 'promo', amount: left, sourceType: 'refund', sourceId: originalDebitKey })
 }
 
-async function assertSpendingLimit(store: PayvoraStore, account: AccountRow, amount: number, now: Date): Promise<void> {
+async function assertSpendingLimit(store: PayvoraStore, host: ModuleHost, account: AccountRow, amount: number, now: Date): Promise<void> {
   if (account.spendingLimitCredits == null) return
   const period = account.spendingLimitPeriod === 'day' || account.spendingLimitPeriod === 'week' || account.spendingLimitPeriod === 'month' ? account.spendingLimitPeriod : 'month'
   const used = await store.sumDebitsSince(account.accountId, windowStart(now, period))
-  const held = await store.sumHeldReservations(account.accountId)
+  const held = hasFeature(host, 'credit-reservations') ? await store.sumHeldReservations(account.accountId) : 0
   if (used + held + amount > account.spendingLimitCredits) {
     throw new PayvoraError('SPENDING_LIMIT_REACHED', { limit: account.spendingLimitCredits, period, used: used + held, amount })
   }
@@ -573,10 +575,10 @@ async function reserveCredits(host: ModuleHost, input: { accountId: string; amou
     const now = host.config.now()
     const nowValue = now.toISOString()
     if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
-    if (host.config.blockDebitWhenInDebt !== false && account.creditDebt > 0) throw new PayvoraError('CREDIT_DEBT_OUTSTANDING', { debt: account.creditDebt })
-    if (host.config.blockDebitWhenPastDue && account.status === 'past_due') throw new PayvoraError('SUBSCRIPTION_PAST_DUE')
-    if (host.config.blockDebitWhenPaused && accountPaused(account, now)) throw new PayvoraError('SUBSCRIPTION_PAUSED')
-    await assertSpendingLimit(store, account, input.amount, now)
+    if (hasFeature(host, 'credit-debt') && host.config.blockDebitWhenInDebt !== false && account.creditDebt > 0) throw new PayvoraError('CREDIT_DEBT_OUTSTANDING', { debt: account.creditDebt })
+    if (hasFeature(host, 'subscriptions') && host.config.blockDebitWhenPastDue && account.status === 'past_due') throw new PayvoraError('SUBSCRIPTION_PAST_DUE')
+    if (hasFeature(host, 'subscriptions') && host.config.blockDebitWhenPaused && accountPaused(account, now)) throw new PayvoraError('SUBSCRIPTION_PAUSED')
+    await assertSpendingLimit(store, host, account, input.amount, now)
     await ensureOpeningLot(store, account, nowValue)
     const allocations = await allocateDebit(store, account.accountId, input.amount, nowValue)
     const expiresAt = input.ttlSeconds == null ? null : new Date(now.getTime() + input.ttlSeconds * 1000).toISOString()
@@ -633,11 +635,11 @@ async function captureReservation(host: ModuleHost, input: { reservationId: stri
     const delta = actualAmount - reservation.amount
     let meteredAmount = 0
     if (delta > 0) {
-      if (host.config.blockDebitWhenInDebt !== false && account.creditDebt > 0) throw new PayvoraError('CREDIT_DEBT_OUTSTANDING', { debt: account.creditDebt })
-      await assertSpendingLimit(store, account, delta, now)
+      if (hasFeature(host, 'credit-debt') && host.config.blockDebitWhenInDebt !== false && account.creditDebt > 0) throw new PayvoraError('CREDIT_DEBT_OUTSTANDING', { debt: account.creditDebt })
+      await assertSpendingLimit(store, host, account, delta, now)
       const available = (await store.listCreditLots(account.accountId)).filter((lot) => spendable(lot, nowValue)).reduce((sum, lot) => sum + lot.remainingAmount, 0)
       const plan = account.planId ? await store.getPlan(account.planId) : null
-      const metered = plan?.overageMode === 'metered' && account.overageEnabled && account.status === 'active' && !accountPaused(account, now)
+      const metered = hasFeature(host, 'metered-overage') && plan?.overageMode === 'metered' && account.overageEnabled && account.status === 'active' && !accountPaused(account, now)
       if (available < delta && !metered) throw new PayvoraError('INSUFFICIENT_CREDITS', { balance: available, amount: delta })
       if (available >= delta) {
         await allocateDebit(store, account.accountId, delta, nowValue)
@@ -782,15 +784,20 @@ export async function releaseSubscriptionCredits(host: ModuleHost, input: {
   seatQuantity?: number
   addonCredits?: number
 }): Promise<void> {
+  if (!hasFeature(host, 'credits')) return
   const store = await host.use()
   if (await store.getLedger(input.idempotencyKey)) return
-  await store.cancelAccountCreditDrips(input.accountId)
-  const perPeriod = await host.catalogs.perPeriodCredits(input.catalogEntryId || undefined, input.plan)
-  const mode = input.interval === 'year' ? await annualReleaseMode(store, input.plan, input.catalogEntryId) : 'upfront'
-  const drip = input.interval === 'year' && mode === 'monthly_drip'
-  const seats = input.plan.creditsScaleWithSeats ? Math.max(1, input.seatQuantity ?? 1) : 1
-  const planAmount = (drip ? perPeriod : input.interval === 'year' ? perPeriod * 12 : perPeriod) * seats
-  const addonCredits = Math.max(0, input.addonCredits ?? 0)
+  if (hasFeature(host, 'credit-drips')) await store.cancelAccountCreditDrips(input.accountId)
+  const perPeriod = hasFeature(host, 'catalog-versions') ? await host.catalogs.perPeriodCredits(input.catalogEntryId || undefined, input.plan) : input.plan.creditsPerPeriod
+  const mode = input.interval === 'year' ? await annualReleaseMode(store, input.plan, input.catalogEntryId, hasFeature(host, 'catalog-versions')) : 'upfront'
+  const drip = hasFeature(host, 'credit-drips') && input.interval === 'year' && mode === 'monthly_drip'
+  const seats = hasFeature(host, 'seats') && input.plan.creditsScaleWithSeats ? Math.max(1, input.seatQuantity ?? 1) : 1
+  let planUnit = perPeriod
+  if (!drip && input.interval === 'year') {
+    planUnit = perPeriod * 12
+  }
+  const planAmount = planUnit * seats
+  const addonCredits = hasFeature(host, 'addons') ? Math.max(0, input.addonCredits ?? 0) : 0
   const amount = planAmount + addonCredits
   if (amount > 0) {
     await host.credits.grant({
@@ -818,8 +825,8 @@ export async function releaseSubscriptionCredits(host: ModuleHost, input: {
   })
 }
 
-async function annualReleaseMode(store: PayvoraStore, plan: PlanRow, catalogEntryId?: string | null): Promise<'upfront' | 'monthly_drip'> {
-  if (catalogEntryId) {
+async function annualReleaseMode(store: PayvoraStore, plan: PlanRow, catalogEntryId?: string | null, readEntry = true): Promise<'upfront' | 'monthly_drip'> {
+  if (readEntry && catalogEntryId) {
     const entry = await store.getCatalogEntry(catalogEntryId)
     if (entry && entry.planId === plan.id) return entry.annualCreditReleaseMode === 'monthly_drip' ? 'monthly_drip' : 'upfront'
   }
@@ -856,7 +863,7 @@ async function issueDrip(host: ModuleHost, store: PayvoraStore, id: string): Pro
   const existing = await store.getLedger(key)
   let balanceAfter = existing?.balanceAfter ?? fresh.creditsBalance
   if (!existing) {
-    await rollPlanLots(store, fresh, now, { monthlyDrip: true })
+    await rollPlanLots(store, fresh, now, { monthlyDrip: true, host })
     if (current.creditsPerDrip > 0) {
       const granted = await host.credits.grant({
         accountId: fresh.accountId,

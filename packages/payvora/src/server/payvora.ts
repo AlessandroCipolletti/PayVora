@@ -20,6 +20,8 @@ import { createWebhooks } from './modules/webhooks.js'
 import { configFromEnv, redactConfig, resolveConfig, type LockAdapter, type PayvoraConfigInput, type ResolvedConfig, type PaymentChannel } from '../config.js'
 import { PayvoraError } from '../errors.js'
 import { activeStateMessage, dormantFeatures } from '../features/active-state.js'
+import type { FeatureId } from '../features/registry.js'
+import { featureApi, requireFeature, routeEnabled } from '../features/runtime.js'
 import { openDriver } from '../storage/driver.js'
 import { REQUIRED_SCHEMA_VERSION } from '../storage/baselines.js'
 import type { FeatureMigrationReport } from '../storage/migrations.js'
@@ -285,21 +287,46 @@ export class Payvora {
     return this.config.stripe.channels.includes(channel)
   }
 
-  catalog = createCatalog(this as unknown as ModuleHost)
+  catalog = featureApi(this as unknown as ModuleHost, 'catalog', createCatalog(this as unknown as ModuleHost), {
+    upsertPlanOveragePrice: 'metered-overage',
+    upsertPlanTopUp: 'auto-top-up',
+    upsertAddon: 'addons',
+    listAddons: 'addons',
+    syncAddon: 'addons',
+  })
 
-  catalogs = createCatalogs(this as unknown as ModuleHost)
+  catalogs = featureApi(this as unknown as ModuleHost, 'catalog-versions', createCatalogs(this as unknown as ModuleHost), {
+    termsFor: 'core',
+    metadataFor: 'core',
+    perPeriodCredits: 'core',
+  })
 
-  accounts = createAccounts(this as unknown as ModuleHost)
+  accounts = featureApi(this as unknown as ModuleHost, 'core', createAccounts(this as unknown as ModuleHost), {
+    updateSettings: 'subscriptions',
+    setSpendingLimit: 'credits',
+    getSpendingLimitUsage: 'credits',
+    expireDueManualPlans: 'custom-contracts',
+  })
 
-  credits = createCredits(this as unknown as ModuleHost)
+  credits = featureApi(this as unknown as ModuleHost, 'credits', createCredits(this as unknown as ModuleHost), {
+    reserve: 'credit-reservations',
+    capture: 'credit-reservations',
+    release: 'credit-reservations',
+    expireDueReservations: 'credit-reservations',
+    processDueDrips: 'credit-drips',
+    tryDebitWithAutoTopUp: 'auto-top-up',
+  })
 
-  trials = createTrials(this as unknown as ModuleHost)
+  trials = featureApi(this as unknown as ModuleHost, 'trials', createTrials(this as unknown as ModuleHost))
 
   private async mutateCredits(input: { accountId: string; amount: number; reason: string; idempotencyKey: string; direction: 'credit' | 'debit'; kind: string; metadata?: Record<string, unknown>; originalDebitKey?: string }): Promise<{ balanceAfter: number; amount: number; idempotencyKey: string; replayed: boolean; kind: string }> {
     return applyCreditMutation(this as unknown as ModuleHost, input)
   }
 
-  checkout = createCheckout(this as unknown as ModuleHost)
+  checkout = featureApi(this as unknown as ModuleHost, 'subscriptions', createCheckout(this as unknown as ModuleHost), {
+    createCreditPackage: 'account-purchases',
+    createOneTime: 'account-purchases',
+  })
 
   private async requireSyncedPlanPrice(plan: { id: string; currency: string }, interval: string, currency?: string) {
     return requireSyncedPlanPrice(this as unknown as ModuleHost, plan, interval, currency)
@@ -443,24 +470,40 @@ export class Payvora {
     return onSubscriptionDeleted(this as unknown as ModuleHost, subscription, eventId)
   }
 
-  discounts = createDiscounts(this as unknown as ModuleHost)
+  discounts = featureApi(this as unknown as ModuleHost, 'discounts', createDiscounts(this as unknown as ModuleHost))
   invoices = createInvoices(this as unknown as ModuleHost)
 
-  portal = createPortal(this as unknown as ModuleHost)
+  portal = featureApi(this as unknown as ModuleHost, 'subscriptions', createPortal(this as unknown as ModuleHost))
 
-  subscriptions = createSubscriptions(this as unknown as ModuleHost)
+  subscriptions = featureApi(this as unknown as ModuleHost, 'subscriptions', createSubscriptions(this as unknown as ModuleHost), {
+    updateSeats: 'seats',
+    attachAddon: 'addons',
+    updateAddonQuantity: 'addons',
+    detachAddon: 'addons',
+  })
 
-  vouchers = createVouchers(this as unknown as ModuleHost)
+  vouchers = featureApi(this as unknown as ModuleHost, 'vouchers', createVouchers(this as unknown as ModuleHost))
 
   maintenance = createMaintenance(this as unknown as ModuleHost)
 
-  admin = {
+  admin = featureApi(this as unknown as ModuleHost, 'core', {
     ...createAdmin(this as unknown as ModuleHost),
     vouchers: this.vouchers.admin,
     prune: (input?: { dryRun?: boolean }) => this.maintenance.prune(input),
-  }
+  }, {
+    grantCredits: 'credits',
+    adjustCredits: 'credits',
+    createCustomContract: 'custom-contracts',
+    assignManualPlan: 'custom-contracts',
+    updateManualPlanExpiry: 'custom-contracts',
+    changePlan: 'subscriptions',
+    clearPastDue: 'subscriptions',
+    forgiveCreditDebt: 'credit-debt',
+    vouchers: 'vouchers',
+  })
 
   async registerService(definition: ServiceDefinition): Promise<void> {
+    requireFeature(this, 'guest-orders')
     if (definition.pricing) assertServiceTax(definition.pricing)
     this.handlers.set(definition.id, definition)
     const pricing = definition.pricing.type === 'fixed'
@@ -478,16 +521,19 @@ export class Payvora {
     })
   }
 
-  services = {
+  services = featureApi(this as unknown as ModuleHost, 'guest-orders', {
     list: async () => (await this.use()).listServices(),
     get: async (id: string) => (await this.use()).getService(id),
-  }
+  })
 
-  quotes = createQuotes(this as unknown as ModuleHost)
+  quotes = featureApi(this as unknown as ModuleHost, 'guest-orders', createQuotes(this as unknown as ModuleHost))
 
-  orders = createOrders(this as unknown as ModuleHost)
+  orders = featureApi(this as unknown as ModuleHost, 'guest-orders', createOrders(this as unknown as ModuleHost), {
+    paySpt: 'agent-payments',
+    payMpp: 'agent-payments',
+  })
 
-  purchases = createPurchases(this as unknown as ModuleHost)
+  purchases = featureApi(this as unknown as ModuleHost, 'account-purchases', createPurchases(this as unknown as ModuleHost))
 
   private async prepareOrderCheckout(order: { id: string; quoteId: string; totalMinor: number; currency: string }): Promise<{ customerId?: string; priceId: string }> {
     return prepareOrderCheckout(this as unknown as ModuleHost, order)
@@ -553,7 +599,7 @@ export class Payvora {
     return fulfill(this as unknown as ModuleHost, orderId)
   }
 
-  fulfillment = createFulfillment(this as unknown as ModuleHost)
+  fulfillment = featureApi(this as unknown as ModuleHost, 'guest-orders', createFulfillment(this as unknown as ModuleHost))
 
   private async authorizedOrder(orderId: string, accessToken: string): Promise<any> {
     return authorizedOrder(this as unknown as ModuleHost, orderId, accessToken)
@@ -606,7 +652,7 @@ export class Payvora {
   }
 
   private buildOpenApi() {
-    return buildOpenApi()
+    return buildOpenApi(this.config.features)
   }
 
   redactedConfig(): Record<string, unknown> {
@@ -615,9 +661,12 @@ export class Payvora {
 }
 
 
-function buildOpenApi() {
+function buildOpenApi(features: readonly FeatureId[]) {
   const paths: Record<string, Record<string, unknown>> = {}
   for (const route of HTTP_ROUTES) {
+    if (!routeEnabled(features, route.method, route.path)) {
+      continue
+    }
     const method = route.method.toLowerCase()
     const entry = paths[route.path] ?? {}
     entry[method] = {

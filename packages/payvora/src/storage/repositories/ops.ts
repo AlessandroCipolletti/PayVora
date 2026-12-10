@@ -44,7 +44,7 @@ export async function beginWebhook(ctx: StoreContext, eventId: string, eventType
     const existing = await ctx.db.get<{ status?: string | null; handled_at?: string | null }>('SELECT status, handled_at FROM payvora_webhook_inbox WHERE event_id=?', [eventId])
     if (existing) {
       const status = existing.status || (existing.handled_at ? 'handled' : 'received')
-      if (status === 'handled') return false
+      if (status === 'handled' || status === 'ignored') return false
       await ctx.db.run('UPDATE payvora_webhook_inbox SET status=?, error_message=NULL, event_type=?, payload_json=? WHERE event_id=?', ['received', eventType, JSON.stringify(payload), eventId])
       return true
     }
@@ -55,6 +55,11 @@ export async function beginWebhook(ctx: StoreContext, eventId: string, eventType
 
 export async function finishWebhook(ctx: StoreContext, eventId: string): Promise<void> {
     await ctx.db.run('UPDATE payvora_webhook_inbox SET handled_at=?, status=? WHERE event_id=?', [ctx.iso(), 'handled', eventId])
+  
+}
+
+export async function ignoreWebhook(ctx: StoreContext, eventId: string, reason: string): Promise<void> {
+    await ctx.db.run('UPDATE payvora_webhook_inbox SET status=?, error_message=? WHERE event_id=?', ['ignored', reason.slice(0, 500), eventId])
   
 }
 

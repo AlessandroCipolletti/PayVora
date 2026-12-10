@@ -1,4 +1,5 @@
 import { PayvoraError } from '../../errors.js'
+import { hasFeature, requireFeature } from '../../features/runtime.js'
 import type { ModuleHost } from './host.js'
 import { createCustomContract } from './contracts.js'
 
@@ -33,9 +34,16 @@ export function createAdmin(host: ModuleHost) {
       if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
       if (account.stripeSubscriptionId && account.status !== 'canceled' && account.status !== 'none') throw new PayvoraError('INVALID_SUBSCRIPTION_CHANGE', {}, 'Manual plans are for accounts without a Stripe subscription')
       if (!input.label) throw new PayvoraError('INVALID_INPUT', { field: 'label' })
-      if (!Number.isSafeInteger(input.credits) || input.credits <= 0) throw new PayvoraError('INVALID_AMOUNT', { amount: input.credits })
+      if (!Number.isSafeInteger(input.credits) || input.credits < 0) throw new PayvoraError('INVALID_AMOUNT', { amount: input.credits })
+      if (hasFeature(host, 'credits')) {
+        if (input.credits <= 0) throw new PayvoraError('INVALID_AMOUNT', { amount: input.credits })
+      } else if (input.credits > 0) {
+        requireFeature(host, 'credits')
+      }
       if (!Number.isFinite(Date.parse(input.expiresAt))) throw new PayvoraError('INVALID_INPUT', { field: 'expiresAt' })
-      const granted = await host.credits.grant({ accountId: input.accountId, amount: input.credits, reason: 'manual_plan', idempotencyKey: input.idempotencyKey, kind: 'grant', metadata: { bucket: 'plan' } })
+      const granted = input.credits > 0
+        ? await host.credits.grant({ accountId: input.accountId, amount: input.credits, reason: 'manual_plan', idempotencyKey: input.idempotencyKey, kind: 'grant', metadata: { bucket: 'plan' } })
+        : { balanceAfter: 0, amount: 0, idempotencyKey: input.idempotencyKey, replayed: false, kind: 'grant' }
       await store.updateAccount(input.accountId, { manualPlanLabel: input.label, manualPlanExpiresAt: input.expiresAt, status: 'active', planId: null })
       await store.audit({ accountId: input.accountId, actorType: 'admin', action: 'manual_plan_assigned', payload: { label: input.label, credits: input.credits, expiresAt: input.expiresAt } })
       return { account: await host.billingView(input.accountId), granted }

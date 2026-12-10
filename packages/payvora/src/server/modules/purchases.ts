@@ -1,4 +1,5 @@
 import { isPayvoraError, PayvoraError } from '../../errors.js'
+import { requireFeature } from '../../features/runtime.js'
 import type { ModuleHost } from './host.js'
 import { taxedPayOffSession } from './tax-charge.js'
 import { invoiceTax, storedTax } from './tax-record.js'
@@ -8,6 +9,7 @@ export function createPurchases(host: ModuleHost) {
     payCreditPackage: async (input: { accountId: string; packageId: string; channel: 'checkout' | 'spt' | 'mpp'; currency?: string; successUrl?: string; cancelUrl?: string; promotionCode?: string; idempotencyKey: string; sharedPaymentToken?: string; paymentCredential?: string; challengeId?: string; userId?: string }) =>
       host.payPurchase({ ...input, kind: 'credit_package', targetId: input.packageId }),
     buyCreditPackageOffSession: async (input: { accountId: string; packageId: string; currency?: string; successUrl: string; cancelUrl: string; idempotencyKey: string }) => {
+      requireFeature(host, 'credits')
       const store = await host.use()
       const existing = await store.getLedger(`pack-offsession:${input.idempotencyKey}`)
       if (existing) return { status: 'paid' as const, replayed: true, balanceAfter: existing.balanceAfter, invoiceId: null }

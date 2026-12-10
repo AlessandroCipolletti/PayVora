@@ -1,5 +1,6 @@
 import { effectiveTaxBehavior, effectiveTaxCode } from '../../config.js'
 import { PayvoraError } from '../../errors.js'
+import { hasFeature, requireFeature } from '../../features/runtime.js'
 import type { ModuleHost } from './host.js'
 import { taxedCheckout, taxedSendInvoice } from './tax-charge.js'
 
@@ -31,7 +32,12 @@ export async function createCustomContract(host: ModuleHost, input: CustomContra
   const account = await store.ensureAccount(input.accountId)
   if (account.blockedAt) throw new PayvoraError('ACCOUNT_BLOCKED')
   if (!input.name) throw new PayvoraError('INVALID_INPUT', { field: 'name' })
-  if (!Number.isSafeInteger(input.creditsPerPeriod) || input.creditsPerPeriod <= 0) throw new PayvoraError('INVALID_AMOUNT', { amount: input.creditsPerPeriod })
+  if (!Number.isSafeInteger(input.creditsPerPeriod) || input.creditsPerPeriod < 0) throw new PayvoraError('INVALID_AMOUNT', { amount: input.creditsPerPeriod })
+  if (hasFeature(host, 'credits')) {
+    if (input.creditsPerPeriod <= 0) throw new PayvoraError('INVALID_AMOUNT', { amount: input.creditsPerPeriod })
+  } else if (input.creditsPerPeriod > 0) {
+    requireFeature(host, 'credits')
+  }
   if (!Number.isSafeInteger(input.unitAmountMinor) || input.unitAmountMinor <= 0) throw new PayvoraError('INVALID_AMOUNT', { amount: input.unitAmountMinor })
   if (input.interval !== 'day' && input.interval !== 'week' && input.interval !== 'month' && input.interval !== 'year') throw new PayvoraError('INVALID_INPUT', { field: 'interval' })
   if (input.taxBehavior !== undefined && input.taxBehavior !== 'inclusive' && input.taxBehavior !== 'exclusive') throw new PayvoraError('INVALID_INPUT', { field: 'taxBehavior' })

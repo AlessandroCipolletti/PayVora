@@ -1,4 +1,5 @@
 import { isPayvoraError, PayvoraError } from '../errors.js'
+import { routeOwner } from '../features/runtime.js'
 import { createId } from '../ids.js'
 import { seedStarterCatalog } from '../server/seed.js'
 import type { Payvora } from '../server/payvora.js'
@@ -36,6 +37,10 @@ export function createPayvoraHandler(options: PayvoraHandlerOptions): (request: 
 async function route(options: PayvoraHandlerOptions, request: Request, path: string, body: any): Promise<Response> {
   const { payvora } = options
   const method = request.method.toUpperCase()
+  const owner = routeOwner(method, path)
+  if (owner && owner !== 'core' && !payvora.config.features.includes(owner)) {
+    return json({ message: 'Not found' }, 404)
+  }
   if (method === 'GET' && path === '/health') {
     const report = await payvora.doctor()
     return json(report, report.ok ? 200 : 503)
