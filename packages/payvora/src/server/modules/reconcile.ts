@@ -1,4 +1,5 @@
 import { effectiveTaxBehavior, redactConfig, type ResolvedConfig } from '../../config.js'
+import { dormantFeatures } from '../../features/active-state.js'
 import { nowIso } from '../../ids.js'
 import { STRIPE_API_VERSION } from '../../stripe/version.js'
 import type { SqlDriver } from '../../storage/driver.js'
@@ -7,7 +8,7 @@ import type { ModuleHost } from './host.js'
 export async function runDoctor(host: ModuleHost) {
   await host.ready
   const checks: Array<{ id: string; ok: boolean; level?: 'pass' | 'warn' | 'fail'; code?: string; detail?: string }> = []
-  const migrations = await host.store.migrationReport()
+  const migrations = await host.store.migrationReport(host.config.features)
   const applied = migrations.features.filter((feature: { applied: boolean }) => feature.applied).length
   checks.push({
     id: 'migrations',
@@ -15,6 +16,23 @@ export async function runDoctor(host: ModuleHost) {
     level: migrations.migrated ? 'pass' : 'fail',
     code: migrations.migrated ? undefined : 'MIGRATION_REQUIRED',
     detail: `features ${applied}/${migrations.features.length}`,
+  })
+  const dormant = migrations.migrated
+    ? await dormantFeatures(host.store.db, host.config.features, host.config.now().toISOString())
+    : []
+  const activeDormant = dormant.filter((item) => item.active)
+  let dormantLevel: 'pass' | 'warn' | 'fail' = 'pass'
+  if (activeDormant.length > 0) {
+    dormantLevel = 'fail'
+  } else if (dormant.length > 0) {
+    dormantLevel = 'warn'
+  }
+  checks.push({
+    id: 'dormant_features',
+    ok: activeDormant.length === 0,
+    level: dormantLevel,
+    code: activeDormant.length > 0 ? 'FEATURE_HAS_ACTIVE_STATE' : undefined,
+    detail: dormant.length === 0 ? 'none' : dormant.map((item) => item.feature).join(', '),
   })
   checks.push({ id: 'stripe', ok: host.config.stripe.mode === 'fake' || Boolean(host.config.stripe.secretKey), level: host.stripe ? 'pass' : 'fail', code: host.stripe ? undefined : 'STRIPE_NOT_CONFIGURED' })
   checks.push({ id: 'webhook_secret', ok: host.config.stripe.mode === 'fake' || Boolean(host.config.stripe.webhookSecret), level: host.config.stripe.webhookSecret || host.config.stripe.mode === 'fake' ? 'pass' : 'fail', code: host.config.stripe.webhookSecret ? undefined : 'WEBHOOK_SECRET_MISSING' })

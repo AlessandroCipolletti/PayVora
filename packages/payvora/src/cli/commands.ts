@@ -54,7 +54,7 @@ export async function migrateStatusCommand(env: NodeJS.ProcessEnv = process.env)
   const payvora = new Payvora(configFromEnv(env))
   try {
     await payvora.readyPromise()
-    return await payvora.store.migrationReport()
+    return await payvora.store.migrationReport(payvora.config.features)
   } finally {
     await payvora.close()
   }
@@ -75,7 +75,7 @@ export function configValidateCommand(env: NodeJS.ProcessEnv = process.env) {
 
 export async function discoveryExportCommand(env: NodeJS.ProcessEnv = process.env) {
   const config = resolveConfig(configFromEnv(env))
-  const payvora = new Payvora({ storage: { databaseUrl: config.databaseUrl }, stripe: config.stripe, currency: config.currency, liveAuthorized: config.liveAuthorized, verifiedChannels: config.verifiedChannels, now: config.now })
+  const payvora = new Payvora({ storage: { databaseUrl: config.databaseUrl }, stripe: config.stripe, currency: config.currency, liveAuthorized: config.liveAuthorized, verifiedChannels: config.verifiedChannels, now: config.now, features: config.features, featureEnv: null })
   try {
     await payvora.readyPromise()
     const services = await payvora.services.list()
@@ -287,7 +287,7 @@ function readDoc(relative: string): string | null {
 
 export async function reconcileCommand(env: NodeJS.ProcessEnv = process.env, options: { apply?: boolean; enableTaxOnExistingSubscriptions?: boolean } = {}) {
   const config = resolveConfig(configFromEnv(env))
-  const payvora = new Payvora({ storage: { databaseUrl: config.databaseUrl }, stripe: config.stripe, now: config.now })
+  const payvora = new Payvora({ storage: { databaseUrl: config.databaseUrl }, stripe: config.stripe, now: config.now, features: config.features, featureEnv: null })
   try {
     return { ...(await payvora.reconcile({ dryRun: !options.apply, enableTaxOnExistingSubscriptions: Boolean(options.enableTaxOnExistingSubscriptions) })), config: redactConfig(config) }
   } finally {
@@ -296,6 +296,7 @@ export async function reconcileCommand(env: NodeJS.ProcessEnv = process.env, opt
 }
 
 const ENV_EXAMPLE = `PAYVORA_DATABASE_URL=sqlite:./payvora.sqlite
+PAYVORA_FEATURES=all
 PAYVORA_STRIPE_MODE=fake
 PAYVORA_STRIPE_API_VERSION=2026-11-18.endive
 PAYVORA_STRIPE_SECRET_KEY=sk_test_replace_me
@@ -337,6 +338,7 @@ import { createPayvoraHandler } from 'payvora/http'
 
 const payvora = createPayvora({
   storage: { databaseUrl: process.env.PAYVORA_DATABASE_URL! },
+  features: process.env.PAYVORA_FEATURES,
   stripe: {
     secretKey: process.env.PAYVORA_STRIPE_SECRET_KEY,
     webhookSecret: process.env.PAYVORA_STRIPE_WEBHOOK_SECRET,

@@ -31,6 +31,8 @@ export async function createTestPayvora(options: TestPayvoraOptions = {}): Promi
   const payvora = createPayvora(
     {
       storage: { databaseUrl: options.databaseUrl ?? 'sqlite::memory:' },
+      features: 'all',
+      featureEnv: null,
       autoMigrate: true,
       now: options.now,
       verifiedChannels: ['checkout', 'spt', 'mpp'],

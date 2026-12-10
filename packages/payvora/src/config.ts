@@ -1,4 +1,6 @@
 import { PayvoraError } from './errors.js'
+import { resolveConfiguredFeatures } from './features/configured.js'
+import type { FeatureId } from './features/registry.js'
 import { isStripeApiVersion, STRIPE_API_VERSION } from './stripe/version.js'
 
 export type PaymentChannel = 'checkout' | 'spt' | 'mpp'
@@ -63,6 +65,9 @@ export interface PayvoraConfigInput {
     batchSize?: number
     autoPruneInWorker?: boolean
   }
+  features?: string | readonly string[]
+  /** Null means the env var was already checked and is absent. Omit to read process.env. */
+  featureEnv?: string | null
   stripe?: {
     secretKey?: string
     webhookSecret?: string
@@ -99,6 +104,7 @@ export interface ResolvedConfig {
   webhookVerifier?: WebhookVerifier
   beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
   trialFailedCardCap: number
+  features: readonly FeatureId[]
   retention: {
     webhookInboxDays: number
     publishedOutboxDays: number
@@ -242,6 +248,33 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
     throw new PayvoraError('INVALID_INPUT', { field: 'stripe.apiVersion' })
   }
   const tax = resolveTax(input.stripe)
+  const channels = asChannels(input.stripe?.channels, mode === 'fake' ? ['checkout'] : input.stripe?.secretKey ? ['checkout'] : [])
+  const retention = {
+    webhookInboxDays: retentionDays(input.retention?.webhookInboxDays, 30, 'retention.webhookInboxDays'),
+    publishedOutboxDays: retentionDays(input.retention?.publishedOutboxDays, 30, 'retention.publishedOutboxDays'),
+    expiredChallengesDays: retentionDays(input.retention?.expiredChallengesDays, 7, 'retention.expiredChallengesDays'),
+    settledReservationsDays: retentionDays(input.retention?.settledReservationsDays, 90, 'retention.settledReservationsDays'),
+    batchSize: retentionBatch(input.retention?.batchSize),
+    autoPruneInWorker: input.retention?.autoPruneInWorker === true,
+  }
+  const envFeatures = input.featureEnv === undefined ? process.env.PAYVORA_FEATURES : input.featureEnv
+  const features = resolveConfiguredFeatures({ code: input.features, env: envFeatures })
+  const machine = channels.filter((channel) => channel === 'spt' || channel === 'mpp')
+  if (machine.length > 0 && !features.includes('agent-payments')) {
+    const named = machine.map((channel) => `"${channel}"`).join(' and ')
+    throw new PayvoraError(
+      'INVALID_CONFIG',
+      { field: 'stripe.channels', feature: 'agent-payments', channels: machine },
+      `Channel ${named} requires "agent-payments". Add 'agent-payments' to features.`,
+    )
+  }
+  if (input.allowNegativeCreditBalance === true && !features.includes('credit-debt')) {
+    throw new PayvoraError(
+      'INVALID_CONFIG',
+      { field: 'allowNegativeCreditBalance', feature: 'credit-debt' },
+      `allowNegativeCreditBalance requires "credit-debt". Add 'credit-debt' to features.`,
+    )
+  }
   return {
     databaseUrl: input.storage.databaseUrl,
     sqliteDriver,
@@ -263,20 +296,14 @@ export function resolveConfig(input: PayvoraConfigInput): ResolvedConfig {
     webhookVerifier: input.webhookVerifier,
     beforeStartTrial: input.beforeStartTrial,
     trialFailedCardCap: clampCardCap(input.trialFailedCardCap),
-    retention: {
-      webhookInboxDays: retentionDays(input.retention?.webhookInboxDays, 30, 'retention.webhookInboxDays'),
-      publishedOutboxDays: retentionDays(input.retention?.publishedOutboxDays, 30, 'retention.publishedOutboxDays'),
-      expiredChallengesDays: retentionDays(input.retention?.expiredChallengesDays, 7, 'retention.expiredChallengesDays'),
-      settledReservationsDays: retentionDays(input.retention?.settledReservationsDays, 90, 'retention.settledReservationsDays'),
-      batchSize: retentionBatch(input.retention?.batchSize),
-      autoPruneInWorker: input.retention?.autoPruneInWorker === true,
-    },
+    features,
+    retention,
     stripe: {
       secretKey: input.stripe?.secretKey,
       webhookSecret: input.stripe?.webhookSecret,
       businessProfileId: input.stripe?.businessProfileId,
       mode,
-      channels: asChannels(input.stripe?.channels, mode === 'fake' ? ['checkout'] : input.stripe?.secretKey ? ['checkout'] : []),
+      channels,
       tax,
       fetchImpl: input.stripe?.fetchImpl ?? fetch,
       requestMetadataTag: input.stripe?.requestMetadataTag,
@@ -314,6 +341,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): PayvoraConf
       batchSize: envInt(env.PAYVORA_RETENTION_BATCH_SIZE),
       autoPruneInWorker: env.PAYVORA_RETENTION_AUTO_PRUNE === 'true',
     },
+    featureEnv: env.PAYVORA_FEATURES?.trim() ? env.PAYVORA_FEATURES : null,
     stripe: {
       secretKey: env.PAYVORA_STRIPE_SECRET_KEY,
       webhookSecret: env.PAYVORA_STRIPE_WEBHOOK_SECRET,
@@ -347,9 +375,21 @@ export function validateConfigEnv(env: NodeJS.ProcessEnv = process.env): { ok: b
   for (const channel of channels) {
     if (!CHANNELS.has(channel as PaymentChannel)) issues.push(`Unknown payment channel: ${channel}`)
   }
+  if (env.PAYVORA_FEATURES?.trim()) {
+    try {
+      resolveConfiguredFeatures({ env: env.PAYVORA_FEATURES })
+    } catch (error) {
+      issues.push(error instanceof Error ? error.message : 'PAYVORA_FEATURES is invalid')
+    }
+  }
   if (issues.length) return { ok: false, issues }
   try {
-    resolveConfig(configFromEnv(env))
+    const input = configFromEnv(env)
+    if (!env.PAYVORA_FEATURES?.trim()) {
+      input.features = 'all'
+      input.featureEnv = null
+    }
+    resolveConfig(input)
     return { ok: true, issues: [] }
   } catch (error) {
     return { ok: false, issues: [error instanceof Error ? error.message : 'Invalid config'] }

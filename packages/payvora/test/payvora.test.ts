@@ -250,7 +250,7 @@ test('phase 2 discounts, schedules, and admin http', async () => {
   assert.ok(openapiBody.paths['/v1/admin/discounts'].post)
   assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, `features ${FEATURE_IDS.length + 1}/${FEATURE_IDS.length + 1}`)
   assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'outbox')?.detail, 'pending 0, dead 0')
-  const freshStatus = await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })
+  const freshStatus = await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_FEATURES: 'all', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })
   assert.equal(freshStatus.migrated, false)
   assert.equal(freshStatus.pending.length, FEATURE_IDS.length + 1)
   void expired
@@ -762,20 +762,20 @@ test('SPT and MPP charge once across retries, conflicts, and HTTP', async () => 
   await assert.rejects(() => checkoutOnly.payvora.orders.paySpt({ orderId: offOrder.orderId, accessToken: offOrder.accessToken!, sharedPaymentToken: 'spt', idempotencyKey: 'off' }), (error: PayvoraError) => error.code === 'CHANNEL_UNAVAILABLE')
   await checkoutOnly.payvora.close()
 
-  const bare = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, autoMigrate: true, stripe: { mode: 'fake', channels: ['checkout', 'spt', 'mpp'] } })
+  const bare = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, features: 'all', featureEnv: null, autoMigrate: true, stripe: { mode: 'fake', channels: ['checkout', 'spt', 'mpp'] } })
   await bare.migrate()
   const bareCaps = bare.discovery.paymentCapabilities()
   assert.equal(bareCaps.channels.find((channel) => channel.id === 'spt')?.configured, true)
   assert.equal(bareCaps.channels.find((channel) => channel.id === 'mpp')?.configured, false)
   assert.equal(bareCaps.channels.every((channel) => channel.enabledLive === false), true)
   await bare.close()
-  const live = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, autoMigrate: true, liveAuthorized: true, stripe: { mode: 'live', secretKey: 'sk_live_example', webhookSecret: 'whsec_example', channels: ['spt', 'mpp'], businessProfileId: 'profile_live' } })
+  const live = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, features: 'all', featureEnv: null, autoMigrate: true, liveAuthorized: true, stripe: { mode: 'live', secretKey: 'sk_live_example', webhookSecret: 'whsec_example', channels: ['spt', 'mpp'], businessProfileId: 'profile_live' } })
   await live.migrate()
   const liveCaps = live.discovery.paymentCapabilities()
   assert.equal(liveCaps.channels.find((channel) => channel.id === 'spt')?.enabledLive, true)
   assert.equal(liveCaps.channels.find((channel) => channel.id === 'mpp')?.enabledLive, true)
   await live.close()
-  const liveNoProfile = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, autoMigrate: true, liveAuthorized: true, stripe: { mode: 'live', secretKey: 'sk_live_example', webhookSecret: 'whsec_example', channels: ['spt', 'mpp'] } })
+  const liveNoProfile = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, features: 'all', featureEnv: null, autoMigrate: true, liveAuthorized: true, stripe: { mode: 'live', secretKey: 'sk_live_example', webhookSecret: 'whsec_example', channels: ['spt', 'mpp'] } })
   await liveNoProfile.migrate()
   const noProfileCaps = liveNoProfile.discovery.paymentCapabilities()
   assert.equal(noProfileCaps.channels.find((channel) => channel.id === 'spt')?.enabledLive, true)
@@ -802,7 +802,7 @@ test('http owner routes, bad webhook, live gate, manifest, cli, mcp', async () =
   }
   assert.match(listed.result?.content?.[0]?.text ?? '', /checkout/)
 
-  const live = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, autoMigrate: true, stripe: { mode: 'live', secretKey: 'sk_live_example', webhookSecret: 'whsec_example', channels: ['checkout'] } })
+  const live = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, features: 'all', featureEnv: null, autoMigrate: true, stripe: { mode: 'live', secretKey: 'sk_live_example', webhookSecret: 'whsec_example', channels: ['checkout'] } })
   await live.migrate()
   const livePlan = await live.catalog.upsertPlan({ slug: 'live', name: 'Live', creditsPerPeriod: 10, fullMonthlyListAmountCents: 100, discountedMonthlyAmountCents: 100, annualDisplayMonthlyAmountCents: 80 })
   await assert.rejects(() => live.catalog.syncPlan(livePlan.id), (error: PayvoraError) => error.code === 'LIVE_MODE_NOT_AUTHORIZED')
@@ -829,7 +829,7 @@ test('http owner routes, bad webhook, live gate, manifest, cli, mcp', async () =
 
   const dir = mkdtempSync(path.join(tmpdir(), 'payvora-'))
   const databaseUrl = `sqlite:${dir}/payvora.sqlite`
-  const env = { ...process.env, PAYVORA_DATABASE_URL: databaseUrl, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
+  const env = { ...process.env, PAYVORA_DATABASE_URL: databaseUrl, PAYVORA_FEATURES: 'all', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
   const before = await doctorCommand(env)
   assert.equal(before.ok, false)
   await migrateCommand(env)
@@ -853,7 +853,7 @@ test('http owner routes, bad webhook, live gate, manifest, cli, mcp', async () =
   assert.match(mysqlSchema, /DEFAULT \('usd'\)/)
   assert.match(schemaSql('postgres'), /"interval" TEXT NOT NULL/)
   if (process.env.PAYVORA_MYSQL_URL) {
-    const mysql = createPayvora({ storage: { databaseUrl: process.env.PAYVORA_MYSQL_URL }, stripe: { mode: 'fake', channels: ['checkout'] } })
+    const mysql = createPayvora({ storage: { databaseUrl: process.env.PAYVORA_MYSQL_URL }, features: 'all', featureEnv: null, stripe: { mode: 'fake', channels: ['checkout'] } })
     await mysql.migrate()
     const plan = await mysql.catalog.upsertPlan({
       slug: `mysql-${Date.now()}`,
@@ -889,19 +889,23 @@ test('http owner routes, bad webhook, live gate, manifest, cli, mcp', async () =
     (error: unknown) => error instanceof PayvoraError && error.code === 'INVALID_INPUT',
   )
 
-  const unmigrated = createPayvora({ storage: { databaseUrl: `sqlite:${dir}/fresh.sqlite` }, stripe: { mode: 'fake', channels: ['checkout'] } })
+  const unmigrated = createPayvora({ storage: { databaseUrl: `sqlite:${dir}/fresh.sqlite` }, features: 'all', featureEnv: null, stripe: { mode: 'fake', channels: ['checkout'] } })
   await unmigrated.readyPromise()
   await assert.rejects(() => unmigrated.catalog.listPlans(), (error: PayvoraError) => error.code === 'MIGRATION_REQUIRED')
   await unmigrated.close()
 
   const previous = process.env.PAYVORA_DATABASE_URL
+  const previousFeatures = process.env.PAYVORA_FEATURES
   process.env.PAYVORA_DATABASE_URL = databaseUrl
+  process.env.PAYVORA_FEATURES = 'all'
   process.env.PAYVORA_STRIPE_MODE = 'fake'
   process.env.PAYVORA_STRIPE_WEBHOOK_SECRET = 'whsec_test'
   assert.equal(await cliMain(['node', 'payvora', 'info', '--json']), 0)
   assert.equal(await cliMain(['node', 'payvora', 'migrate', 'status', '--json']), 0)
   if (previous === undefined) delete process.env.PAYVORA_DATABASE_URL
   else process.env.PAYVORA_DATABASE_URL = previous
+  if (previousFeatures === undefined) delete process.env.PAYVORA_FEATURES
+  else process.env.PAYVORA_FEATURES = previousFeatures
 
   await payvora.close()
 })
@@ -938,7 +942,7 @@ test('phase 5 agent surfaces', async () => {
   assert.match(readFileSync(path.join(fixture, 'payvora.host.example.ts'), 'utf8'), /App Router/)
   assert.match(readFileSync(path.join(fixture, 'payvora.host.example.ts'), 'utf8'), /seedStarterCatalog/)
   const workerDir = mkdtempSync(path.join(tmpdir(), 'payvora-worker-'))
-  const workerEnv = { PAYVORA_DATABASE_URL: `sqlite:${workerDir}/payvora.sqlite`, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
+  const workerEnv = { PAYVORA_DATABASE_URL: `sqlite:${workerDir}/payvora.sqlite`, PAYVORA_FEATURES: 'all', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
   await migrateCommand(workerEnv)
   assert.equal(validateIntegration(workerEnv).ok, true)
   assert.equal((await getDiagnostics(workerEnv)).ok, true)
@@ -990,7 +994,7 @@ test('phase 5 agent surfaces', async () => {
   const missing = configValidateCommand({})
   assert.equal(missing.ok, false)
   const exportDir = mkdtempSync(path.join(tmpdir(), 'payvora-export-'))
-  const exportEnv = { PAYVORA_DATABASE_URL: `sqlite:${exportDir}/payvora.sqlite`, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_SECRET_KEY: 'sk_test_hidden', PAYVORA_CHANNELS: 'checkout' }
+  const exportEnv = { PAYVORA_DATABASE_URL: `sqlite:${exportDir}/payvora.sqlite`, PAYVORA_FEATURES: 'all', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_SECRET_KEY: 'sk_test_hidden', PAYVORA_CHANNELS: 'checkout' }
   const valid = configValidateCommand(exportEnv)
   assert.equal(valid.ok, true)
   await migrateCommand(exportEnv)
@@ -1000,7 +1004,7 @@ test('phase 5 agent surfaces', async () => {
   assert.equal(stripeConfig.hasSecretKey, true)
   rmSync(exportDir, { recursive: true, force: true })
 
-  const bare = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, autoMigrate: true, stripe: { mode: 'fake', channels: ['checkout', 'mpp'] } })
+  const bare = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, features: 'all', featureEnv: null, autoMigrate: true, stripe: { mode: 'fake', channels: ['checkout', 'mpp'] } })
   await bare.migrate()
   const report = await bare.doctor()
   assert.equal(report.checks.find((check) => check.id === 'business_profile')?.level, 'warn')
@@ -1029,12 +1033,12 @@ test('phase 5 agent surfaces', async () => {
   const staleAt = new Date(Date.now() - 20 * 60 * 1000).toISOString()
   await stalePay.payvora.store.db.run('UPDATE payvora_payment_attempts SET updated_at=? WHERE order_id=?', [staleAt, order.orderId])
   await stalePay.payvora.close()
-  const appliedReconcile = await reconcileCommand({ ...process.env, PAYVORA_DATABASE_URL: databaseUrl, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }, { apply: true })
+  const appliedReconcile = await reconcileCommand({ ...process.env, PAYVORA_DATABASE_URL: databaseUrl, PAYVORA_FEATURES: 'all', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }, { apply: true })
   assert.ok(appliedReconcile.expiredAttempts.length >= 1)
   rmSync(databaseDir, { recursive: true, force: true })
 
   const planDir = mkdtempSync(path.join(tmpdir(), 'payvora-plan-'))
-  const planEnv = { PAYVORA_DATABASE_URL: `sqlite:${planDir}/payvora.sqlite`, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
+  const planEnv = { PAYVORA_DATABASE_URL: `sqlite:${planDir}/payvora.sqlite`, PAYVORA_FEATURES: 'all', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
   const before = await migratePlanCommand(planEnv)
   assert.equal(before.applyNeeded, true)
   await migrateCommand(planEnv)
@@ -1109,7 +1113,7 @@ test('phase 5 agent surfaces', async () => {
 
   const child = spawn(process.execPath, ['dist/cli/main.js', 'mcp'], {
     cwd: path.resolve(import.meta.dirname, '..'),
-    env: { ...process.env, PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' },
+    env: { ...process.env, PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_FEATURES: 'all', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' })}\n`)
@@ -1414,7 +1418,7 @@ test('m2m catalog, multi-currency, and account purchases', async () => {
   await payvora.close()
 
   const dir = mkdtempSync(path.join(tmpdir(), 'payvora-catalog-'))
-  const seededCli = await catalogCommand('seed', { PAYVORA_DATABASE_URL: `sqlite:${dir}/payvora.sqlite`, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }, undefined, { starter: true })
+  const seededCli = await catalogCommand('seed', { PAYVORA_DATABASE_URL: `sqlite:${dir}/payvora.sqlite`, PAYVORA_FEATURES: 'all', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }, undefined, { starter: true })
   assert.equal(seededCli !== null && typeof seededCli === 'object' && 'planId' in seededCli, true)
   rmSync(dir, { recursive: true, force: true })
 })

@@ -8,6 +8,12 @@ export function createAccounts(host: ModuleHost) {
     ensure: async (accountId: string, userId?: string) => (await host.use()).ensureAccount(accountId, userId),
     get: async (accountId: string) => host.billingView(accountId),
     updateSettings: async (input: { accountId: string; autoPurchaseExtraCredits?: boolean; overageEnabled?: boolean }) => {
+      if (input.autoPurchaseExtraCredits !== undefined && !host.config.features.includes('auto-top-up')) {
+        throw new PayvoraError('INVALID_CONFIG', { field: 'autoPurchaseExtraCredits', feature: 'auto-top-up' }, `autoPurchaseExtraCredits requires "auto-top-up". Add 'auto-top-up' to features.`)
+      }
+      if (input.overageEnabled !== undefined && !host.config.features.includes('metered-overage')) {
+        throw new PayvoraError('INVALID_CONFIG', { field: 'overageEnabled', feature: 'metered-overage' }, `overageEnabled requires "metered-overage". Add 'metered-overage' to features.`)
+      }
       const store = await host.use()
       const account = await store.getAccount(input.accountId)
       if (!account) throw new PayvoraError('ACCOUNT_NOT_FOUND')

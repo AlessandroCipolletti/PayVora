@@ -78,6 +78,8 @@ test('sqlite uses better-sqlite3 by default and can force the node fallback', as
 
   const warned = createPayvora({
     storage: { databaseUrl: 'sqlite::memory:', sqlite: 'node:sqlite' },
+    features: 'all',
+    featureEnv: null,
     autoMigrate: true,
     stripe: { mode: 'fake', secretKey: 'sk_test_fake', webhookSecret: 'whsec_test', channels: ['checkout'] },
   })
@@ -90,6 +92,8 @@ test('sqlite uses better-sqlite3 by default and can force the node fallback', as
 
   const current = createPayvora({
     storage: { databaseUrl: 'sqlite::memory:' },
+    features: 'all',
+    featureEnv: null,
     autoMigrate: true,
     stripe: { mode: 'fake', secretKey: 'sk_test_fake', webhookSecret: 'whsec_test', channels: ['checkout'] },
   })

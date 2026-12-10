@@ -298,6 +298,8 @@ test('past-due refetch, setup intent recovery, uncollectible invoices, and save 
   const open = createPayvora(
     {
       storage: { databaseUrl: 'sqlite::memory:' },
+      features: 'all',
+      featureEnv: null,
       autoMigrate: true,
       blockDebitWhenPastDue: false,
       stripe: { mode: 'fake', secretKey: 'sk_test_fake', webhookSecret: 'whsec_test', businessProfileId: 'profile_test', channels: ['checkout'] },

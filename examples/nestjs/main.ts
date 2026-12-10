@@ -10,6 +10,8 @@ const mode = process.env.PAYVORA_STRIPE_MODE === 'live' ? 'live' : process.env.P
 const stripe = mode === 'fake' ? new FakeStripe() : null
 const payvora = createPayvora({
   storage: { databaseUrl },
+  features: 'all',
+  featureEnv: null,
   stripe: {
     mode,
     secretKey: process.env.PAYVORA_STRIPE_SECRET_KEY ?? 'sk_test_replace_me',

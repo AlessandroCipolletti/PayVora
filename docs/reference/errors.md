@@ -4,7 +4,12 @@
 
 | Code | HTTP | Retry | Meaning |
 | --- | --- | --- | --- |
-| `MIGRATION_REQUIRED` | 503 | yes | Schema is behind. Run `payvora migrate` |
+| `MIGRATION_REQUIRED` | 503 | yes | A configured feature is not migrated. Run `payvora migrate` |
+| `FEATURES_NOT_CONFIGURED` | 422 | no | Neither `PAYVORA_FEATURES` nor `features` is set |
+| `FEATURES_MISMATCH` | 422 | no | Code and `PAYVORA_FEATURES` resolve to different sets |
+| `FEATURE_DEPENDENCY_MISSING` | 422 | no | A selected feature is missing a required feature |
+| `UNKNOWN_FEATURE` | 422 | no | The feature id is not in the registry |
+| `FEATURE_HAS_ACTIVE_STATE` | 409 | no | A migrated feature that is not configured still has active data |
 | `UNSUPPORTED_DATABASE` | 400 | no | URL scheme is not sqlite, postgres, or mysql |
 | `STORAGE_DRIVER_MISSING` | 500 | no | `pg` or `mysql2` is not installed |
 | `INVALID_AMOUNT` | 422 | no | Amount is not a positive safe integer |

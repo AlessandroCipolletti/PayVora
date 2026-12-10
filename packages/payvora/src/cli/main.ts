@@ -12,7 +12,7 @@ function option(argv: string[], name: string): string | undefined {
 
 const HELP = [
   'payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconcile|prune|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp',
-  'Flags: --json --apply --enable-tax-on-existing-subscriptions --force --once --dry-run --register module --recipe nest|next|node --cwd dir --topic name --scenario name --base-url url',
+  'Flags: --json --apply --features <ids> --enable-tax-on-existing-subscriptions --force --once --dry-run --register module --recipe nest|next|node --cwd dir --topic name --scenario name --base-url url',
   '--enable-tax-on-existing-subscriptions enables automatic tax on subscriptions that do not already have it. Exclusive prices can change what existing customers pay.',
   'Buy flags: --access-token --account-token --account-id --token --credential --service-id --one-time-price-id --package-id --plan-id --channel --billing-interval --currency --quote-id --order-id --idempotency-key --success-url --cancel-url --challenge-id --reason --amount-minor --input json',
   'Catalog: upsert-plan|upsert-pack|upsert-one-time|set-price|sync --all|seed --starter',
@@ -21,43 +21,45 @@ const HELP = [
 export async function main(argv: string[]): Promise<number> {
   const args = argv.slice(2)
   const command = args[0] ?? 'info'
+  const featureFlag = option(args, '--features')
+  const env = featureFlag ? { ...process.env, PAYVORA_FEATURES: featureFlag } : process.env
   const json = flag(args, '--json') || (command !== 'docs' && command !== 'mcp')
   try {
     if (command === 'info') return print(await infoCommand(), 0, json)
     if (command === 'doctor') {
-      const report = await doctorCommand()
+      const report = await doctorCommand(env)
       return print(report, report.ok ? 0 : 1, json)
     }
-    if (command === 'migrate' && args[1] === 'status') return print(await migrateStatusCommand(), 0, json)
-    if (command === 'migrate' && args[1] === 'plan') return print(await migratePlanCommand(), 0, json)
-    if (command === 'migrate') return print(await migrateCommand(), 0, json)
+    if (command === 'migrate' && args[1] === 'status') return print(await migrateStatusCommand(env), 0, json)
+    if (command === 'migrate' && args[1] === 'plan') return print(await migratePlanCommand(env), 0, json)
+    if (command === 'migrate') return print(await migrateCommand(env), 0, json)
     if (command === 'inspect') return print(await inspectCommand(option(args, '--cwd')), 0, json)
     if (command === 'init') {
       const recipe = option(args, '--recipe')
       const selected = recipe === 'nest' || recipe === 'next' || recipe === 'node' ? recipe : undefined
       if (recipe && !selected) return print({ code: 'INVALID_INPUT', message: 'recipe must be nest, next, or node' }, 1, true)
-      return print(await initCommand({ cwd: option(args, '--cwd'), dryRun: !flag(args, '--apply'), apply: flag(args, '--apply'), force: flag(args, '--force'), seed: flag(args, '--apply'), recipe: selected }), 0, json)
+      return print(await initCommand({ cwd: option(args, '--cwd'), dryRun: !flag(args, '--apply'), apply: flag(args, '--apply'), force: flag(args, '--force'), seed: flag(args, '--apply'), recipe: selected, env }), 0, json)
     }
     if (command === 'worker' && args[1] === 'run') {
-      const result = await workerCommand(process.env, { once: flag(args, '--once'), register: option(args, '--register') })
+      const result = await workerCommand(env, { once: flag(args, '--once'), register: option(args, '--register') })
       const failed = Boolean(result && typeof result === 'object' && 'ok' in result && (result as { ok?: boolean }).ok === false)
       return print(result, failed ? 1 : 0, json)
     }
     if (command === 'catalog') {
       const rawInput = option(args, '--input')
-      const result = await catalogCommand(args[1] ?? '', process.env, rawInput ? JSON.parse(rawInput) as Record<string, unknown> : undefined, { all: flag(args, '--all'), starter: flag(args, '--starter'), planId: option(args, '--plan'), packageId: option(args, '--package'), offerId: option(args, '--offer') })
+      const result = await catalogCommand(args[1] ?? '', env, rawInput ? JSON.parse(rawInput) as Record<string, unknown> : undefined, { all: flag(args, '--all'), starter: flag(args, '--starter'), planId: option(args, '--plan'), packageId: option(args, '--package'), offerId: option(args, '--offer') })
       const failed = Boolean(result && typeof result === 'object' && 'ok' in result && (result as { ok?: boolean }).ok === false)
       return print(result, failed ? 1 : 0, json)
     }
     if (command === 'docs') return print(docsCommand(option(args, '--topic') ?? 'configuration'), 0, flag(args, '--json'))
-    if (command === 'reconcile') return print(await reconcileCommand(process.env, { apply: flag(args, '--apply'), enableTaxOnExistingSubscriptions: flag(args, '--enable-tax-on-existing-subscriptions') }), 0, json)
-    if (command === 'prune') return print(await pruneCommand(process.env, { dryRun: flag(args, '--dry-run') }), 0, json)
+    if (command === 'reconcile') return print(await reconcileCommand(env, { apply: flag(args, '--apply'), enableTaxOnExistingSubscriptions: flag(args, '--enable-tax-on-existing-subscriptions') }), 0, json)
+    if (command === 'prune') return print(await pruneCommand(env, { dryRun: flag(args, '--dry-run') }), 0, json)
     if (command === 'manifest') return print((await import('../manifest/index.js')).readManifest(), 0, true)
     if (command === 'config' && args[1] === 'validate') {
-      const report = configValidateCommand()
+      const report = configValidateCommand(env)
       return print(report, report.ok ? 0 : 1, json)
     }
-    if (command === 'discovery' && args[1] === 'export') return print(await discoveryExportCommand(), 0, json)
+    if (command === 'discovery' && args[1] === 'export') return print(await discoveryExportCommand(env), 0, json)
     if (command === 'test') {
       const name = option(args, '--scenario')
       if (!name) return print({ code: 'INVALID_INPUT', message: 'Missing --scenario' }, 1, true)
@@ -69,7 +71,7 @@ export async function main(argv: string[]): Promise<number> {
       return print(result, failed ? 1 : 0, json)
     }
     if (command === 'mcp') {
-      await serveMcp()
+      await serveMcp(env)
       return 0
     }
     if (command === '--help' || command === 'help') {

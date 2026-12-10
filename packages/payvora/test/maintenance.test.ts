@@ -116,7 +116,7 @@ test('the prune command, worker flag, and admin route follow the retention switc
   await seeded.payvora.store.beginWebhook('evt_cli', 'invoice.paid', {})
   await seeded.payvora.store.finishWebhook('evt_cli')
   await seeded.payvora.close()
-  const env = { PAYVORA_DATABASE_URL: databaseUrl, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
+  const env = { PAYVORA_DATABASE_URL: databaseUrl, PAYVORA_FEATURES: 'all', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
   const dry = await pruneCommand(env, { dryRun: true })
   assert.equal(dry.dryRun, true)
   assert.equal(dry.webhookInbox, 1)
@@ -132,7 +132,7 @@ test('the prune command, worker flag, and admin route follow the retention switc
   await workerSeed.payvora.close()
   const registerPath = path.join(workerDir, 'register.mjs')
   writeFileSync(registerPath, 'export default async function register() {}\n')
-  const workerEnv = { PAYVORA_DATABASE_URL: workerUrl, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
+  const workerEnv = { PAYVORA_DATABASE_URL: workerUrl, PAYVORA_FEATURES: 'all', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
   await workerCommand(workerEnv, { once: true, register: registerPath })
   const stillThere = await createTestPayvora({ databaseUrl: workerUrl })
   assert.equal(await stillThere.payvora.store.webhookInboxStatus('evt_worker'), 'handled')
@@ -155,5 +155,5 @@ test('retention days and batch size must be positive integers', async () => {
   const invalid = configValidateCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_RETENTION_AUTO_PRUNE: 'yes' })
   assert.equal(invalid.ok, false)
   const dir = mkdtempSync(path.join(tmpdir(), 'payvora-unmigrated-'))
-  await assert.rejects(() => pruneCommand({ PAYVORA_DATABASE_URL: `sqlite:${dir}/payvora.sqlite`, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }, { dryRun: true }), (error: PayvoraError) => error.code === 'MIGRATION_REQUIRED')
+  await assert.rejects(() => pruneCommand({ PAYVORA_DATABASE_URL: `sqlite:${dir}/payvora.sqlite`, PAYVORA_FEATURES: 'all', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }, { dryRun: true }), (error: PayvoraError) => error.code === 'MIGRATION_REQUIRED')
 })

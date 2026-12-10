@@ -1,4 +1,5 @@
 import type { ResolvedTax } from '../../config.js'
+import type { FeatureId } from '../../features/registry.js'
 import type { PayvoraStore } from '../../storage/store.js'
 import type { StripePort } from '../../stripe/types.js'
 
@@ -20,6 +21,7 @@ export interface ModuleHost {
     webhookVerifier?: (input: { rawBody: string; signature: string; secret?: string; nowMs: number }) => void | Promise<void>
     beforeStartTrial?: (input: { accountId: string; cardFingerprint: string | null; cardFunding: string | null; paymentMethodId: string }) => void | Promise<void>
     trialFailedCardCap: number
+    features: readonly FeatureId[]
     retention: {
       webhookInboxDays: number
       publishedOutboxDays: number

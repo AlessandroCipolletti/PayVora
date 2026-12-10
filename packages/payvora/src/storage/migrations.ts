@@ -184,6 +184,6 @@ export async function runMigrations(host: MigrationHost, features: readonly Feat
       await applyFeature(host, feature)
     }
   }
-  const status = await readMigrationStatus(host.db, 'all')
+  const status = await readMigrationStatus(host.db, features)
   host.migrated = status.migrated
 }

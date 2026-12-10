@@ -1,6 +1,6 @@
 # CLI
 
-`payvora` reads `PAYVORA_*` from the environment. `--json` is the default except for `docs` and `mcp`.
+`payvora` reads `PAYVORA_*` from the environment. `--features` replaces `PAYVORA_FEATURES` for that command. `--json` is the default except for `docs` and `mcp`.
 
 ```text
 payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconcile|prune|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp

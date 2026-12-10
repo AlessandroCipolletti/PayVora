@@ -10,6 +10,31 @@ export const ERRORS = {
     retryable: true,
     message: 'Database schema is not migrated. Run payvora migrate.',
   },
+  FEATURES_NOT_CONFIGURED: {
+    httpStatus: 422,
+    retryable: false,
+    message: 'Set PAYVORA_FEATURES or pass features to createPayvora.',
+  },
+  FEATURES_MISMATCH: {
+    httpStatus: 422,
+    retryable: false,
+    message: 'PAYVORA_FEATURES and features do not resolve to the same set.',
+  },
+  FEATURE_DEPENDENCY_MISSING: {
+    httpStatus: 422,
+    retryable: false,
+    message: 'A selected feature is missing a required feature.',
+  },
+  UNKNOWN_FEATURE: {
+    httpStatus: 422,
+    retryable: false,
+    message: 'Unknown feature id.',
+  },
+  FEATURE_HAS_ACTIVE_STATE: {
+    httpStatus: 409,
+    retryable: false,
+    message: 'A migrated feature that is not configured still has active data.',
+  },
   UNSUPPORTED_DATABASE: {
     httpStatus: 400,
     retryable: false,

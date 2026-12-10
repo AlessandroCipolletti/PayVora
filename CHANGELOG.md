@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Feature selection
+
+`PAYVORA_FEATURES` or `createPayvora({ features })` is required. The CLI `--features` flag replaces the env var. Presets and ids must resolve to the same set when both are set. A missing requirement, an unknown id, `spt` or `mpp` without `agent-payments`, and a catalog or config field owned by a disabled feature fail closed. A configured feature that is not migrated fails until `payvora migrate`, unless `autoMigrate` is on. A migrated feature that is not configured and still has active data fails startup. With no active data, doctor warns.
+
 ### Feature baselines
 
 `payvora migrate` applies one baseline per feature, including core, in dependency order. Until feature selection is configured, that is every feature, so existing callers still get the full schema. Shared columns stay on the core tables. A database whose old schema table is at version 3, and whose DDL matches those baselines, is marked migrated and enabled without rewriting rows. The old version table stays. `payvora migrate status` and `payvora migrate plan` report each feature. The migration is safe to run again.

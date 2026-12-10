@@ -57,6 +57,8 @@ test('createPayvora sends the configured Stripe version', async () => {
   const seen: string[] = []
   const payvora = createPayvora({
     storage: { databaseUrl: 'sqlite::memory:' },
+    features: 'all',
+    featureEnv: null,
     autoMigrate: true,
     stripe: {
       mode: 'test',
@@ -124,6 +126,8 @@ test('a webhook from another api version is still handled and doctor warns', asy
 
   const overridden = createPayvora({
     storage: { databaseUrl: 'sqlite::memory:' },
+    features: 'all',
+    featureEnv: null,
     autoMigrate: true,
     stripe: { mode: 'fake', apiVersion: '2025-03-31.basil' },
   })

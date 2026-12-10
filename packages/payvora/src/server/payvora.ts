@@ -19,6 +19,7 @@ import { createMaintenance } from './modules/maintenance.js'
 import { createWebhooks } from './modules/webhooks.js'
 import { configFromEnv, redactConfig, resolveConfig, type LockAdapter, type PayvoraConfigInput, type ResolvedConfig, type PaymentChannel } from '../config.js'
 import { PayvoraError } from '../errors.js'
+import { activeStateMessage, dormantFeatures } from '../features/active-state.js'
 import { openDriver } from '../storage/driver.js'
 import { REQUIRED_SCHEMA_VERSION } from '../storage/baselines.js'
 import type { FeatureMigrationReport } from '../storage/migrations.js'
@@ -237,26 +238,36 @@ export class Payvora {
     const driver = await openDriver(this.config.databaseUrl, this.config.sqliteDriver ? { sqlite: this.config.sqliteDriver } : undefined)
     this.storeInstance = new PayvoraStore(driver, this.config.now)
     this.storeInstance.reportAmount = (currency, amountCents, at) => this.reportingOf(currency, amountCents, at)
-    if (this.config.autoMigrate) await this.storeInstance.migrate()
+    if (this.config.autoMigrate) await this.storeInstance.migrateSelection(this.config.features)
   }
 
   private async use(): Promise<PayvoraStore> {
     await this.ready
     const store = this.store
-    if (!store.migrated) {
-      const status = await store.migrationReport()
+    if (!store.featuresChecked) {
+      const status = await store.migrationReport(this.config.features)
       if (!status.migrated) {
-        throw new PayvoraError('MIGRATION_REQUIRED')
+        throw new PayvoraError(
+          'MIGRATION_REQUIRED',
+          { features: status.pending },
+          `Features are not migrated: ${status.pending.join(', ')}. Run payvora migrate.`,
+        )
+      }
+      const dormant = await dormantFeatures(store.db, this.config.features, this.config.now().toISOString())
+      const active = dormant.filter((item) => item.active)
+      if (active.length > 0) {
+        throw new PayvoraError('FEATURE_HAS_ACTIVE_STATE', { features: active.map((item) => item.feature) }, activeStateMessage(active))
       }
       store.migrated = true
+      store.featuresChecked = true
     }
     return store
   }
 
   async migrate(): Promise<FeatureMigrationReport> {
     await this.ready
-    await this.store.migrate()
-    return this.store.migrationReport()
+    await this.store.migrateSelection(this.config.features)
+    return this.store.migrationReport(this.config.features)
   }
 
   async close(): Promise<void> {

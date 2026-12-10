@@ -147,6 +147,8 @@ test('webhook secret rotation, retry, and a custom verifier', async () => {
   const custom = createPayvora(
     {
       storage: { databaseUrl: 'sqlite::memory:' },
+      features: 'all',
+      featureEnv: null,
       autoMigrate: true,
       stripe: { mode: 'fake', webhookSecret: 'whsec_unused' },
       webhookVerifier(input) {
@@ -180,7 +182,7 @@ test('locks release completed keys and hosts can replace the lock', async () => 
     },
   }
   const opened = await createTestPayvora()
-  const payvora = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, autoMigrate: true, stripe: { mode: 'fake' } }, { stripe: opened.stripe, lock })
+  const payvora = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, features: 'all', featureEnv: null, autoMigrate: true, stripe: { mode: 'fake' } }, { stripe: opened.stripe, lock })
   await payvora.migrate()
   await assert.rejects(() => payvora.credits.tryDebitWithAutoTopUp({ accountId: 'missing', amount: 1, reason: 'x', idempotencyKey: 'lock-1' }), (error: PayvoraError) => error.code === 'ACCOUNT_NOT_FOUND')
   assert.equal(used, 1)

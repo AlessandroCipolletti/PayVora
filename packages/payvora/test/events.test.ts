@@ -95,7 +95,7 @@ test('the worker drains a pending outbox row', async () => {
   await payvora.close()
   const registerPath = path.join(dir, 'register.mjs')
   writeFileSync(registerPath, 'export default async function register() {}\n')
-  const env = { PAYVORA_DATABASE_URL: databaseUrl, PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
+  const env = { PAYVORA_DATABASE_URL: databaseUrl, PAYVORA_FEATURES: 'all', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' }
   const ran = await workerCommand(env, { once: true, register: registerPath })
   assert.equal('processed' in ran && ran.processed, false)
   const driver = await openDriver(databaseUrl)

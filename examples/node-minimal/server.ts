@@ -5,6 +5,8 @@ import { createPayvoraHandler } from '../../packages/payvora/dist/http/index.js'
 const databaseUrl = process.env.PAYVORA_DATABASE_URL ?? 'sqlite:./payvora.sqlite'
 const payvora = createPayvora({
   storage: { databaseUrl },
+  features: 'all',
+  featureEnv: null,
   stripe: {
     mode: process.env.PAYVORA_STRIPE_MODE === 'live' ? 'live' : process.env.PAYVORA_STRIPE_MODE === 'test' ? 'test' : 'fake',
     secretKey: process.env.PAYVORA_STRIPE_SECRET_KEY ?? 'sk_test_replace_me',

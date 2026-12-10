@@ -13,6 +13,13 @@ function acceptedBehavior(value: string | null | undefined): TaxBehavior | null 
   throw new PayvoraError('INVALID_INPUT', { field: 'taxBehavior' })
 }
 
+function requireCatalogFeature(host: ModuleHost, feature: 'auto-top-up' | 'metered-overage', field: string): void {
+  if (host.config.features.includes(feature)) {
+    return
+  }
+  throw new PayvoraError('INVALID_CONFIG', { field, feature }, `${field} requires "${feature}". Add '${feature}' to features.`)
+}
+
 function acceptedCode(value: string | null | undefined): string | null | undefined {
   if (value === undefined) return undefined
   if (value === null || TAX_CODE.test(value)) return value
@@ -67,6 +74,18 @@ export function createCatalog(host: ModuleHost) {
       if (!input.slug || !input.name) throw new PayvoraError('INVALID_INPUT', { field: 'slug' })
       if (input.annualCreditReleaseMode !== undefined && input.annualCreditReleaseMode !== 'upfront' && input.annualCreditReleaseMode !== 'monthly_drip') {
         throw new PayvoraError('INVALID_INPUT', { field: 'annualCreditReleaseMode' })
+      }
+      if (input.overageMode === 'metered' || input.billingThresholdMinor !== undefined) {
+        requireCatalogFeature(host, 'metered-overage', input.overageMode === 'metered' ? 'overageMode' : 'billingThresholdMinor')
+      }
+      if (input.overageMode === 'auto_top_up' || input.topUpPackCredits !== undefined || input.topUpPackAmountCents !== undefined) {
+        let field = 'overageMode'
+        if (input.topUpPackCredits !== undefined) {
+          field = 'topUpPackCredits'
+        } else if (input.topUpPackAmountCents !== undefined) {
+          field = 'topUpPackAmountCents'
+        }
+        requireCatalogFeature(host, 'auto-top-up', field)
       }
       return store.upsertPlan({
         slug: input.slug,
@@ -284,6 +303,7 @@ export function createCatalog(host: ModuleHost) {
       return (await store.listPrices(plan.id)).find((price) => price.currency === input.currency.toLowerCase() && price.interval === input.interval)
     },
     upsertPlanOveragePrice: async (input: { planId: string; currency: string; interval: 'month' | 'year'; unitAmountMinor: number; taxBehavior?: string | null }) => {
+      requireCatalogFeature(host, 'metered-overage', 'overagePrice')
       const store = await host.use()
       const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
       if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')
@@ -298,6 +318,7 @@ export function createCatalog(host: ModuleHost) {
       return store.listPrices(plan.id)
     },
     upsertPlanTopUp: async (input: { planId: string; currency: string; amountCents: number; credits?: number; taxBehavior?: string | null }) => {
+      requireCatalogFeature(host, 'auto-top-up', 'topUp')
       const store = await host.use()
       const plan = (await store.getPlan(input.planId)) ?? (await store.getPlanBySlug(input.planId))
       if (!plan) throw new PayvoraError('PLAN_NOT_FOUND')

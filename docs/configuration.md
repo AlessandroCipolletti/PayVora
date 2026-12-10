@@ -5,6 +5,7 @@ Pass options to `createPayvora` or use environment variables via `configFromEnv`
 | Variable | Role |
 | --- | --- |
 | `PAYVORA_DATABASE_URL` | Host database. `sqlite:`, `postgres:` / `postgresql:`, or `mysql:` / `mariadb:` |
+| `PAYVORA_FEATURES` | Comma-separated feature ids or one preset: `all`, `credits-only`, `saas`, `saas-credits`, `paid-api`. The same value can be passed as `features` to `createPayvora`. `--features` replaces this variable |
 | `PAYVORA_STRIPE_SECRET_KEY` | Merchant Stripe secret |
 | `PAYVORA_STRIPE_WEBHOOK_SECRET` | Signing secret for `stripe-signature` |
 | `PAYVORA_STRIPE_MODE` | `fake`, `test`, or `live` |

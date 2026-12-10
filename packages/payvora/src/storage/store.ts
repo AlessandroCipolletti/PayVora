@@ -19,6 +19,7 @@ export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, Accoun
 export { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAccount, mapCatalog, mapCatalogEntry, parseJson, parseRollover, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, parseMetadata, clampLimit, decodeCursor, encodeCursor, likeTerm, mapAddon, mapAccountAddon, mapCreditDrip, mapPurchase, parsePlanIds, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 export class PayvoraStore {
   migrated = false
+  featuresChecked = false
   reportAmount: ((currency: string, amountCents: number, at: string) => { currency: string; amountCents: number } | null) | null = null
   readonly db: SqlDriver
   private readonly clock: () => Date
@@ -64,8 +65,8 @@ export class PayvoraStore {
   async migrateSelection(features: readonly FeatureId[]): Promise<void> {
     await runMigrations(this.migrationHost(), features)
   }
-  migrationReport(): Promise<FeatureMigrationReport> {
-    return readMigrationStatus(this.db)
+  migrationReport(features: readonly FeatureId[] | 'all' = 'all'): Promise<FeatureMigrationReport> {
+    return readMigrationStatus(this.db, features)
   }
   // Compatibility surface. Callers keep using these methods; each one delegates to a repository.
   async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'annualCreditReleaseMode' | 'creditsScaleWithSeats' | 'taxCode' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility']; annualCreditReleaseMode?: PlanRow['annualCreditReleaseMode']; creditsScaleWithSeats?: boolean; taxCode?: string | null }): Promise<PlanRow> {
