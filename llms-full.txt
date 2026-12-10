@@ -13,6 +13,7 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 - docs/agents/init.md
 - docs/agents/doctor.md
 - docs/agents/testing.md
+- docs/agents/stripe-test-mode.md
 - docs/agents/troubleshooting.md
 - docs/agents/production-checklist.md
 - docs/releasing.md

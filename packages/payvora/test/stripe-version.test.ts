@@ -303,3 +303,18 @@ test('a test clock is sent only with a test key, and a metadata tag fills a writ
   const customer = await fake.createCustomer({ accountId: 'acct' })
   assert.equal(customer.id.startsWith('cus_'), true)
 })
+
+test('FakeStripe keeps customer events for the suite reader and then clears them', async () => {
+  const stripe = new FakeStripe()
+  const created = await stripe.createCustomer({ accountId: 'acct_1', email: 'a@example.com', name: 'A' })
+  await stripe.updateCustomer({ customerId: created.id, email: 'b@example.com', name: 'B' })
+  const events = stripe.takeStripeEvents()
+  assert.equal(events.length, 2)
+  assert.equal(events[0]?.type, 'customer.created')
+  assert.equal(events[0]?.api_version, STRIPE_API_VERSION)
+  assert.equal(events[0]?.data.object.metadata.account_id, 'acct_1')
+  assert.equal(events[1]?.type, 'customer.updated')
+  assert.equal(events[1]?.data.object.email, 'b@example.com')
+  assert.equal(events[1]?.data.object.metadata.note, undefined)
+  assert.deepEqual(stripe.takeStripeEvents(), [])
+})

@@ -13,7 +13,8 @@
     "test": "pnpm --filter ./packages/payvora test",
     "ci": "pnpm typecheck && pnpm lint && pnpm test",
     "recipes": "pnpm --filter ./packages/payvora build && tsc -p tsconfig.recipes.json && tsc -p tsconfig.examples.json && node scripts-dist/recipes.js",
-    "test:stripe-test": "node --experimental-strip-types scripts/stripe-test.ts",
+    "test:stripe": "pnpm --filter ./packages/payvora build && tsc -p packages/payvora/test-stripe/tsconfig.json && node packages/payvora/test-stripe-dist/main.js",
+    "test:stripe-test": "pnpm run test:stripe",
     "payvora": "node --experimental-strip-types packages/payvora/src/cli/main.ts"
   },
   "pnpm": {

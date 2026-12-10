@@ -14,6 +14,7 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Skill](skills/payvora/SKILL.md) — guest vs account, access token, multi-currency, Nest/Next, stop conditions.
 - [Doctor](docs/agents/doctor.md)
 - [Testing](docs/agents/testing.md)
+- [Stripe test mode](docs/agents/stripe-test-mode.md) — test-key suite, clocks, and cleanup. The agent does not create the Stripe account or store the key.
 - [Buyer](docs/agents/buyer.md)
 - [MCP](docs/agents/mcp.md)
 - [Production checklist](docs/agents/production-checklist.md)

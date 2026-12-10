@@ -1,4 +1,5 @@
 import { createId } from '../ids.js'
+import { STRIPE_API_VERSION } from './version.js'
 import { PayvoraError } from '../errors.js'
 import { metadataWithUntaxed, rethrowTaxFailure, taxMinor, untaxedRetryCode, type CustomerTaxStatus } from './tax.js'
 import { stripeContracts } from '../validation/contracts.js'
@@ -67,6 +68,21 @@ export class FakeStripe implements StripePort {
   constructor(options?: { testMode?: { customerTestClock?: string } }) {
     installStripeChecks(this, stripeContracts)
     void options
+  }
+
+  readonly stripeEvents: StripeEvent[] = []
+
+  takeStripeEvents(): StripeEvent[] {
+    return this.stripeEvents.splice(0, this.stripeEvents.length)
+  }
+
+  private rememberStripeEvent(type: string, object: Record<string, unknown>): void {
+    this.stripeEvents.push({
+      id: createId('evt'),
+      type,
+      api_version: STRIPE_API_VERSION,
+      data: { object },
+    })
   }
 
   readonly products = new Map<string, { id: string; name: string; taxCode?: string }>()
@@ -320,14 +336,22 @@ export class FakeStripe implements StripePort {
   async createCustomer(input: { accountId: string; email?: string; name?: string }): Promise<{ id: string }> {
     const id = createId('cus')
     this.customers.set(id, { id, accountId: input.accountId, email: input.email, name: input.name })
+    this.rememberStripeEvent('customer.created', { id, object: 'customer', email: input.email ?? null, name: input.name ?? null, metadata: { account_id: input.accountId } })
     return { id }
   }
 
   async updateCustomer(input: { customerId: string; email?: string; name?: string }): Promise<{ id: string }> {
     const customer = this.customers.get(input.customerId)
-    if (!customer) throw new PayvoraError('ACCOUNT_NOT_FOUND', { customerId: input.customerId })
-    if (input.email !== undefined) customer.email = input.email
-    if (input.name !== undefined) customer.name = input.name
+    if (!customer) {
+      throw new PayvoraError('ACCOUNT_NOT_FOUND', { customerId: input.customerId })
+    }
+    if (input.email !== undefined) {
+      customer.email = input.email
+    }
+    if (input.name !== undefined) {
+      customer.name = input.name
+    }
+    this.rememberStripeEvent('customer.updated', { id: customer.id, object: 'customer', email: customer.email ?? null, name: customer.name ?? null, metadata: { account_id: customer.accountId } })
     return { id: customer.id }
   }
 

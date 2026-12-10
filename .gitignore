@@ -1,6 +1,7 @@
 node_modules
 dist
 packages/payvora/test-dist
+packages/payvora/test-stripe-dist
 scripts-dist
 examples-dist
 *.tsbuildinfo
