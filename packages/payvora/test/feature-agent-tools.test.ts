@@ -98,19 +98,25 @@ test('inspect suggests one preset from host files and does not change them', asy
   assert.equal(paid.preset, 'paid-api')
   assert.equal(paid.signal, 'host files use guest orders')
   writeFileSync(path.join(cwd, 'orders.ts'), 'await payvora.orders.create({})\n')
+  const chosen = mkdtempSync(path.join(tmpdir(), 'payvora-chosen-'))
+  writeFileSync(path.join(chosen, 'package.json'), JSON.stringify({ dependencies: { payvora: '0.1.0' } }))
+  writeFileSync(path.join(chosen, 'app.ts'), "createPayvora({ features: 'credits-only' })\nawait payvora.subscriptions.change({})\n")
+  const explicit = await inspectCommand(chosen)
+  assert.equal(explicit.preset, 'credits-only')
+  assert.equal(explicit.signal, "features: 'credits-only' in host code")
   const mixed = await inspectCommand(cwd)
   assert.equal(mixed.preset, 'all')
   assert.equal(mixed.signal, 'host files use guest orders and subscriptions')
 })
 
-function endpointResponse(events: string[]): Response {
+function endpointResponse(events: string[], url = 'https://example.com/internal/webhooks/stripe'): Response {
   return new Response(JSON.stringify({
     object: 'list',
     data: [{
       id: 'we_1',
       object: 'webhook_endpoint',
       status: 'enabled',
-      url: 'https://example.com/internal/webhooks/stripe',
+      url,
       enabled_events: events,
     }],
   }), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -159,6 +165,19 @@ test('doctor lists webhook events and compares a real endpoint without calling S
   assert.equal(options.ok, false)
   await saas.close()
 
+  const debt = createPayvora({
+    storage: { databaseUrl: 'sqlite::memory:' },
+    features: 'saas',
+    featureEnv: null,
+    autoMigrate: true,
+    blockDebitWhenInDebt: false,
+    stripe: { mode: 'fake', channels: ['checkout'] },
+  })
+  const debtReport = await debt.doctor()
+  assert.match(debtReport.checks.find((check) => check.id === 'disabled_feature_options')?.detail ?? '', /blockDebitWhenInDebt requires "credit-debt"/)
+  assert.equal(debtReport.ok, false)
+  await debt.close()
+
   const url = `sqlite:${mkdtempSync(path.join(tmpdir(), 'payvora-hooks-'))}/payvora.sqlite`
   const calls: string[] = []
   const mismatch = createPayvora({
@@ -203,6 +222,24 @@ test('doctor lists webhook events and compares a real endpoint without calling S
   })
   assert.equal((await covered.doctor()).checks.find((check) => check.id === 'webhook_events')?.level, 'pass')
   await covered.close()
+
+  const unrelated = createPayvora({
+    storage: { databaseUrl: url },
+    features: 'saas',
+    featureEnv: null,
+    stripe: {
+      mode: 'test',
+      secretKey: 'sk_test_example',
+      webhookSecret: 'whsec_example',
+      channels: ['checkout'],
+      fetchImpl: async () => endpointResponse(['*'], 'https://example.com/other'),
+    },
+  })
+  const elsewhere = (await unrelated.doctor()).checks.find((check) => check.id === 'webhook_events')
+  assert.equal(elsewhere?.ok, true)
+  assert.equal(elsewhere?.level, 'warn')
+  assert.match(elsewhere?.detail ?? '', /\/internal\/webhooks\/stripe/)
+  await unrelated.close()
 
   const broken = createPayvora({
     storage: { databaseUrl: url },

@@ -25,6 +25,10 @@ export function suggestPreset(cwd: string): PresetSuggestion {
     }
   }
   const text = readHostSources(cwd)
+  const named = namedPreset(text)
+  if (named) {
+    return named
+  }
   const paid = /quotes\.create|orders\.create|pay\/spt|pay\/mpp|agent-payments|guest-orders/.test(text)
   const credits = /tryDebit|credits\.debit|\/v1\/credits\/|credit ledger/.test(text)
   const subscriptions = /createSubscription|\/v1\/portal|subscriptions\.change/.test(text)
@@ -44,6 +48,32 @@ export function suggestPreset(cwd: string): PresetSuggestion {
     return { preset: 'saas', signal: 'host files use subscriptions' }
   }
   return { preset: 'all', signal: 'no feature-specific host files' }
+}
+
+function namedPreset(text: string): PresetSuggestion | null {
+  const found = new Map<FeaturePresetName, string>()
+  for (const match of text.matchAll(/features:\s*['"]([^'"]+)['"]/g)) {
+    const value = match[1]?.trim() ?? ''
+    if (!value) {
+      continue
+    }
+    const preset = Object.prototype.hasOwnProperty.call(FEATURE_PRESETS, value)
+      ? value as FeaturePresetName
+      : presetForIds(value.split(',').map((part) => part.trim()).filter((part) => part.length > 0))
+    if (!preset) {
+      continue
+    }
+    found.set(preset, value)
+  }
+  const names = [...found.keys()]
+  const only = names[0]
+  if (names.length === 1 && only) {
+    return { preset: only, signal: `features: '${found.get(only)}' in host code` }
+  }
+  if (names.length > 1) {
+    return { preset: 'all', signal: 'host files name more than one feature set' }
+  }
+  return null
 }
 
 function featureLine(file: string): string | null {

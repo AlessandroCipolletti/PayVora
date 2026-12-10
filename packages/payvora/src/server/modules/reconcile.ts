@@ -156,6 +156,7 @@ function disabledFeatureOptions(config: ModuleHost['config']): string[] {
     { feature: 'agent-payments', field: 'retention.expiredChallengesDays', set: config.retention.expiredChallengesDays !== 7 },
     { feature: 'guest-orders', field: 'quoteTtlSeconds', set: config.quoteTtlSeconds !== 900 },
     { feature: 'credit-debt', field: 'allowNegativeCreditBalance', set: config.allowNegativeCreditBalance === true },
+    { feature: 'credit-debt', field: 'blockDebitWhenInDebt', set: config.blockDebitWhenInDebt === false },
     { feature: 'trials', field: 'beforeStartTrial', set: config.beforeStartTrial != null },
     { feature: 'trials', field: 'trialFailedCardCap', set: config.trialFailedCardCap !== 3 },
   ]
@@ -179,7 +180,9 @@ function eventCovered(required: string, enabled: readonly string[]): boolean {
   return false
 }
 
-function parseWebhookEndpoints(body: unknown): { enabledEvents: string[] } | { error: string } {
+const PAYVORA_WEBHOOK_PATH = '/internal/webhooks/stripe'
+
+function parseWebhookEndpoints(body: unknown): { endpoints: Array<{ url: string; status: 'enabled' | 'disabled'; enabledEvents: string[] }> } | { error: string } {
   const error = { error: 'Webhook endpoint list could not be parsed.' }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return error
@@ -188,7 +191,7 @@ function parseWebhookEndpoints(body: unknown): { enabledEvents: string[] } | { e
   if (record.object !== 'list' || !Array.isArray(record.data)) {
     return error
   }
-  const enabled = new Set<string>()
+  const endpoints: Array<{ url: string; status: 'enabled' | 'disabled'; enabledEvents: string[] }> = []
   for (const item of record.data) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       return error
@@ -197,19 +200,25 @@ function parseWebhookEndpoints(body: unknown): { enabledEvents: string[] } | { e
     const events = endpoint.enabled_events
     const statusOk = endpoint.status === 'enabled' || endpoint.status === 'disabled'
     const eventsOk = Array.isArray(events) && events.every((event) => typeof event === 'string')
-    if (endpoint.object !== 'webhook_endpoint' || !statusOk || typeof endpoint.url !== 'string' || !eventsOk) {
+    if (endpoint.object !== 'webhook_endpoint' || !statusOk || typeof endpoint.url !== 'string' || !eventsOk || !Array.isArray(events)) {
       return error
     }
-    if (endpoint.status !== 'enabled' || !Array.isArray(events)) {
-      continue
-    }
-    for (const event of events) {
-      if (typeof event === 'string') {
-        enabled.add(event)
-      }
-    }
+    const status = endpoint.status === 'enabled' ? 'enabled' : 'disabled'
+    endpoints.push({
+      url: endpoint.url,
+      status,
+      enabledEvents: events.filter((event): event is string => typeof event === 'string'),
+    })
   }
-  return { enabledEvents: [...enabled] }
+  return { endpoints }
+}
+
+function isPayvoraWebhook(url: string): boolean {
+  try {
+    return new URL(url).pathname.replace(/\/+$/, '').endsWith(PAYVORA_WEBHOOK_PATH)
+  } catch {
+    return false
+  }
 }
 
 async function webhookEventCheck(host: ModuleHost): Promise<{ id: string; ok: boolean; level: 'pass' | 'warn' | 'fail'; detail: string }> {
@@ -223,7 +232,16 @@ async function webhookEventCheck(host: ModuleHost): Promise<{ id: string; ok: bo
     if ('error' in parsed) {
       return { id: 'webhook_events', ok: false, level: 'fail', detail: parsed.error }
     }
-    const missing = required.filter((event) => !eventCovered(event, parsed.enabledEvents))
+    const payvora = parsed.endpoints.filter((endpoint) => isPayvoraWebhook(endpoint.url))
+    const enabled = payvora.filter((endpoint) => endpoint.status === 'enabled')
+    if (payvora.length === 0) {
+      return { id: 'webhook_events', ok: true, level: 'warn', detail: `no webhook endpoint ends with ${PAYVORA_WEBHOOK_PATH}; need ${listed}` }
+    }
+    if (enabled.length === 0) {
+      return { id: 'webhook_events', ok: true, level: 'warn', detail: `webhook endpoint ${PAYVORA_WEBHOOK_PATH} is disabled; need ${listed}` }
+    }
+    const enabledEvents = [...new Set(enabled.flatMap((endpoint) => endpoint.enabledEvents))]
+    const missing = required.filter((event) => !eventCovered(event, enabledEvents))
     if (missing.length > 0) {
       return { id: 'webhook_events', ok: true, level: 'warn', detail: `missing ${missing.join(', ')}; need ${listed}` }
     }
