@@ -110,6 +110,10 @@ export class FakeStripe implements StripePort {
     this.failOnceKeys.add(idempotencyKey)
   }
 
+  async listWebhookEndpoints(): Promise<unknown> {
+    throw new Error('Fake mode does not call Stripe')
+  }
+
   async ensureProduct(input: { name: string; existingId?: string | null; taxCode?: string }): Promise<{ id: string }> {
     if (input.existingId && this.products.has(input.existingId)) {
       const product = this.products.get(input.existingId)!

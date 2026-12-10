@@ -758,6 +758,31 @@ export class RealStripe implements StripePort {
       throw error
     }
   }
+
+  async listWebhookEndpoints(): Promise<unknown> {
+    const data: unknown[] = []
+    let startingAfter = ''
+    for (let page = 0; page < 10; page += 1) {
+      const query = new URLSearchParams({ limit: '100' })
+      if (startingAfter) {
+        query.set('starting_after', startingAfter)
+      }
+      const listed = await this.request('GET', `/webhook_endpoints?${query.toString()}`)
+      if (!listed || listed.object !== 'list' || !Array.isArray(listed.data)) {
+        return listed
+      }
+      data.push(...listed.data)
+      if (!listed.has_more) {
+        return { object: 'list', data }
+      }
+      const last = listed.data.at(-1) as { id?: unknown } | undefined
+      if (!last || typeof last.id !== 'string' || last.id.length === 0) {
+        return listed
+      }
+      startingAfter = last.id
+    }
+    return { object: 'list', data }
+  }
 }
 
 function paymentIntentFromInvoice(invoice: Record<string, any> | null | undefined): { id: string; status?: string; clientSecret?: string | null } | null {

@@ -1018,6 +1018,14 @@ function missingAnyRequirement(id: FeatureId, options: readonly FeatureId[]): Fe
   )
 }
 
+export function requirePreset(token: string): FeaturePresetName {
+  const name = token.trim()
+  if (isPresetName(name)) {
+    return name
+  }
+  throw unknownFeature(name)
+}
+
 export function resolveFeatureSelection(input: string | readonly string[]): FeatureId[] {
   const tokens = (typeof input === 'string' ? input.split(',') : [...input])
     .map((token) => token.trim())

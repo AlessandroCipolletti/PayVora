@@ -1,4 +1,4 @@
-import { buyCommand, catalogCommand, configValidateCommand, discoveryExportCommand, docsCommand, doctorCommand, featuresDisableCommand, featuresEnableCommand, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, pruneCommand, reconcileCommand, scenarioCommand, workerCommand } from './commands.js'
+import { buyCommand, catalogCommand, configValidateCommand, discoveryExportCommand, docsCommand, doctorCommand, featuresDisableCommand, featuresEnableCommand, featuresListCommand, featuresListText, infoCommand, initCommand, inspectCommand, migrateCommand, migratePlanCommand, migrateStatusCommand, pruneCommand, reconcileCommand, scenarioCommand, workerCommand } from './commands.js'
 import { serveMcp } from '../mcp/stdio.js'
 
 function flag(argv: string[], name: string): boolean {
@@ -11,8 +11,8 @@ function option(argv: string[], name: string): string | undefined {
 }
 
 const HELP = [
-  'payvora info|doctor|migrate|migrate status|migrate plan|features enable|features disable|inspect|init|docs|reconcile|prune|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp',
-  'Flags: --json --apply --features <ids> --enable-tax-on-existing-subscriptions --force --once --dry-run --register module --recipe nest|next|node --cwd dir --topic name --scenario name --base-url url',
+  'payvora info|doctor|migrate|migrate status|migrate plan|features list|features enable|features disable|inspect|init|docs|reconcile|prune|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp',
+  'Flags: --json --apply --features <ids> --preset <name> --grant-now --enable-tax-on-existing-subscriptions --force --once --dry-run --register module --recipe nest|next|node --cwd dir --topic name --scenario name --base-url url',
   '--enable-tax-on-existing-subscriptions enables automatic tax on subscriptions that do not already have it. Exclusive prices can change what existing customers pay.',
   'Buy flags: --access-token --account-token --account-id --token --credential --service-id --one-time-price-id --package-id --plan-id --channel --billing-interval --currency --quote-id --order-id --idempotency-key --success-url --cancel-url --challenge-id --reason --amount-minor --input json',
   'Catalog: upsert-plan|upsert-pack|upsert-one-time|set-price|sync --all|seed --starter',
@@ -33,6 +33,13 @@ export async function main(argv: string[]): Promise<number> {
     if (command === 'migrate' && args[1] === 'status') return print(await migrateStatusCommand(env), 0, json)
     if (command === 'migrate' && args[1] === 'plan') return print(await migratePlanCommand(env), 0, json)
     if (command === 'migrate') return print(await migrateCommand(env), 0, json)
+    if (command === 'features' && args[1] === 'list') {
+      if (!flag(args, '--json')) {
+        console.log(featuresListText())
+        return 0
+      }
+      return print(featuresListCommand(), 0, true)
+    }
     if (command === 'features' && args[1] === 'enable') {
       return print(await featuresEnableCommand(env, positionals(args.slice(2)), { apply: flag(args, '--apply'), grantNow: flag(args, '--grant-now') }), 0, json)
     }
@@ -44,7 +51,7 @@ export async function main(argv: string[]): Promise<number> {
       const recipe = option(args, '--recipe')
       const selected = recipe === 'nest' || recipe === 'next' || recipe === 'node' ? recipe : undefined
       if (recipe && !selected) return print({ code: 'INVALID_INPUT', message: 'recipe must be nest, next, or node' }, 1, true)
-      return print(await initCommand({ cwd: option(args, '--cwd'), dryRun: !flag(args, '--apply'), apply: flag(args, '--apply'), force: flag(args, '--force'), seed: flag(args, '--apply'), recipe: selected, env }), 0, json)
+      return print(await initCommand({ cwd: option(args, '--cwd'), dryRun: !flag(args, '--apply'), apply: flag(args, '--apply'), force: flag(args, '--force'), seed: flag(args, '--apply'), recipe: selected, features: option(args, '--features'), preset: option(args, '--preset'), env }), 0, json)
     }
     if (command === 'worker' && args[1] === 'run') {
       const result = await workerCommand(env, { once: flag(args, '--once'), register: option(args, '--register') })
@@ -122,7 +129,7 @@ async function buyFromArgs(args: string[]) {
 }
 
 function positionals(argv: string[]): string[] {
-  const valued = new Set(['--features'])
+  const valued = new Set(['--features', '--preset'])
   const values: string[] = []
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] ?? ''

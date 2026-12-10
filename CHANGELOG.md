@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Feature agent tools
+
+An agent can list, init, inspect, and doctor a feature set without reading the source. `payvora features list` prints each feature and preset. `--json` adds requires, tables, routes, webhook events, config keys, and env keys from the registry, plus each preset's expanded ids. `payvora init --features` or `--preset` writes that set into the env example and the host example. An unknown id or preset fails the same way startup does. `payvora inspect` suggests one preset and names the file or code signal. It does not change files. `payvora doctor` checks migration, dormant data, incomplete activation, missing dependencies, and options set for a disabled feature. It lists the Stripe webhook event types the enabled features require. Outside fake mode, with a secret key, it reads the webhook endpoint and warns on a mismatch. An unreadable endpoint fails the check. Fake mode does not call Stripe.
+
 ### Feature lifecycle
 
 `payvora features enable <ids> --plan` lists the tables to create, the routes that will appear, the Stripe webhook event types to add, the config keys that become valid, and each activation step with a row count. `--apply` migrates the feature, runs activation, marks it enabled, and prints the `PAYVORA_FEATURES` line to add. A second apply does nothing. Startup fails while activation is incomplete. `credits` grants existing subscribers at the next renewal, and `--grant-now` grants the current period immediately. `catalog-versions` publishes one default catalog from the current prices and binds existing subscribers to those entries. With no current prices it finishes without publishing an empty catalog. `metered-overage` and `auto-top-up` sync Stripe prices or meters only for plans already configured to use them. Every other feature has no activation step. `payvora features disable <id> --plan` lists live state that blocks disabling and does not change the database. Payvora does not drop tables.

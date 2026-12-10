@@ -258,4 +258,5 @@ export interface StripePort {
     automaticTax?: boolean
     automaticTaxFallback?: boolean
   }): Promise<OffSessionSubscriptionResult>
+  listWebhookEndpoints(): Promise<unknown>
 }

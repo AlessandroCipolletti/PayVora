@@ -1,9 +1,11 @@
 import { effectiveTaxBehavior, redactConfig, type ResolvedConfig } from '../../config.js'
 import { dormantFeatures, incompleteActivations } from '../../features/active-state.js'
+import { CORE_FEATURE, FEATURES, type FeatureId } from '../../features/registry.js'
 import { hasFeature } from '../../features/runtime.js'
 import { nowIso } from '../../ids.js'
 import { STRIPE_API_VERSION } from '../../stripe/version.js'
 import type { SqlDriver } from '../../storage/driver.js'
+import type { FeatureMigrationReport } from '../../storage/migrations.js'
 import type { ModuleHost } from './host.js'
 
 export async function runDoctor(host: ModuleHost) {
@@ -43,8 +45,25 @@ export async function runDoctor(host: ModuleHost) {
     code: incomplete.length === 0 ? undefined : 'ACTIVATION_INCOMPLETE',
     detail: incomplete.length === 0 ? 'complete' : incomplete.join(', '),
   })
+  const dependencyGaps = missingDependencies(host.config.features, migrations)
+  checks.push({
+    id: 'feature_dependencies',
+    ok: dependencyGaps.length === 0,
+    level: dependencyGaps.length === 0 ? 'pass' : 'fail',
+    code: dependencyGaps.length === 0 ? undefined : 'FEATURE_DEPENDENCY_MISSING',
+    detail: dependencyGaps.length === 0 ? 'present' : dependencyGaps.join('; '),
+  })
+  const disabledOptions = disabledFeatureOptions(host.config)
+  checks.push({
+    id: 'disabled_feature_options',
+    ok: disabledOptions.length === 0,
+    level: disabledOptions.length === 0 ? 'pass' : 'fail',
+    code: disabledOptions.length === 0 ? undefined : 'INVALID_CONFIG',
+    detail: disabledOptions.length === 0 ? 'none' : disabledOptions.join('; '),
+  })
   checks.push({ id: 'stripe', ok: host.config.stripe.mode === 'fake' || Boolean(host.config.stripe.secretKey), level: host.stripe ? 'pass' : 'fail', code: host.stripe ? undefined : 'STRIPE_NOT_CONFIGURED' })
   checks.push({ id: 'webhook_secret', ok: host.config.stripe.mode === 'fake' || Boolean(host.config.stripe.webhookSecret), level: host.config.stripe.webhookSecret || host.config.stripe.mode === 'fake' ? 'pass' : 'fail', code: host.config.stripe.webhookSecret ? undefined : 'WEBHOOK_SECRET_MISSING' })
+  checks.push(await webhookEventCheck(host))
   checks.push({ id: 'live_gate', ok: host.config.stripe.mode !== 'live' || host.config.liveAuthorized, level: host.config.stripe.mode === 'live' && !host.config.liveAuthorized ? 'fail' : 'pass', code: host.config.stripe.mode === 'live' && !host.config.liveAuthorized ? 'LIVE_MODE_NOT_AUTHORIZED' : undefined })
   checks.push({ id: 'channels', ok: true, level: 'pass', detail: host.config.stripe.channels.join(',') || 'none' })
   const sqliteImplementation = host.store.db.sqliteImplementation
@@ -82,6 +101,136 @@ export async function runDoctor(host: ModuleHost) {
     await appendTaxChecks(host, checks, migrations.migrated)
   }
   return { ok: checks.every((check) => check.ok), checks, config: redactConfig(host.config as unknown as ResolvedConfig) }
+}
+
+function requiredWebhookEvents(features: readonly FeatureId[]): string[] {
+  const events = [...CORE_FEATURE.webhookEvents]
+  for (const id of features) {
+    for (const event of FEATURES[id].webhookEvents) {
+      if (!events.includes(event)) {
+        events.push(event)
+      }
+    }
+  }
+  return events
+}
+
+function missingDependencies(features: readonly FeatureId[], report: FeatureMigrationReport): string[] {
+  const enabled = new Set(features)
+  const applied = new Set(report.features.filter((item) => item.applied).map((item) => item.feature))
+  const gaps: string[] = []
+  for (const id of features) {
+    for (const required of FEATURES[id].requires.all) {
+      if (!enabled.has(required)) {
+        gaps.push(`"${id}" requires "${required}"`)
+        continue
+      }
+      if (!applied.has(required)) {
+        gaps.push(`"${id}" requires "${required}", which is not migrated`)
+      }
+    }
+    const any = FEATURES[id].requires.any
+    if (any.length === 0) {
+      continue
+    }
+    const listed = any.map((option) => `"${option}"`).join(' or ')
+    if (!any.some((required) => enabled.has(required))) {
+      gaps.push(`"${id}" requires ${listed}`)
+      continue
+    }
+    if (!any.some((required) => enabled.has(required) && applied.has(required))) {
+      gaps.push(`"${id}" requires ${listed}, which is not migrated`)
+    }
+  }
+  return gaps
+}
+
+function disabledFeatureOptions(config: ModuleHost['config']): string[] {
+  const enabled = new Set(config.features)
+  const options: Array<{ feature: FeatureId; field: string; set: boolean }> = [
+    { feature: 'credits', field: 'creditClawback', set: config.creditClawback != null && config.creditClawback !== 'none' },
+    { feature: 'credits', field: 'blockDebitWhenPastDue', set: config.blockDebitWhenPastDue === false },
+    { feature: 'credits', field: 'blockDebitWhenPaused', set: config.blockDebitWhenPaused === false },
+    { feature: 'credits', field: 'creditThresholdPercents', set: config.creditThresholdPercents.join(',') !== '70,80,90,100' },
+    { feature: 'credit-reservations', field: 'retention.settledReservationsDays', set: config.retention.settledReservationsDays !== 90 },
+    { feature: 'agent-payments', field: 'retention.expiredChallengesDays', set: config.retention.expiredChallengesDays !== 7 },
+    { feature: 'guest-orders', field: 'quoteTtlSeconds', set: config.quoteTtlSeconds !== 900 },
+    { feature: 'credit-debt', field: 'allowNegativeCreditBalance', set: config.allowNegativeCreditBalance === true },
+    { feature: 'trials', field: 'beforeStartTrial', set: config.beforeStartTrial != null },
+    { feature: 'trials', field: 'trialFailedCardCap', set: config.trialFailedCardCap !== 3 },
+  ]
+  const found: string[] = []
+  for (const option of options) {
+    if (!enabled.has(option.feature) && option.set) {
+      found.push(`${option.field} requires "${option.feature}"`)
+    }
+  }
+  return found
+}
+
+function eventCovered(required: string, enabled: readonly string[]): boolean {
+  if (enabled.includes('*') || enabled.includes(required)) {
+    return true
+  }
+  if (required.endsWith('.*')) {
+    const prefix = required.slice(0, -1)
+    return enabled.some((event) => event.startsWith(prefix))
+  }
+  return false
+}
+
+function parseWebhookEndpoints(body: unknown): { enabledEvents: string[] } | { error: string } {
+  const error = { error: 'Webhook endpoint list could not be parsed.' }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return error
+  }
+  const record = body as Record<string, unknown>
+  if (record.object !== 'list' || !Array.isArray(record.data)) {
+    return error
+  }
+  const enabled = new Set<string>()
+  for (const item of record.data) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return error
+    }
+    const endpoint = item as Record<string, unknown>
+    const events = endpoint.enabled_events
+    const statusOk = endpoint.status === 'enabled' || endpoint.status === 'disabled'
+    const eventsOk = Array.isArray(events) && events.every((event) => typeof event === 'string')
+    if (endpoint.object !== 'webhook_endpoint' || !statusOk || typeof endpoint.url !== 'string' || !eventsOk) {
+      return error
+    }
+    if (endpoint.status !== 'enabled' || !Array.isArray(events)) {
+      continue
+    }
+    for (const event of events) {
+      if (typeof event === 'string') {
+        enabled.add(event)
+      }
+    }
+  }
+  return { enabledEvents: [...enabled] }
+}
+
+async function webhookEventCheck(host: ModuleHost): Promise<{ id: string; ok: boolean; level: 'pass' | 'warn' | 'fail'; detail: string }> {
+  const required = requiredWebhookEvents(host.config.features)
+  const listed = required.join(', ')
+  if (host.config.stripe.mode === 'fake' || !host.config.stripe.secretKey || !host.stripe) {
+    return { id: 'webhook_events', ok: true, level: 'pass', detail: listed }
+  }
+  try {
+    const parsed = parseWebhookEndpoints(await host.stripe.listWebhookEndpoints())
+    if ('error' in parsed) {
+      return { id: 'webhook_events', ok: false, level: 'fail', detail: parsed.error }
+    }
+    const missing = required.filter((event) => !eventCovered(event, parsed.enabledEvents))
+    if (missing.length > 0) {
+      return { id: 'webhook_events', ok: true, level: 'warn', detail: `missing ${missing.join(', ')}; need ${listed}` }
+    }
+    return { id: 'webhook_events', ok: true, level: 'pass', detail: listed }
+  } catch {
+    return { id: 'webhook_events', ok: true, level: 'warn', detail: `could not read webhook endpoints; need ${listed}` }
+  }
 }
 
 async function webhookApiVersions(db: SqlDriver): Promise<string[]> {

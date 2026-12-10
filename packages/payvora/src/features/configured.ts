@@ -2,6 +2,7 @@ import { PayvoraError } from '../errors.js'
 import {
   FEATURE_PRESETS,
   FeatureSelectionError,
+  requirePreset,
   resolveFeatureSelection,
   type FeatureId,
   type FeaturePresetName,
@@ -44,6 +45,44 @@ function asPayvoraError(error: unknown): never {
     throw new PayvoraError(error.code, {}, error.message)
   }
   throw error
+}
+
+export function resolveInitSelection(input: { features?: string; preset?: string }): string | null {
+  const features = input.features?.trim() ?? ''
+  const preset = input.preset?.trim() ?? ''
+  if (!features && !preset) {
+    return null
+  }
+  try {
+    if (preset) {
+      requirePreset(preset)
+    }
+    const fromFeatures = features ? resolveFeatureSelection(features) : null
+    const fromPreset = preset ? resolveFeatureSelection(preset) : null
+    if (fromFeatures && fromPreset && !sameIds(fromFeatures, fromPreset)) {
+      const presetOnly = fromPreset.filter((id) => !fromFeatures.includes(id))
+      const featureOnly = fromFeatures.filter((id) => !fromPreset.includes(id))
+      throw new PayvoraError(
+        'FEATURES_MISMATCH',
+        { code: presetOnly, env: featureOnly },
+        `Features from code and PAYVORA_FEATURES differ: code has ${listed(presetOnly)}; PAYVORA_FEATURES has ${listed(featureOnly)}.`,
+      )
+    }
+    if (preset) {
+      return preset
+    }
+    if (!fromFeatures) {
+      return null
+    }
+    const parts = features.split(',').map((part) => part.trim()).filter((part) => part.length > 0)
+    const only = parts[0]
+    if (parts.length === 1 && only && Object.prototype.hasOwnProperty.call(FEATURE_PRESETS, only)) {
+      return only
+    }
+    return fromFeatures.join(',')
+  } catch (error) {
+    asPayvoraError(error)
+  }
 }
 
 export function resolveConfiguredFeatures(sources: FeatureSources): FeatureId[] {

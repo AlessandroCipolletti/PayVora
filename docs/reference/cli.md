@@ -3,21 +3,25 @@
 `payvora` reads `PAYVORA_*` from the environment. `--features` replaces `PAYVORA_FEATURES` for that command. `--json` is the default except for `docs` and `mcp`.
 
 ```text
-payvora info|doctor|migrate|migrate status|migrate plan|features enable|features disable|inspect|init|docs|reconcile|prune|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp
+payvora info|doctor|migrate|migrate status|migrate plan|features list|features enable|features disable|inspect|init|docs|reconcile|prune|worker run|manifest|config validate|discovery export|test|buy|catalog|mcp
 ```
 
 | Command | What it does |
 | --- | --- |
 | `info --json` | Package name and manifest version |
-| `doctor --json` | Schema, Stripe mode, pinned API version, SQLite driver, and channel checks. When `stripe.tax.mode` is `stripe_tax`, it also warns about inactive Stripe Tax, a missing head office, no registration, an unspecified price, a recent untaxed charge, and SPT or MPP. Those warnings stay ok. `node:sqlite` warns. Exit 1 when not ok |
+| `doctor --json` | Schema, Stripe mode, pinned API version, SQLite driver, and channel checks. It checks migration, dormant data, incomplete activation, missing dependencies, and options set for a disabled feature. It lists the Stripe webhook event types the enabled features require. Outside fake mode, with a secret key, it reads webhook endpoints and warns when events are missing. An unreadable endpoint fails the check. Fake mode does not call Stripe. When `stripe.tax.mode` is `stripe_tax`, it also warns about inactive Stripe Tax, a missing head office, no registration, an unspecified price, a recent untaxed charge, and SPT or MPP. Those warnings stay ok. `node:sqlite` warns. Exit 1 when not ok |
 | `migrate` | Apply one baseline per feature. Until feature selection is configured, that is every feature |
 | `migrate status` | Report each feature baseline |
 | `migrate plan` | List feature baselines that still need apply |
+| `features list` | Short list of every feature and preset |
+| `features list --json` | For every feature: id, summary, requires, tables, routes, webhook events, config keys, and env keys. Also every preset and its expanded ids. Derived from the registry |
 | `features enable <ids> --plan` | List tables to create, routes that will appear, Stripe webhook event types to add, config keys that become valid, and each activation step with a row count. Does not change the database |
 | `features enable <ids> --apply` | Migrate those features, run activation, mark them enabled, and print the `PAYVORA_FEATURES` line to add. `--grant-now` grants the current credit period immediately. A second apply does nothing |
 | `features disable <id> --plan` | List live state that blocks disabling. Does not change the database |
-| `inspect --json` | Package manager, framework, Payvora, Filevora, database URL presence. No secret values |
+| `inspect --json` | Package manager, framework, Payvora, Filevora, database URL presence, and one suggested preset with the signal that led to it. Does not change files. No secret values |
 | `init` | Dry-run file plan |
+| `init --features <ids>` | Write the env example and the host example with those ids. An unknown id fails the same way startup does |
+| `init --preset <name>` | Write the env example and the host example with that preset. An unknown preset fails the same way startup does |
 | `init --recipe nest\|next\|node` | Choose the host example. Nest wins when both Nest and Next are installed |
 | `init --apply` | Write missing files, then seed the starter catalog. `--force` overwrites files |
 | `config validate --json` | Check the environment without opening Stripe |
@@ -41,4 +45,4 @@ payvora info|doctor|migrate|migrate status|migrate plan|features enable|features
 
 `buy pack` and `buy plan` send the host account bearer with `--account-token`. The host maps that bearer to `accountId`. Those actions do not create a Payvora user.
 
-The capability manifest names these commands exactly: `init --json`, `catalog set-price`, `worker run --once --register <module>`, and `init --recipe nest|next|node`.
+The capability manifest names these commands exactly: `init --json`, `catalog set-price`, `worker run --once --register <module>`, `init --recipe nest|next|node`, `features list`, `features list --json`, `init --features <ids>`, and `init --preset <name>`.

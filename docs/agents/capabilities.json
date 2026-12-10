@@ -39,6 +39,10 @@
     "catalog set-price",
     "worker run --once --register <module>",
     "init --recipe nest|next|node",
+    "features list",
+    "features list --json",
+    "init --features <ids>",
+    "init --preset <name>",
     "mcp"
   ],
   "env": [
