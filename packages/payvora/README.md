@@ -1,5 +1,7 @@
 # payvora
 
+[![CI](https://github.com/AlessandroCipolletti/Payvora/actions/workflows/ci.yml/badge.svg)](https://github.com/AlessandroCipolletti/Payvora/actions/workflows/ci.yml)
+
 Payment SDK for plans, credits, Stripe Checkout, and agent-payable orders. No Payvora account.
 
 <!-- production-usage:start -->

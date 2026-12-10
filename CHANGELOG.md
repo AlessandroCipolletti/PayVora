@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Monthly CI
+
+Once a month, CI runs the full check and the recipes on Node 22 and Node 26. A placeholder job runs the existing Stripe test-mode script and succeeds when the test key is unset.
+
 ### Production evidence
 
 The capability manifest records `productionUsage`, the derived `productionVerified` view, and a `maintenance` policy. Boostrad is the first entry: live Checkout since 2026-12-20 on Payvora 1.0.0, with `lastVerified` left null until the verification workflow writes it. That workflow writes the date after a successful fetch and leaves the entry unchanged when the fetch fails. `liveStripeNetwork` stays unsupported. `tested` still means automated coverage.
