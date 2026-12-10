@@ -39,7 +39,7 @@ Capability status, including every `unsupported` flag, is the source of truth: [
 | Node | `>=22.13`, ESM |
 | Package | `payvora`. No Nest/Next framework packages |
 | Metadata DB | `sqlite:` via optional `better-sqlite3`. `node:sqlite` is the fallback, and doctor warns when it is in use. File databases use WAL. `postgres:` / `postgresql:` need optional `pg`. `mysql:` / `mariadb:` need optional `mysql2` |
-| Schema | `payvora migrate status` reports the applied version against the required schema. Import does not migrate. `autoMigrate` defaults to false |
+| Schema | `payvora migrate status` reports each feature baseline. Import does not migrate. `autoMigrate` defaults to false |
 | Stripe API | Every request sends `Stripe-Version: 2026-11-18.endive`. `stripe.apiVersion` or `PAYVORA_STRIPE_API_VERSION` can replace it. The webhook endpoint should use that same version |
 | Stripe modes | `fake` (tests/local), `test` (`sk_test_`), `live` |
 | Live charges | Refused until `PAYVORA_LIVE_AUTHORIZED=true` |

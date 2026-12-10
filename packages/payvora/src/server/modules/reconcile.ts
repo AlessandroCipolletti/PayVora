@@ -4,16 +4,17 @@ import { STRIPE_API_VERSION } from '../../stripe/version.js'
 import type { SqlDriver } from '../../storage/driver.js'
 import type { ModuleHost } from './host.js'
 
-export async function runDoctor(host: ModuleHost, requiredVersion: number) {
+export async function runDoctor(host: ModuleHost) {
   await host.ready
   const checks: Array<{ id: string; ok: boolean; level?: 'pass' | 'warn' | 'fail'; code?: string; detail?: string }> = []
-  const version = await host.store.schemaVersion()
+  const migrations = await host.store.migrationReport()
+  const applied = migrations.features.filter((feature: { applied: boolean }) => feature.applied).length
   checks.push({
     id: 'migrations',
-    ok: version >= requiredVersion,
-    level: version >= requiredVersion ? 'pass' : 'fail',
-    code: version >= requiredVersion ? undefined : 'MIGRATION_REQUIRED',
-    detail: `version ${version}/${requiredVersion}`,
+    ok: migrations.migrated,
+    level: migrations.migrated ? 'pass' : 'fail',
+    code: migrations.migrated ? undefined : 'MIGRATION_REQUIRED',
+    detail: `features ${applied}/${migrations.features.length}`,
   })
   checks.push({ id: 'stripe', ok: host.config.stripe.mode === 'fake' || Boolean(host.config.stripe.secretKey), level: host.stripe ? 'pass' : 'fail', code: host.stripe ? undefined : 'STRIPE_NOT_CONFIGURED' })
   checks.push({ id: 'webhook_secret', ok: host.config.stripe.mode === 'fake' || Boolean(host.config.stripe.webhookSecret), level: host.config.stripe.webhookSecret || host.config.stripe.mode === 'fake' ? 'pass' : 'fail', code: host.config.stripe.webhookSecret ? undefined : 'WEBHOOK_SECRET_MISSING' })
@@ -29,7 +30,7 @@ export async function runDoctor(host: ModuleHost, requiredVersion: number) {
       detail: sqliteImplementation,
     })
   }
-  const outbox = version >= requiredVersion ? await host.store.outboxCounts() : { pending: 0, dead: 0 }
+  const outbox = migrations.migrated ? await host.store.outboxCounts() : { pending: 0, dead: 0 }
   checks.push({ id: 'outbox', ok: true, level: outbox.dead > 0 ? 'warn' : 'pass', detail: `pending ${outbox.pending}, dead ${outbox.dead}` })
   const mppWithoutProfile = host.config.stripe.channels.includes('mpp') && !host.config.stripe.businessProfileId
   checks.push({
@@ -41,7 +42,7 @@ export async function runDoctor(host: ModuleHost, requiredVersion: number) {
   })
   const pinned = host.config.stripe.apiVersion || STRIPE_API_VERSION
   checks.push({ id: 'stripe_api_version', ok: true, level: 'pass', detail: pinned })
-  const storedVersions = version >= requiredVersion ? await webhookApiVersions(host.store.db) : []
+  const storedVersions = migrations.migrated ? await webhookApiVersions(host.store.db) : []
   const mismatched = storedVersions.filter((item) => item !== pinned)
   checks.push({
     id: 'webhook_api_version',
@@ -51,7 +52,7 @@ export async function runDoctor(host: ModuleHost, requiredVersion: number) {
     detail: mismatched.length ? mismatched.join(',') : pinned,
   })
   if (host.config.stripe.tax.mode === 'stripe_tax') {
-    await appendTaxChecks(host, checks, version >= requiredVersion)
+    await appendTaxChecks(host, checks, migrations.migrated)
   }
   return { ok: checks.every((check) => check.ok), checks, config: redactConfig(host.config as unknown as ResolvedConfig) }
 }

@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createBuyer } from '../buyer/client.js'
 import { configFromEnv, redactConfig, resolveConfig, validateConfigEnv } from '../config.js'
 import { readManifest } from '../manifest/index.js'
-import { Payvora, REQUIRED_SCHEMA_VERSION } from '../server/payvora.js'
+import { Payvora } from '../server/payvora.js'
 import { seedStarterCatalog } from '../server/seed.js'
 import { runScenario, SCENARIOS } from './scenarios.js'
 
@@ -54,8 +54,7 @@ export async function migrateStatusCommand(env: NodeJS.ProcessEnv = process.env)
   const payvora = new Payvora(configFromEnv(env))
   try {
     await payvora.readyPromise()
-    const version = await payvora.store.schemaVersion()
-    return { version, migrated: version >= REQUIRED_SCHEMA_VERSION, requiredVersion: REQUIRED_SCHEMA_VERSION }
+    return await payvora.store.migrationReport()
   } finally {
     await payvora.close()
   }
@@ -66,7 +65,7 @@ export async function migratePlanCommand(env: NodeJS.ProcessEnv = process.env) {
   return {
     ...status,
     applyNeeded: !status.migrated,
-    plan: status.migrated ? 'Schema is current. No migrate is required.' : `Run payvora migrate to reach schema ${status.requiredVersion}.`,
+    plan: status.migrated ? 'Every feature baseline is applied.' : `Run payvora migrate to apply ${status.pending.join(', ')}.`,
   }
 }
 

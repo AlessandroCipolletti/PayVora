@@ -668,14 +668,16 @@ CREATE INDEX IF NOT EXISTS idx_payvora_reservations_status_settled ON payvora_cr
 /** @deprecated Prefer schemaSql(dialect). Kept for callers that assume SQLite/Postgres DDL. */
 export const SCHEMA_SQL = BASE_SCHEMA_SQL
 
-export function schemaSql(dialect: SchemaDialect = 'sqlite'): string {
-  if (dialect === 'sqlite') return BASE_SCHEMA_SQL
+export function dialectSql(sql: string, dialect: SchemaDialect = 'sqlite'): string {
+  if (dialect === 'sqlite') {
+    return sql
+  }
   if (dialect === 'postgres') {
-    return BASE_SCHEMA_SQL
+    return sql
       .replace(/\binterval TEXT NOT NULL\b/g, '"interval" TEXT NOT NULL')
       .replace(/UNIQUE\(plan_id, currency, interval\)/g, 'UNIQUE(plan_id, currency, "interval")')
   }
-  return BASE_SCHEMA_SQL
+  return sql
     .replace(/CREATE INDEX IF NOT EXISTS/g, 'CREATE INDEX')
     .replace(/DEFAULT '([^']*)'/g, "DEFAULT ('$1')")
     .replace(/\bid TEXT PRIMARY KEY\b/g, 'id VARCHAR(64) PRIMARY KEY')
@@ -695,4 +697,8 @@ export function schemaSql(dialect: SchemaDialect = 'sqlite'): string {
     .replace(/UNIQUE\(plan_id, currency, interval\)/g, 'UNIQUE(plan_id, currency, `interval`)')
     .replace(/\baccount_id TEXT NOT NULL\b/g, 'account_id VARCHAR(128) NOT NULL')
     .replace(/\bdiscount_code_id TEXT NOT NULL\b/g, 'discount_code_id VARCHAR(64) NOT NULL')
+}
+
+export function schemaSql(dialect: SchemaDialect = 'sqlite'): string {
+  return dialectSql(BASE_SCHEMA_SQL, dialect)
 }

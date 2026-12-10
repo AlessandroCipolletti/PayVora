@@ -7,7 +7,7 @@
 | SQLite | `sqlite:` via optional `better-sqlite3`. `node:sqlite` is the fallback, and doctor warns when it is in use. File databases use WAL |
 | Postgres | `postgres:` or `postgresql:` with optional `pg` |
 | MySQL / MariaDB | `mysql:` or `mariadb:` with optional `mysql2` |
-| Schema | `payvora migrate status` reports the applied version against the required schema. Import does not migrate. `autoMigrate` defaults to false |
+| Schema | `payvora migrate status` reports each feature baseline. Import does not migrate. `autoMigrate` defaults to false |
 | Stripe API | Every request sends `Stripe-Version: 2026-11-18.endive`. `stripe.apiVersion` or `PAYVORA_STRIPE_API_VERSION` can replace it. Create the webhook endpoint at that version |
 | Stripe modes | `fake` (tests and local), `test` (`sk_test_`), `live` |
 | Live charges | Refused until `PAYVORA_LIVE_AUTHORIZED=true` |

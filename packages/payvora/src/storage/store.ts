@@ -1,6 +1,7 @@
 import { nowIso } from '../ids.js'
 import { createStoreContext, type StoreContext } from './context.js'
-import { runMigrations } from './migrations.js'
+import { readMigrationStatus, runMigrations, type FeatureMigrationReport } from './migrations.js'
+import type { FeatureId } from '../features/registry.js'
 import { audit, listAudit, beginWebhook, finishWebhook, failWebhook, getIdempotency, putIdempotency, webhookInboxStatus, pruneWebhookInbox, prunePublishedOutbox, pruneExpiredChallenges, pruneSettledReservations } from './repositories/ops.js'
 import { insertVoucherBatch, getVoucherBatch, updateVoucherBatch, insertVoucher, getVoucher, getVoucherByCode, listVouchers, updateVoucher, claimVoucherSlot, voucherBatchUsage, insertVoucherRedemption, getVoucherRedemption, getVoucherRedemptionForAccount, listVoucherRedemptions, listVoucherRedemptionsForCode, listDueVoucherRedemptions, updateVoucherRedemption } from './repositories/vouchers.js'
 import { insertTrial, updateTrial, getTrial, getTrialBySetupIntent, findOpenTrial, listTrialsNeedingReminder, listTrialsDueForCharge, insertTrialSignal, countTrialSignals } from './repositories/trials.js'
@@ -44,18 +45,27 @@ export class PayvoraStore {
       return 0
     }
   }
-  async migrate(): Promise<void> {
+  private migrationHost() {
     const readMigrated = () => this.migrated
     const writeMigrated = (value: boolean) => {
       this.migrated = value
     }
-    await runMigrations({
+    return {
       db: this.db,
       get migrated() { return readMigrated() },
       set migrated(value: boolean) { writeMigrated(value) },
       iso: () => this.iso(),
       schemaVersion: () => this.schemaVersion(),
-    })
+    }
+  }
+  async migrate(): Promise<void> {
+    await runMigrations(this.migrationHost())
+  }
+  async migrateSelection(features: readonly FeatureId[]): Promise<void> {
+    await runMigrations(this.migrationHost(), features)
+  }
+  migrationReport(): Promise<FeatureMigrationReport> {
+    return readMigrationStatus(this.db)
   }
   // Compatibility surface. Callers keep using these methods; each one delegates to a repository.
   async upsertPlan(input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'annualCreditReleaseMode' | 'creditsScaleWithSeats' | 'taxCode' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility']; annualCreditReleaseMode?: PlanRow['annualCreditReleaseMode']; creditsScaleWithSeats?: boolean; taxCode?: string | null }): Promise<PlanRow> {

@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Feature baselines
+
+`payvora migrate` applies one baseline per feature, including core, in dependency order. Until feature selection is configured, that is every feature, so existing callers still get the full schema. Shared columns stay on the core tables. A database whose old schema table is at version 3, and whose DDL matches those baselines, is marked migrated and enabled without rewriting rows. The old version table stays. `payvora migrate status` and `payvora migrate plan` report each feature. The migration is safe to run again.
+
 ### Feature registry
 
 The feature registry is the source of truth for which feature owns each table, route, webhook, task, config key, env var, and capability flag. Presets are `all`, `credits-only`, `saas`, `saas-credits`, and `paid-api`. Runtime behavior is unchanged.

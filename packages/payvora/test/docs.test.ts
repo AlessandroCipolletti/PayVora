@@ -252,7 +252,7 @@ test('current schema requirements match REQUIRED_SCHEMA_VERSION', () => {
       assert.equal(version, REQUIRED_SCHEMA_VERSION, `${file} names schema version ${version}`)
     }
   }
-  assert.match(read('docs/agents/doctor.md'), new RegExp(`The required version is ${REQUIRED_SCHEMA_VERSION}`))
+  assert.match(read('docs/agents/doctor.md'), /reports each feature baseline/)
 })
 
 test('published copies of capabilities, integration, and schemas match', () => {

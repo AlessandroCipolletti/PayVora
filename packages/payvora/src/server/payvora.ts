@@ -20,6 +20,8 @@ import { createWebhooks } from './modules/webhooks.js'
 import { configFromEnv, redactConfig, resolveConfig, type LockAdapter, type PayvoraConfigInput, type ResolvedConfig, type PaymentChannel } from '../config.js'
 import { PayvoraError } from '../errors.js'
 import { openDriver } from '../storage/driver.js'
+import { REQUIRED_SCHEMA_VERSION } from '../storage/baselines.js'
+import type { FeatureMigrationReport } from '../storage/migrations.js'
 import { PayvoraStore, type AccountRow } from '../storage/store.js'
 import { FakeStripe } from '../stripe/fake.js'
 import { RealStripe } from '../stripe/real.js'
@@ -107,8 +109,7 @@ export interface PayvoraDeps {
   lock?: LockAdapter
 }
 
-export const REQUIRED_SCHEMA_VERSION = 3
-
+export { REQUIRED_SCHEMA_VERSION }
 
 export class Payvora {
   readonly config: ResolvedConfig
@@ -243,17 +244,19 @@ export class Payvora {
     await this.ready
     const store = this.store
     if (!store.migrated) {
-      const version = await store.schemaVersion()
-      if (version < REQUIRED_SCHEMA_VERSION) throw new PayvoraError('MIGRATION_REQUIRED')
+      const status = await store.migrationReport()
+      if (!status.migrated) {
+        throw new PayvoraError('MIGRATION_REQUIRED')
+      }
       store.migrated = true
     }
     return store
   }
 
-  async migrate(): Promise<{ version: number }> {
+  async migrate(): Promise<FeatureMigrationReport> {
     await this.ready
     await this.store.migrate()
-    return { version: await this.store.schemaVersion() }
+    return this.store.migrationReport()
   }
 
   async close(): Promise<void> {
@@ -552,7 +555,7 @@ export class Payvora {
   discovery = createDiscovery(this as unknown as ModuleHost)
 
   async doctor() {
-    return runDoctor(this as unknown as ModuleHost, REQUIRED_SCHEMA_VERSION)
+    return runDoctor(this as unknown as ModuleHost)
   }
 
   async reconcile(input: { dryRun?: boolean; enableTaxOnExistingSubscriptions?: boolean } = { dryRun: true }) {

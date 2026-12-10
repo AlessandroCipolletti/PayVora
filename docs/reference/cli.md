@@ -10,9 +10,9 @@ payvora info|doctor|migrate|migrate status|migrate plan|inspect|init|docs|reconc
 | --- | --- |
 | `info --json` | Package name and manifest version |
 | `doctor --json` | Schema, Stripe mode, pinned API version, SQLite driver, and channel checks. When `stripe.tax.mode` is `stripe_tax`, it also warns about inactive Stripe Tax, a missing head office, no registration, an unspecified price, a recent untaxed charge, and SPT or MPP. Those warnings stay ok. `node:sqlite` warns. Exit 1 when not ok |
-| `migrate` | Apply `payvora_*` tables through the required schema |
-| `migrate status` | Applied version against the required version |
-| `migrate plan` | Whether apply is needed |
+| `migrate` | Apply one baseline per feature. Until feature selection is configured, that is every feature |
+| `migrate status` | Report each feature baseline |
+| `migrate plan` | List feature baselines that still need apply |
 | `inspect --json` | Package manager, framework, Payvora, Filevora, database URL presence. No secret values |
 | `init` | Dry-run file plan |
 | `init --recipe nest\|next\|node` | Choose the host example. Nest wins when both Nest and Next are installed |

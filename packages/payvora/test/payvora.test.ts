@@ -16,6 +16,7 @@ import { SCENARIOS } from '../dist/cli/scenarios.js'
 import { main as cliMain } from '../dist/cli/main.js'
 import { HTTP_ROUTES, createPayvora, defineService, getDiagnostics, inspectProject, planIntegration, seedStarterCatalog, validateIntegration } from '../dist/server/index.js'
 import { isMysqlUrl, mysqlConnectionUrl, toPg } from '../dist/storage/driver.js'
+import { FEATURE_IDS } from '../dist/features/registry.js'
 import { schemaSql } from '../dist/storage/schema.js'
 import { PayvoraError } from '../dist/errors.js'
 import { repoRoot } from './repo-root.js'
@@ -247,9 +248,11 @@ test('phase 2 discounts, schedules, and admin http', async () => {
   const openapiBody = await openapi.json()
   assert.ok(openapiBody.paths['/v1/admin/discounts'].get)
   assert.ok(openapiBody.paths['/v1/admin/discounts'].post)
-  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, 'version 3/3')
+  assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'migrations')?.detail, `features ${FEATURE_IDS.length + 1}/${FEATURE_IDS.length + 1}`)
   assert.equal((await payvora.doctor()).checks.find((check) => check.id === 'outbox')?.detail, 'pending 0, dead 0')
-  assert.equal((await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })).requiredVersion, 3)
+  const freshStatus = await migrateStatusCommand({ PAYVORA_DATABASE_URL: 'sqlite::memory:', PAYVORA_STRIPE_MODE: 'fake', PAYVORA_STRIPE_WEBHOOK_SECRET: 'whsec_test' })
+  assert.equal(freshStatus.migrated, false)
+  assert.equal(freshStatus.pending.length, FEATURE_IDS.length + 1)
   void expired
   void capped
   await payvora.close()
