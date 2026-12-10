@@ -7,6 +7,7 @@ import { FakeStripe } from '../dist/stripe/fake.js'
 import { RealStripe } from '../dist/stripe/real.js'
 import { randomBytes } from 'node:crypto'
 import { scenarios } from './catalog.js'
+import { createActions } from './act.js'
 import { cleanupCreated, runJanitor } from './cleanup.js'
 import { simulatedClock, stripeClock, type Clock } from './clock.js'
 import { deliverEvents, startCliListener, type CliListener } from './events.js'
@@ -114,6 +115,8 @@ async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: Suite
         requestMetadataTag: () => ({ payvora_test_run: runId }),
         ...(scenario.tax ? { tax: scenario.tax } : {}),
       },
+      ...(scenario.creditClawback ? { creditClawback: scenario.creditClawback } : {}),
+      ...(scenario.allowNegativeCreditBalance ? { allowNegativeCreditBalance: true } : {}),
     }, { stripe })
     await payvora.migrate()
     server.setHandler({
@@ -233,6 +236,34 @@ function createContext(input: {
     dryRun: options?.dryRun ?? false,
     enableTaxOnExistingSubscriptions: options?.enableTaxOnExistingSubscriptions,
   })
+  const advanceClock = async (to: Date) => {
+    const delta = to.getTime() - input.clock.now().getTime()
+    if (delta < 0) {
+      throw new Error('A test clock only moves forward')
+    }
+    if (delta > input.clock.maxAdvanceMs()) {
+      throw new Error('A test clock advances at most two intervals of the shortest subscription, or two years when there is none')
+    }
+    await input.clock.advance(to)
+    await deliverPendingEvents()
+    await drainOutbox()
+    await runWorkerOnce()
+    await runReconcile()
+  }
+  const act = createActions({
+    payvora: input.payvora,
+    fake: input.fake,
+    fetchImpl: input.wrapped,
+    secretKey: input.secretKey,
+    baseUrl: input.server.baseUrl,
+    webhookSecret: input.webhookSecret,
+    now: () => input.clock.now(),
+    takeVersionError: () => input.server.takeVersionError(),
+    versions: () => input.session.versions,
+    deliverPendingEvents,
+    advanceClock,
+    runId: input.runId,
+  })
   return {
     payvora: input.payvora,
     http: { baseUrl: input.server.baseUrl },
@@ -254,21 +285,9 @@ function createContext(input: {
     },
     cards,
     assert: assertApi,
+    act,
     runId: input.runId,
-    advanceClock: async (to) => {
-      const delta = to.getTime() - input.clock.now().getTime()
-      if (delta < 0) {
-        throw new Error('A test clock only moves forward')
-      }
-      if (delta > input.clock.maxAdvanceMs()) {
-        throw new Error('A test clock advances at most two intervals of the shortest subscription, or two years when there is none')
-      }
-      await input.clock.advance(to)
-      await deliverPendingEvents()
-      await drainOutbox()
-      await runWorkerOnce()
-      await runReconcile()
-    },
+    advanceClock,
     ids: {
       account: (name) => scoped(input.runId, name),
       slug: (name) => scoped(input.runId, name),

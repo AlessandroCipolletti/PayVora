@@ -214,6 +214,8 @@ test('a tax behavior change creates a new price and an unspecified price is repl
   const second = await month()
   assert.notEqual(second?.stripePriceId, first?.stripePriceId)
   assert.equal([...ctx.stripe.prices.values()].find((price) => price.id === second?.stripePriceId)?.taxBehavior, 'inclusive')
+  assert.equal(ctx.stripe.prices.get(first!.stripePriceId!)?.active, false)
+  assert.notEqual(ctx.stripe.prices.get(first!.stripePriceId!)?.lookupKey, ctx.stripe.prices.get(second!.stripePriceId!)?.lookupKey)
   const current = [...ctx.stripe.prices.values()].find((price) => price.id === second?.stripePriceId)
   if (current) current.taxBehavior = undefined
   await ctx.payvora.catalog.syncPlan(plan.id)

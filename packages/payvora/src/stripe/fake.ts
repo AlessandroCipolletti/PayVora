@@ -315,13 +315,16 @@ export class FakeStripe implements StripePort {
 
   private ensurePrice(input: { productId: string; unitAmount: number; currency: string; lookupKey: string; interval?: 'day' | 'week' | 'month' | 'year'; nickname?: string; taxBehavior?: 'inclusive' | 'exclusive' }): CreatedPrice {
     for (const price of this.prices.values()) {
-      if (price.lookupKey !== input.lookupKey || !price.active) continue
+      if (price.lookupKey !== input.lookupKey) {
+        continue
+      }
       const behaviorMatches = input.taxBehavior === undefined || price.taxBehavior === input.taxBehavior
-      if (behaviorMatches && price.unitAmount === input.unitAmount && price.currency === input.currency && price.productId === input.productId) {
+      const sameTerms = behaviorMatches && price.unitAmount === input.unitAmount && price.currency === input.currency && price.productId === input.productId
+      if (price.active && sameTerms) {
         return { id: price.id, unitAmount: price.unitAmount }
       }
       price.active = false
-      price.lookupKey = `${price.lookupKey}:moved:${price.id}`
+      price.lookupKey = `${input.lookupKey}:moved:${price.id}`
     }
     const id = createId('price')
     this.prices.set(id, { id, productId: input.productId, unitAmount: input.unitAmount, currency: input.currency, interval: input.interval, active: true, lookupKey: input.lookupKey, nickname: input.nickname, ...(input.taxBehavior ? { taxBehavior: input.taxBehavior } : {}) })

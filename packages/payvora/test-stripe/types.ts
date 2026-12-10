@@ -38,6 +38,7 @@ export interface ScenarioContext {
   }
   cards: typeof cards
   assert: ScenarioAssert
+  act: ScenarioActions
   runId: string
   advanceClock(to: Date): Promise<void>
   ids: {
@@ -47,6 +48,25 @@ export interface ScenarioContext {
     meterEvent(name: string): string
     idempotency(name: string): string
   }
+}
+
+export interface PostedWebhook {
+  status: number
+  text: string
+  json: Record<string, unknown> | null
+}
+
+export interface ScenarioActions {
+  postWebhook(event: Record<string, unknown>): Promise<PostedWebhook>
+  completeCheckout(sessionId: string, input?: { card?: 'success' | 'dispute' }): Promise<void>
+  renew(subscriptionId: string): Promise<void>
+  versions(): string[]
+  takeVersionError(): string | null
+  creditNoteCount(invoiceId: string): Promise<number>
+  productTaxCode(productId: string): Promise<string | null>
+  attachIntent(orderId: string, status: 'processing' | 'succeeded' | 'failed'): Promise<string>
+  priceActive(priceId: string): Promise<boolean>
+  closeDispute(paymentIntentId: string, status: 'won' | 'lost', evidence: string, amount: number): Promise<void>
 }
 
 export interface Scenario {
@@ -60,7 +80,9 @@ export interface Scenario {
   tier: ScenarioTier
   backends: ScenarioBackend[]
   backendsReason?: string
-  tax?: { mode: 'off' | 'stripe_tax'; defaultTaxBehavior?: 'inclusive' | 'exclusive' }
+  tax?: { mode: 'off' | 'stripe_tax'; defaultTaxBehavior?: 'inclusive' | 'exclusive'; defaultTaxCode?: string }
+  creditClawback?: 'none' | 'unspent_bonus_only' | 'unspent_full'
+  allowNegativeCreditBalance?: boolean
   run(ctx: ScenarioContext): Promise<void>
 }
 

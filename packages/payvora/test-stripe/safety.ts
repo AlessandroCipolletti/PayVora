@@ -15,6 +15,7 @@ export interface CreatedObject {
 export interface StripeSession {
   failures: FailureRecord[]
   created: CreatedObject[]
+  versions: string[]
   customerCount: number
   subscriptionsByCustomer: Map<string, number>
 }
@@ -25,7 +26,7 @@ export function redact(text: string, secretKey: string): string {
 }
 
 export function createStripeSession(): StripeSession {
-  return { failures: [], created: [], customerCount: 0, subscriptionsByCustomer: new Map() }
+  return { failures: [], created: [], versions: [], customerCount: 0, subscriptionsByCustomer: new Map() }
 }
 
 export function wrapStripeFetch(fetchImpl: typeof fetch, secretKey: string, session: StripeSession): typeof fetch {
@@ -33,6 +34,7 @@ export function wrapStripeFetch(fetchImpl: typeof fetch, secretKey: string, sess
     const method = init?.method ?? 'GET'
     const url = String(input)
     const path = stripePath(url)
+    session.versions.push(headerValue(init?.headers, 'Stripe-Version'))
     const body = typeof init?.body === 'string' ? init.body : ''
     refuseLimit(method, path, body, session)
     const response = await fetchImpl(input, init)
@@ -89,6 +91,21 @@ function refuseLimit(method: string, path: string, body: string, session: Stripe
 function customerFromBody(body: string): string | null {
   const params = new URLSearchParams(body)
   return params.get('customer')
+}
+
+function headerValue(headers: HeadersInit | undefined, name: string): string {
+  if (!headers) {
+    return ''
+  }
+  if (headers instanceof Headers) {
+    return headers.get(name) ?? ''
+  }
+  if (Array.isArray(headers)) {
+    const found = headers.find(([key]) => key.toLowerCase() === name.toLowerCase())
+    return found ? String(found[1]) : ''
+  }
+  const record = headers as Record<string, string>
+  return record[name] ?? record[name.toLowerCase()] ?? ''
 }
 
 function stripePath(url: string): string {
