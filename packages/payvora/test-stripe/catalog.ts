@@ -1,8 +1,10 @@
 import { accountBlocks } from './scenarios/account-blocks.js'
+import { accountSubscriptionSpt } from './scenarios/account-subscription-spt.js'
 import { apiVersion } from './scenarios/api-version.js'
 import { cancelReactivate } from './scenarios/cancel-reactivate.js'
 import { catalogPriceSync } from './scenarios/catalog-price-sync.js'
 import { customerSync } from './scenarios/customer-sync.js'
+import { disputeCorrelationAndRefunds } from './scenarios/dispute-correlation-and-refunds.js'
 import { dunning } from './scenarios/dunning.js'
 import { disputes } from './scenarios/disputes.js'
 import { doctor } from './scenarios/doctor.js'
@@ -44,6 +46,7 @@ import { contractCardSwitchesCollection } from './scenarios/contract-card-switch
 import { contractIntervalAndEnd } from './scenarios/contract-interval-and-end.js'
 import { contractReplacesSubscription } from './scenarios/contract-replaces-subscription.js'
 import { guestBuyerHttp } from './scenarios/guest-buyer-http.js'
+import { guestCatalogCancelReceipt } from './scenarios/guest-catalog-cancel-receipt.js'
 import { guestFulfillment } from './scenarios/guest-fulfillment.js'
 import { guestQuoteOrder } from './scenarios/guest-quote-order.js'
 import { guestStaleCheckout } from './scenarios/guest-stale-checkout.js'
@@ -52,7 +55,9 @@ import { manualPlanExpiry } from './scenarios/manual-plan-expiry.js'
 import { mcpCheckoutUrl } from './scenarios/mcp-checkout-url.js'
 import { mpp } from './scenarios/mpp.js'
 import { nativeTrial } from './scenarios/native-trial.js'
+import { processingRecovery } from './scenarios/processing-recovery.js'
 import { seats } from './scenarios/seats.js'
+import { spendingLimits } from './scenarios/spending-limits.js'
 import { sptCharges } from './scenarios/spt-charges.js'
 import { sptSafety } from './scenarios/spt-safety.js'
 import { trialFailures } from './scenarios/trial-failures.js'
@@ -83,15 +88,19 @@ import { subscriptionRenewal } from './scenarios/subscription-renewal.js'
 import { subscriptionUpgrade } from './scenarios/subscription-upgrade.js'
 import { taxFieldsOnPrices } from './scenarios/tax-fields-on-prices.js'
 import { webhookIngestion } from './scenarios/webhook-ingestion.js'
+import { webhooksAndOutbox } from './scenarios/webhooks-and-outbox.js'
 
 export const scenarios = [
   customerSync,
   webhookIngestion,
+  webhooksAndOutbox,
   idempotency,
   refunds,
   disputes,
+  disputeCorrelationAndRefunds,
   invoicesTaxIds,
   reconcile,
+  processingRecovery,
   doctor,
   apiVersion,
   accountBlocks,
@@ -118,6 +127,7 @@ export const scenarios = [
   creditReservations,
   creditDebt,
   creditDrips,
+  spendingLimits,
   autoTopUpPaid,
   autoTopUpFailure,
   autoTopUpActivation,
@@ -144,10 +154,12 @@ export const scenarios = [
   trialRefusals,
   trialFailures,
   guestQuoteOrder,
+  guestCatalogCancelReceipt,
   guestStaleCheckout,
   guestFulfillment,
   guestBuyerHttp,
   sptCharges,
+  accountSubscriptionSpt,
   sptSafety,
   mpp,
   mcpCheckoutUrl,

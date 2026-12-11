@@ -753,6 +753,35 @@ export function createActions(input: {
       await input.payvora.store.updateAttempt(attempt.id, { state: 'processing', paymentIntentId })
       return paymentIntentId
     },
+    async subscriptionTrialEnd(subscriptionId) {
+      if (input.fake) {
+        return input.fake.chargeTrialEnds.at(-1) ?? input.fake.subscriptions.get(subscriptionId)?.current_period_end ?? null
+      }
+      const subscription = await stripeJson(input, 'GET', `/v1/subscriptions/${subscriptionId}`)
+      return typeof subscription.trial_end === 'number' ? subscription.trial_end : null
+    },
+    async postRotatedWebhook(event, mode = 'rotated') {
+      const payload = JSON.stringify(event)
+      const ts = Math.floor(input.now().getTime() / 1000)
+      const oldSigned = signStripeHeader('whsec_rotated_old_secret', payload, ts)
+      const activeSigned = signStripeHeader(input.webhookSecret, payload, ts)
+      const signature = mode === 'wrong_secret'
+        ? oldSigned
+        : `t=${ts},${oldSigned.split(',')[1]},${activeSigned.split(',')[1]}`
+      const response = await fetch(`${input.baseUrl}/internal/webhooks/stripe`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'stripe-signature': signature },
+        body: payload,
+      })
+      const text = await response.text()
+      let json: Record<string, unknown> | null = null
+      try {
+        json = text ? JSON.parse(text) as Record<string, unknown> : null
+      } catch {
+        json = null
+      }
+      return { status: response.status, text, json }
+    },
   }
 }
 

@@ -99,23 +99,23 @@ These matrices come from the scenario catalog. A scenario with a skip reason doe
 <!-- stripe-matrix:features:start -->
 | Feature | Scenarios |
 | --- | --- |
-| account-purchases | account-blocks, credit-grants, discount-restrictions, disputes, off-session-checkout-fallback, off-session-one-time, off-session-pack, refunds, spt-charges, tax-inclusive-exclusive, tax-location-missing, tax-off-session, tax-untaxed-fallback |
+| account-purchases | account-blocks, account-subscription-spt, credit-grants, discount-restrictions, dispute-correlation-and-refunds, disputes, off-session-checkout-fallback, off-session-one-time, off-session-pack, refunds, spt-charges, tax-inclusive-exclusive, tax-location-missing, tax-off-session, tax-untaxed-fallback |
 | addons | addons |
-| agent-payments | guest-fulfillment, spt-charges, spt-safety |
+| agent-payments | account-subscription-spt, guest-fulfillment, spt-charges, spt-safety |
 | auto-top-up | auto-top-up-failure, auto-top-up-paid |
-| catalog | account-blocks, addons, auto-top-up-activation, auto-top-up-failure, auto-top-up-paid, cancel-reactivate, card-trial, catalog-price-sync, contract-bank-transfer, contract-card-switches-collection, contract-interval-and-end, contract-replaces-subscription, credit-debt, credit-drips, credit-grants, credit-reservations, discount-durations, discount-restrictions, discount-sync, disputes, dunning, feature-disable-blocked, feature-enable-apply, guest-buyer-http, guest-fulfillment, guest-quote-order, guest-stale-checkout, idempotency, interval-switch-early-renewal, invoice-charge-id, invoices-tax-ids, manual-plan-expiry, mcp-checkout-url, meter-negative-adjustment, meter-price-create, meter-usage-invoice, metered-overage-activation, multi-currency, native-trial, off-session-checkout-fallback, off-session-one-time, off-session-pack, one-active-subscription, pause-resume, portal, price-reuse-and-deactivation, private-plans, publish-reuses-prices, reconcile, refund-clawback, refunds, save-offer, seats, spt-charges, spt-safety, subscribers-stay-on-entry, subscription-create, subscription-downgrade, subscription-renewal, subscription-upgrade, tax-enable-existing, tax-fields-on-prices, tax-guest-quote, tax-inclusive-exclusive, tax-location-missing, tax-off-session, tax-refund, tax-subscription-renewal, tax-untaxed-fallback, tax-upgrade-preview, trial-failures, trial-refusals, ui-3ds, ui-credit-pack, ui-guest-order, ui-one-time, ui-subscription-promo, ui-subscription-tax, ui-subscription-trial, vouchers-with-purchase |
+| catalog | account-blocks, account-subscription-spt, addons, auto-top-up-activation, auto-top-up-failure, auto-top-up-paid, cancel-reactivate, card-trial, catalog-price-sync, contract-bank-transfer, contract-card-switches-collection, contract-interval-and-end, contract-replaces-subscription, credit-debt, credit-drips, credit-grants, credit-reservations, discount-durations, discount-restrictions, discount-sync, dispute-correlation-and-refunds, disputes, dunning, feature-disable-blocked, feature-enable-apply, guest-buyer-http, guest-catalog-cancel-receipt, guest-fulfillment, guest-quote-order, guest-stale-checkout, idempotency, interval-switch-early-renewal, invoice-charge-id, invoices-tax-ids, manual-plan-expiry, mcp-checkout-url, meter-negative-adjustment, meter-price-create, meter-usage-invoice, metered-overage-activation, multi-currency, native-trial, off-session-checkout-fallback, off-session-one-time, off-session-pack, one-active-subscription, pause-resume, portal, price-reuse-and-deactivation, private-plans, processing-recovery, publish-reuses-prices, reconcile, refund-clawback, refunds, save-offer, seats, spending-limits, spt-charges, spt-safety, subscribers-stay-on-entry, subscription-create, subscription-downgrade, subscription-renewal, subscription-upgrade, tax-enable-existing, tax-fields-on-prices, tax-guest-quote, tax-inclusive-exclusive, tax-location-missing, tax-off-session, tax-refund, tax-subscription-renewal, tax-untaxed-fallback, tax-upgrade-preview, trial-failures, trial-refusals, ui-3ds, ui-credit-pack, ui-guest-order, ui-one-time, ui-subscription-promo, ui-subscription-tax, ui-subscription-trial, vouchers-with-purchase, webhooks-and-outbox |
 | catalog-versions | publish-reuses-prices, subscribers-stay-on-entry |
 | core | api-version, customer-sync, doctor, webhook-ingestion |
 | credit-debt | credit-debt, disputes |
 | credit-drips | credit-drips |
-| credit-reservations | credit-reservations |
-| credits | account-blocks, addons, auto-top-up-activation, auto-top-up-failure, auto-top-up-paid, cancel-reactivate, card-trial, catalog-price-sync, contract-bank-transfer, contract-card-switches-collection, contract-interval-and-end, contract-replaces-subscription, credit-debt, credit-drips, credit-grants, credit-reservations, disputes, dunning, interval-switch-early-renewal, invoice-charge-id, manual-plan-expiry, meter-negative-adjustment, meter-price-create, meter-usage-invoice, metered-overage-activation, native-trial, off-session-checkout-fallback, off-session-one-time, off-session-pack, pause-resume, refund-clawback, save-offer, seats, spt-charges, subscribers-stay-on-entry, subscription-create, subscription-renewal, subscription-upgrade, tax-inclusive-exclusive, tax-location-missing, tax-off-session, tax-untaxed-fallback, trial-failures, trial-refusals, ui-credit-pack, ui-one-time, ui-subscription-trial, vouchers-with-purchase |
+| credit-reservations | credit-reservations, spending-limits |
+| credits | account-blocks, account-subscription-spt, addons, auto-top-up-activation, auto-top-up-failure, auto-top-up-paid, cancel-reactivate, card-trial, catalog-price-sync, contract-bank-transfer, contract-card-switches-collection, contract-interval-and-end, contract-replaces-subscription, credit-debt, credit-drips, credit-grants, credit-reservations, dispute-correlation-and-refunds, disputes, dunning, interval-switch-early-renewal, invoice-charge-id, manual-plan-expiry, meter-negative-adjustment, meter-price-create, meter-usage-invoice, metered-overage-activation, native-trial, off-session-checkout-fallback, off-session-one-time, off-session-pack, pause-resume, refund-clawback, save-offer, seats, spending-limits, spt-charges, subscribers-stay-on-entry, subscription-create, subscription-renewal, subscription-upgrade, tax-inclusive-exclusive, tax-location-missing, tax-off-session, tax-untaxed-fallback, trial-failures, trial-refusals, ui-credit-pack, ui-one-time, ui-subscription-trial, vouchers-with-purchase, webhooks-and-outbox |
 | custom-contracts | contract-bank-transfer, contract-card-switches-collection, contract-interval-and-end, contract-replaces-subscription, credit-grants, feature-disable-blocked, invoice-charge-id, manual-plan-expiry |
 | discounts | discount-durations, discount-restrictions, discount-sync, subscription-create, ui-subscription-promo |
-| guest-orders | guest-buyer-http, guest-fulfillment, guest-quote-order, guest-stale-checkout, idempotency, mcp-checkout-url, reconcile, spt-charges, spt-safety, tax-guest-quote, ui-guest-order |
+| guest-orders | dispute-correlation-and-refunds, guest-buyer-http, guest-catalog-cancel-receipt, guest-fulfillment, guest-quote-order, guest-stale-checkout, idempotency, mcp-checkout-url, processing-recovery, reconcile, spt-charges, spt-safety, tax-guest-quote, ui-guest-order |
 | metered-overage | meter-negative-adjustment, meter-price-create, meter-usage-invoice, subscription-create |
 | seats | seats |
-| subscriptions | account-blocks, addons, auto-top-up-activation, auto-top-up-failure, auto-top-up-paid, cancel-reactivate, card-trial, contract-bank-transfer, contract-card-switches-collection, contract-interval-and-end, contract-replaces-subscription, credit-debt, credit-drips, credit-grants, credit-reservations, discount-durations, discount-restrictions, dunning, feature-disable-blocked, feature-enable-apply, interval-switch-early-renewal, invoice-charge-id, invoices-tax-ids, manual-plan-expiry, meter-negative-adjustment, meter-price-create, meter-usage-invoice, metered-overage-activation, multi-currency, native-trial, off-session-checkout-fallback, off-session-one-time, off-session-pack, one-active-subscription, pause-resume, portal, private-plans, publish-reuses-prices, refund-clawback, refunds, save-offer, seats, spt-charges, subscribers-stay-on-entry, subscription-create, subscription-downgrade, subscription-renewal, subscription-upgrade, tax-enable-existing, tax-inclusive-exclusive, tax-location-missing, tax-off-session, tax-refund, tax-subscription-renewal, tax-untaxed-fallback, tax-upgrade-preview, trial-failures, trial-refusals, ui-3ds, ui-credit-pack, ui-subscription-promo, ui-subscription-tax, ui-subscription-trial, vouchers-with-purchase |
+| subscriptions | account-blocks, account-subscription-spt, addons, auto-top-up-activation, auto-top-up-failure, auto-top-up-paid, cancel-reactivate, card-trial, contract-bank-transfer, contract-card-switches-collection, contract-interval-and-end, contract-replaces-subscription, credit-debt, credit-drips, credit-grants, credit-reservations, discount-durations, discount-restrictions, dispute-correlation-and-refunds, dunning, feature-disable-blocked, feature-enable-apply, interval-switch-early-renewal, invoice-charge-id, invoices-tax-ids, manual-plan-expiry, meter-negative-adjustment, meter-price-create, meter-usage-invoice, metered-overage-activation, multi-currency, native-trial, off-session-checkout-fallback, off-session-one-time, off-session-pack, one-active-subscription, pause-resume, portal, private-plans, publish-reuses-prices, refund-clawback, refunds, save-offer, seats, spending-limits, spt-charges, subscribers-stay-on-entry, subscription-create, subscription-downgrade, subscription-renewal, subscription-upgrade, tax-enable-existing, tax-inclusive-exclusive, tax-location-missing, tax-off-session, tax-refund, tax-subscription-renewal, tax-untaxed-fallback, tax-upgrade-preview, trial-failures, trial-refusals, ui-3ds, ui-credit-pack, ui-subscription-promo, ui-subscription-tax, ui-subscription-trial, vouchers-with-purchase, webhooks-and-outbox |
 | trials | card-trial, feature-disable-blocked, native-trial, subscription-create, trial-failures, trial-refusals, ui-subscription-trial |
 | vouchers | vouchers-with-purchase |
 <!-- stripe-matrix:features:end -->
@@ -127,16 +127,16 @@ These matrices come from the scenario catalog. A scenario with a skip reason doe
 | cancelSetupIntent | trial-failures |
 | cancelSubscription | cancel-reactivate, contract-replaces-subscription, credit-drips, meter-negative-adjustment |
 | chargeSubscriptionAutomatically | contract-card-switches-collection |
-| confirmSptPayment | guest-fulfillment, spt-charges, spt-safety |
-| createCheckoutSession | credit-grants, discount-durations, feature-enable-apply, guest-buyer-http, guest-quote-order, idempotency, mcp-checkout-url, native-trial, off-session-checkout-fallback, off-session-one-time, private-plans, subscribers-stay-on-entry, subscription-create, subscription-renewal, tax-guest-quote, ui-3ds, ui-credit-pack, ui-guest-order, ui-one-time, ui-subscription-promo, ui-subscription-tax, ui-subscription-trial, vouchers-with-purchase |
+| confirmSptPayment | account-subscription-spt, guest-fulfillment, spt-charges, spt-safety |
+| createCheckoutSession | credit-grants, discount-durations, dispute-correlation-and-refunds, feature-enable-apply, guest-buyer-http, guest-catalog-cancel-receipt, guest-quote-order, idempotency, mcp-checkout-url, native-trial, off-session-checkout-fallback, off-session-one-time, private-plans, processing-recovery, spending-limits, subscribers-stay-on-entry, subscription-create, subscription-renewal, tax-guest-quote, ui-3ds, ui-credit-pack, ui-guest-order, ui-one-time, ui-subscription-promo, ui-subscription-tax, ui-subscription-trial, vouchers-with-purchase, webhooks-and-outbox |
 | createCoupon | discount-durations, discount-restrictions, discount-sync, subscription-upgrade, ui-subscription-promo |
-| createCreditNote | refund-clawback, refunds, tax-refund |
+| createCreditNote | dispute-correlation-and-refunds, refund-clawback, refunds, tax-refund |
 | createCustomer | api-version, customer-sync, feature-disable-blocked, feature-enable-apply |
 | createPortalSession | portal |
 | createPromotionCode | discount-durations, discount-restrictions, discount-sync, ui-subscription-promo |
 | createSendInvoiceSubscription | contract-bank-transfer, contract-card-switches-collection, contract-interval-and-end, contract-replaces-subscription, credit-grants, feature-disable-blocked, invoice-charge-id |
 | createSetupIntent | card-trial, feature-disable-blocked |
-| createSubscriptionFromCharge | spt-charges |
+| createSubscriptionFromCharge | account-subscription-spt, spt-charges |
 | createSubscriptionOffSession | subscription-create |
 | createSubscriptionSchedule | subscription-downgrade, tax-subscription-renewal |
 | createTaxId | invoices-tax-ids |
@@ -147,10 +147,10 @@ These matrices come from the scenario catalog. A scenario with a skip reason doe
 | enableSubscriptionAutomaticTax | tax-enable-existing |
 | ensureMeter | meter-price-create, metered-overage-activation |
 | ensureMeteredRecurringPrice | meter-price-create, metered-overage-activation |
-| ensureOneTimePrice | auto-top-up-activation, catalog-price-sync, credit-grants, idempotency, off-session-one-time |
-| ensureProduct | catalog-price-sync, idempotency, tax-fields-on-prices |
+| ensureOneTimePrice | auto-top-up-activation, catalog-price-sync, credit-grants, guest-catalog-cancel-receipt, idempotency, off-session-one-time, processing-recovery |
+| ensureProduct | catalog-price-sync, guest-catalog-cancel-receipt, idempotency, processing-recovery, tax-fields-on-prices |
 | ensureRecurringPrice | catalog-price-sync, price-reuse-and-deactivation, publish-reuses-prices, tax-fields-on-prices |
-| expireCheckoutSession | guest-stale-checkout, reconcile |
+| expireCheckoutSession | guest-catalog-cancel-receipt, guest-stale-checkout, reconcile |
 | listActiveSubscriptions | one-active-subscription |
 | listInvoices | invoices-tax-ids |
 | listOpenCheckoutSessions | one-active-subscription |
@@ -162,21 +162,21 @@ These matrices come from the scenario catalog. A scenario with a skip reason doe
 | payOffSession | auto-top-up-failure, auto-top-up-paid, credit-grants, off-session-checkout-fallback, off-session-pack, tax-inclusive-exclusive, tax-location-missing, tax-off-session, tax-untaxed-fallback |
 | previewUpcomingInvoice | subscription-upgrade, tax-upgrade-preview |
 | recordMeterEvent | meter-usage-invoice |
-| refundPayment | refund-clawback, refunds, tax-refund |
+| refundPayment | dispute-correlation-and-refunds, refund-clawback, refunds, tax-refund |
 | releaseSubscriptionSchedule | subscription-downgrade |
-| retrieveCheckoutSession | reconcile, subscription-create |
+| retrieveCheckoutSession | guest-catalog-cancel-receipt, reconcile, subscription-create |
 | retrieveCustomerTax | tax-location-missing, tax-untaxed-fallback |
-| retrieveInvoice | invoice-charge-id, invoices-tax-ids, tax-inclusive-exclusive, tax-off-session, tax-refund, tax-subscription-renewal |
-| retrievePaymentIntent | reconcile |
+| retrieveInvoice | dispute-correlation-and-refunds, invoice-charge-id, invoices-tax-ids, tax-inclusive-exclusive, tax-off-session, tax-refund, tax-subscription-renewal |
+| retrievePaymentIntent | processing-recovery, reconcile |
 | retrievePaymentMethod | feature-disable-blocked, trial-refusals |
 | retrievePrice | tax-fields-on-prices |
 | retrieveSetupIntent | card-trial, feature-disable-blocked |
-| retrieveSubscription | dunning, multi-currency, subscription-upgrade, tax-enable-existing |
+| retrieveSubscription | account-subscription-spt, dunning, multi-currency, subscription-upgrade, tax-enable-existing, webhooks-and-outbox |
 | retrieveTaxSettings | doctor |
 | updateCustomer | customer-sync |
 | updateSubscription | cancel-reactivate, interval-switch-early-renewal, meter-negative-adjustment, multi-currency, pause-resume, seats, subscription-upgrade |
 | updateSubscriptionItem | addons |
-| verifySpt | spt-charges, spt-safety |
+| verifySpt | account-subscription-spt, spt-charges, spt-safety |
 | voidOpenInvoices | auto-top-up-failure, pause-resume |
 <!-- stripe-matrix:methods:end -->
 

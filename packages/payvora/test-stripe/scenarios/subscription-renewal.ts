@@ -5,7 +5,7 @@ export const subscriptionRenewal: Scenario = {
   id: 'subscription-renewal',
   description: 'A renewal records the invoice. Plan credits roll, and a plan with no credits writes no lot.',
   features: ['catalog', 'subscriptions', 'credits'],
-  capabilities: ['subscriptionCheckout'],
+  capabilities: ['subscriptionCheckout', 'creditRollover'],
   realStripeMethods: ['createCheckoutSession'],
   revalidates: [],
   requires: [],

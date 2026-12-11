@@ -107,6 +107,8 @@ export interface ScenarioActions {
   sessionAmounts(sessionId: string): Promise<TaxAmounts>
   stalePastDue(subscriptionId: string): Promise<string>
   subscriptionEvent(subscriptionId: string, type: 'customer.subscription.updated' | 'customer.subscription.deleted'): Promise<string>
+  subscriptionTrialEnd(subscriptionId: string): Promise<number | null>
+  postRotatedWebhook(event: Record<string, unknown>, mode?: 'rotated' | 'wrong_secret'): Promise<PostedWebhook>
 }
 
 export interface TaxAmounts {
