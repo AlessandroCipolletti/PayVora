@@ -29,7 +29,7 @@ payvora info|doctor|migrate|migrate status|migrate plan|features list|features e
 | `config validate --json` | Check the environment without opening Stripe | core |
 | `discovery export --json` | Payment capabilities for the current config | core |
 | `manifest --json` | `capabilities.json` | core |
-| `docs --topic <topic>` | A short guide. Topics include configuration, checkout, orders, credits, catalog, buyer, mcp, limitations | core |
+| `docs --topic <topic>` | A short guide. Topics include configuration, checkout, orders, credits, trials, catalog, buyer, mcp, limitations | core |
 | `reconcile --json` | Dry run of stale attempts, processing PaymentIntents, due downgrades, untaxed subscriptions, unspecified prices, and unrecognized customer locations. `tax.notice` says that exclusive prices can change what existing customers pay | core |
 | `reconcile --apply` | Expire stale Checkout attempts, settle or release a terminal processing intent, apply due downgrades, and replace unspecified prices. It does not enable tax on an existing subscription | core |
 | `reconcile --enable-tax-on-existing-subscriptions` | Enable automatic tax on subscriptions that do not already have it. Exclusive prices can change what existing customers pay. This flag applies even when the rest of reconcile is a dry run | core |

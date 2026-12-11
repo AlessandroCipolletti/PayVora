@@ -137,6 +137,7 @@ The same facts are in [feature-map.json](feature-map.json).
 | PATCH /v1/accounts/{accountId}/customer | core |
 | POST /v1/accounts/{accountId}/transfer-ownership | core |
 | POST /v1/checkout/subscription | subscriptions |
+| GET /v1/trials/current | trials |
 | POST /v1/trials/setup-intent | trials |
 | POST /v1/trials/start | trials |
 | POST /v1/trials/replace-payment-method | trials |
@@ -527,6 +528,14 @@ Features: core, trials. core writes. Later: skip.
 File: `packages/payvora/src/server/modules/webhooks.ts`. Functions: `createWebhooks`.
 
 handleEvent calls trials.noteTrialEnding for customer.subscription.trial_will_end and trials.noteSetupFailed for setup_intent.setup_failed. Skip both when trials is off.
+
+### billing-view-reads-open-trial
+
+Features: core, trials. core reads. Later: skip.
+
+File: `packages/payvora/src/server/payvora-orders.ts`. Functions: `billingView`.
+
+`accounts.get` attaches `activeTrial` from `findOpenTrial` when trials is on. The summary includes `targetPlanName` and `hasPaymentMethod` and omits payment method ids, card fingerprints, and Stripe secrets. When trials is off, `activeTrial` is `null` and `payvora_trials` is not read. `trials.getForAccount` and `trials.listForAccount` are the same reads for the open trial and the full history.
 
 ### renewal-rolls-credit-lots
 

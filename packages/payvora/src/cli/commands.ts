@@ -32,6 +32,7 @@ const TOPICS: Record<string, string> = {
   catalog: 'payvora catalog upsert-plan, upsert-pack, upsert-one-time, and set-price take --input JSON. payvora catalog sync --all syncs every currency. payvora catalog seed --starter writes a placeholder plan, pack, one-time price, euro amounts, and an example service. Replace those amounts before live charges. The host stores the returned ids on its own products.',
   mcp: 'payvora mcp serves Checkout-only tools over stdio. pay_order returns a Checkout URL. Do not put shared payment tokens or Payment credentials in tool arguments.',
   install: 'Run payvora inspect, then payvora init --recipe nest|next|node, payvora migrate, and payvora doctor. payvora worker run --register loads handlers before it claims async jobs. Configure PAYVORA_* only. Payvora does not depend on Filevora. A host may install both.',
+  trials: 'Read the open card-required trial with accounts.get(accountId).activeTrial, trials.getForAccount(accountId), or GET /v1/trials/current. Each is null when no trial is pending_card, active, or converting. trials.listForAccount(accountId) returns every trial, newest first, including converted, canceled, and failed rows. During an active SetupIntent trial the account status is trialing and stripeSubscriptionId is null until conversion. The reads omit payment method ids, card fingerprints, and Stripe secrets. hasPaymentMethod is true when a card is saved.',
 }
 
 export async function infoCommand() {
@@ -315,6 +316,7 @@ const DOC_FILES: Record<string, string> = {
   buyer: 'docs/agents/buyer.md',
   mcp: 'docs/agents/mcp.md',
   install: 'docs/agents/install.md',
+  trials: 'docs/guides/trials.md',
 }
 
 export function docsCommand(topic: string) {

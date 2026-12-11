@@ -74,5 +74,68 @@ export type PayvoraDomainEventInput = {
 
 export type PayvoraEventHandler = (event: PayvoraDomainEvent) => void | Promise<void>
 
+/** Stored status of a card-required trial. `pending_card`, `active`, and `converting` are open. */
+export type TrialStatus = 'pending_card' | 'active' | 'converting' | 'converted' | 'failed' | 'canceled'
+
+/**
+ * One card-required trial for an account, without payment-method ids, card fingerprints, or Stripe secrets.
+ * `trials.getForAccount` returns the open trial, or `null` when none is `pending_card`, `active`, or `converting`.
+ * `trials.listForAccount` returns every trial for the account, newest first, including converted, canceled, and failed rows.
+ * During an active SetupIntent trial the account `status` is `trialing` and `stripeSubscriptionId` is `null` until conversion.
+ */
+export interface AccountTrialView {
+  id: string
+  accountId: string
+  status: TrialStatus
+  /** Catalog plan the trial will buy, or `null` before a plan is chosen. */
+  targetPlanId: string | null
+  /** Display name of `targetPlanId`, or `null` when that plan row is missing. */
+  targetPlanName: string | null
+  targetInterval: string | null
+  currency: string | null
+  trialCredits: number
+  startsAt: string | null
+  endsAt: string | null
+  reminderSentAt: string | null
+  chargeAttempts: number
+  nextChargeAt: string | null
+  /** Last card decline code, or `null` when the trial has not been declined. */
+  lastDeclineCode: string | null
+  stepDownPlanId: string | null
+  autoChargeDiscountCode: string | null
+  /** Host reason stored when the trial is canceled or the card is refused, or `null`. */
+  cancelReason: string | null
+  /** True when a card is saved. The payment method id is not included. */
+  hasPaymentMethod: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+/**
+ * Open card-required trial attached to `accounts.get` as `activeTrial`.
+ * The value is `null` when no trial is open, or when the `trials` feature is disabled.
+ * Fields match the non-sensitive summary. Card numbers, payment method ids, and Stripe secrets are omitted.
+ */
+export interface ActiveTrialSummary {
+  id: string
+  status: TrialStatus
+  targetPlanId: string | null
+  /** Display name of `targetPlanId`, or `null` when that plan row is missing. */
+  targetPlanName: string | null
+  targetInterval: string | null
+  currency: string | null
+  trialCredits: number
+  startsAt: string | null
+  endsAt: string | null
+  reminderSentAt: string | null
+  chargeAttempts: number
+  nextChargeAt: string | null
+  lastDeclineCode: string | null
+  stepDownPlanId: string | null
+  autoChargeDiscountCode: string | null
+  /** True when a card is saved. The payment method id is not included. */
+  hasPaymentMethod: boolean
+}
+
 export type { Infer, Schema } from '../validation/schema.js'
 export { buyerInputs, inputs, publicContracts, purchaseInputs, stripeContracts } from '../validation/contracts.js'

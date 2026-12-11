@@ -1,11 +1,17 @@
 // Feature coverage: nativeTrials setupIntentTrials
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { PayvoraError } from '../dist/errors.js'
+import { FEATURES } from '../dist/features/registry.js'
 import { createPayvoraHandler } from '../dist/http/index.js'
+import { HTTP_ROUTES } from '../dist/server/index.js'
 import { FakeStripe } from '../dist/stripe/fake.js'
 import { RealStripe } from '../dist/stripe/real.js'
 import { createTestPayvora } from '../dist/testing/index.js'
+import { repoRoot } from './repo-root.js'
 
 const urls = { successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel' }
 
@@ -107,12 +113,18 @@ test('trial credit lots expire, and early conversion returns a 3DS secret until 
   const pending = await early.payvora.trials.convertNow({ accountId: 'ws_early' })
   assert.equal(pending.kind, 'requires_action')
   assert.ok(pending.clientSecret)
-  assert.equal((await early.payvora.accounts.get('ws_early'))?.status, 'trialing')
+  const awaiting = await early.payvora.accounts.get('ws_early')
+  assert.equal(awaiting?.status, 'trialing')
+  assert.equal(awaiting?.stripeSubscriptionId, null)
+  assert.equal(awaiting?.activeTrial?.status, 'converting')
+  assert.equal((await early.payvora.trials.getForAccount('ws_early'))?.status, 'converting')
   await early.payvora.webhooks.handleEvent(early.stripe.completeAuthentication(pending.subscriptionId))
   const converted = await early.payvora.accounts.get('ws_early')
   assert.equal(converted?.status, 'active')
   assert.equal(converted?.planId, early.plan.id)
   assert.equal(converted?.credits.available, 100)
+  assert.equal(converted?.activeTrial, null)
+  assert.equal(await early.payvora.trials.getForAccount('ws_early'), null)
 })
 
 test('processDue reminds, retries a soft decline, and converts on the step-down plan', async () => {
@@ -252,4 +264,179 @@ test('failed charge resets trialing account, replacePaymentMethod checks custome
   await hardCtx.payvora.trials.processDue()
   const afterFail = await hardCtx.payvora.accounts.get('ws_hard_reset')
   assert.equal(afterFail?.status, 'none')
+})
+
+const accountTrialKeys = ['accountId', 'autoChargeDiscountCode', 'cancelReason', 'chargeAttempts', 'createdAt', 'currency', 'endsAt', 'hasPaymentMethod', 'id', 'lastDeclineCode', 'nextChargeAt', 'reminderSentAt', 'startsAt', 'status', 'stepDownPlanId', 'targetInterval', 'targetPlanId', 'targetPlanName', 'trialCredits', 'updatedAt']
+const activeTrialKeys = ['autoChargeDiscountCode', 'chargeAttempts', 'currency', 'endsAt', 'hasPaymentMethod', 'id', 'lastDeclineCode', 'nextChargeAt', 'reminderSentAt', 'startsAt', 'status', 'stepDownPlanId', 'targetInterval', 'targetPlanId', 'targetPlanName', 'trialCredits']
+
+function assertNoCardSecrets(value: unknown) {
+  const text = JSON.stringify(value)
+  assert.equal(text.includes('paymentMethodId'), false)
+  assert.equal(text.includes('cardFingerprint'), false)
+  assert.equal(text.includes('cardFunding'), false)
+  assert.equal(text.includes('setupIntentId'), false)
+  assert.equal(text.includes('sk_'), false)
+}
+
+test('trial reads follow pending, active, switched, canceled, converted, and failed trials', async () => {
+  const ctx = await planContext('ws_read')
+  const handler = createPayvoraHandler({ payvora: ctx.payvora, authenticate: async () => ({ accountId: 'ws_read', isOwner: true }) })
+  const current = async () => handler(new Request('http://payvora.test/v1/trials/current'))
+
+  const before = await current()
+  assert.equal(before.status, 200)
+  assert.equal((await before.json()).trial, null)
+  assert.equal(await ctx.payvora.trials.getForAccount('ws_read'), null)
+  assert.deepEqual(await ctx.payvora.trials.listForAccount('ws_read'), [])
+
+  const opened = await ctx.payvora.trials.createSetupIntent({ accountId: 'ws_read', targetPlanId: ctx.plan.id, targetInterval: 'month' })
+  const pending = await ctx.payvora.trials.getForAccount('ws_read')
+  assert.equal(pending?.status, 'pending_card')
+  assert.equal(pending?.targetPlanId, ctx.plan.id)
+  assert.equal(pending?.targetPlanName, 'Trial Pro')
+  assert.equal(pending?.hasPaymentMethod, false)
+  assert.deepEqual(Object.keys(pending ?? {}).sort(), accountTrialKeys)
+  assertNoCardSecrets(pending)
+  const pendingBilling = await ctx.payvora.accounts.get('ws_read')
+  assert.equal(pendingBilling?.activeTrial?.id, pending?.id)
+  assert.equal(pendingBilling?.activeTrial?.status, 'pending_card')
+  assert.equal(pendingBilling?.activeTrial?.targetPlanName, 'Trial Pro')
+  assert.equal(pendingBilling?.activeTrial?.hasPaymentMethod, false)
+  assert.deepEqual(Object.keys(pendingBilling?.activeTrial ?? {}).sort(), activeTrialKeys)
+  assert.equal(pendingBilling?.stripeSubscriptionId, null)
+  assertNoCardSecrets(pendingBilling?.activeTrial)
+  const pendingHttp = await (await current()).json()
+  assert.equal(pendingHttp.trial.id, pending?.id)
+  assert.equal(pendingHttp.trial.status, 'pending_card')
+  assertNoCardSecrets(pendingHttp.trial)
+
+  ctx.stripe.confirmSetupIntent(opened.setupIntentId, { fingerprint: 'fp_read', funding: 'credit' })
+  await ctx.payvora.trials.start({ accountId: 'ws_read', setupIntentId: opened.setupIntentId, trialCredits: 8, durationHours: 48, targetPlanId: ctx.plan.id, targetInterval: 'month' })
+  const active = await ctx.payvora.trials.getForAccount('ws_read')
+  assert.equal(active?.id, pending?.id)
+  assert.equal(active?.status, 'active')
+  assert.equal(active?.hasPaymentMethod, true)
+  assert.equal(active?.trialCredits, 8)
+  const activeBilling = await ctx.payvora.accounts.get('ws_read')
+  assert.equal(activeBilling?.status, 'trialing')
+  assert.equal(activeBilling?.stripeSubscriptionId, null)
+  assert.equal(activeBilling?.activeTrial?.targetPlanName, 'Trial Pro')
+  assert.equal(activeBilling?.activeTrial?.hasPaymentMethod, true)
+  assertNoCardSecrets(active)
+  assertNoCardSecrets(activeBilling?.activeTrial)
+
+  await ctx.payvora.trials.switchTargetPlan({ accountId: 'ws_read', targetPlanId: ctx.smaller.id, targetInterval: 'year' })
+  const switched = await ctx.payvora.trials.getForAccount('ws_read')
+  assert.equal(switched?.id, pending?.id)
+  assert.equal(switched?.status, 'active')
+  assert.equal(switched?.targetPlanId, ctx.smaller.id)
+  assert.equal(switched?.targetPlanName, 'Trial Basic')
+  assert.equal(switched?.targetInterval, 'year')
+  assert.equal((await ctx.payvora.accounts.get('ws_read'))?.activeTrial?.targetPlanName, 'Trial Basic')
+
+  ctx.clock.now = new Date(ctx.clock.now.getTime() + 1000)
+  const canceled = await ctx.payvora.trials.cancel({ accountId: 'ws_read', reason: 'changed mind' })
+  assert.equal(canceled?.status, 'canceled')
+  assert.equal(await ctx.payvora.trials.getForAccount('ws_read'), null)
+  assert.equal((await ctx.payvora.accounts.get('ws_read'))?.activeTrial, null)
+  const cleared = await (await current()).json()
+  assert.equal(cleared.trial, null)
+
+  ctx.clock.now = new Date(ctx.clock.now.getTime() + 1000)
+  const again = await ctx.payvora.trials.createSetupIntent({ accountId: 'ws_read', targetPlanId: ctx.plan.id, targetInterval: 'month' })
+  ctx.stripe.confirmSetupIntent(again.setupIntentId, { fingerprint: 'fp_read_next', funding: 'credit' })
+  await ctx.payvora.trials.start({ accountId: 'ws_read', setupIntentId: again.setupIntentId, trialCredits: 4, durationHours: 24, targetPlanId: ctx.plan.id, targetInterval: 'month' })
+  ctx.stripe.offSessionScript.push('paid')
+  const converted = await ctx.payvora.trials.convertNow({ accountId: 'ws_read' })
+  assert.equal(converted.kind, 'converted')
+  assert.equal(await ctx.payvora.trials.getForAccount('ws_read'), null)
+  assert.equal((await ctx.payvora.accounts.get('ws_read'))?.activeTrial, null)
+  const history = await ctx.payvora.trials.listForAccount('ws_read')
+  const stored = await ctx.payvora.store.listTrialsForAccount('ws_read')
+  assert.deepEqual(history.map((trial) => trial.id), stored.map((trial) => trial.id))
+  assert.deepEqual(history.map((trial) => trial.status), ['converted', 'canceled'])
+  assert.equal(history[0]?.targetPlanName, 'Trial Pro')
+  assert.equal(history[1]?.cancelReason, 'changed mind')
+  assert.equal(history[1]?.targetPlanName, 'Trial Basic')
+  assert.ok(history[0] && history[1] && history[0].createdAt >= history[1].createdAt)
+  for (const trial of history) assertNoCardSecrets(trial)
+
+  const failedCtx = await planContext('ws_read_fail')
+  const failedOpen = await failedCtx.payvora.trials.createSetupIntent({ accountId: 'ws_read_fail', targetPlanId: failedCtx.plan.id, targetInterval: 'month' })
+  failedCtx.stripe.confirmSetupIntent(failedOpen.setupIntentId, { fingerprint: 'fp_read_fail', funding: 'credit' })
+  await failedCtx.payvora.trials.start({ accountId: 'ws_read_fail', setupIntentId: failedOpen.setupIntentId, trialCredits: 3, durationHours: 1, targetPlanId: failedCtx.plan.id, targetInterval: 'month' })
+  assert.equal((await failedCtx.payvora.trials.getForAccount('ws_read_fail'))?.status, 'active')
+  failedCtx.clock.now = new Date(failedCtx.clock.now.getTime() + 2 * 60 * 60 * 1000)
+  failedCtx.stripe.offSessionScript.push({ declineCode: 'stolen_card' })
+  await failedCtx.payvora.trials.processDue()
+  assert.equal(await failedCtx.payvora.trials.getForAccount('ws_read_fail'), null)
+  assert.equal((await failedCtx.payvora.accounts.get('ws_read_fail'))?.activeTrial, null)
+  const failedHistory = await failedCtx.payvora.trials.listForAccount('ws_read_fail')
+  assert.equal(failedHistory[0]?.status, 'failed')
+  assert.equal(failedHistory[0]?.lastDeclineCode, 'stolen_card')
+  assertNoCardSecrets(failedHistory[0])
+})
+
+test('account trial history breaks ties by id when created_at matches', async () => {
+  const ctx = await planContext('ws_order')
+  const first = await ctx.payvora.store.insertTrial({ accountId: 'ws_order', status: 'canceled', targetPlanId: ctx.plan.id })
+  const second = await ctx.payvora.store.insertTrial({ accountId: 'ws_order', status: 'failed', targetPlanId: ctx.smaller.id })
+  assert.equal(first.createdAt, second.createdAt)
+  const expected = [first, second].sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))
+  const stored = await ctx.payvora.store.listTrialsForAccount('ws_order')
+  const listed = await ctx.payvora.trials.listForAccount('ws_order')
+  assert.deepEqual(stored.map((trial) => trial.id), expected.map((trial) => trial.id))
+  assert.deepEqual(listed.map((trial) => trial.id), expected.map((trial) => trial.id))
+  assert.equal(listed.find((trial) => trial.id === first.id)?.targetPlanName, 'Trial Pro')
+  assert.equal(listed.find((trial) => trial.id === second.id)?.targetPlanName, 'Trial Basic')
+})
+
+test('trial reads stay closed when the trials feature is disabled', async () => {
+  const { payvora } = await createTestPayvora({ features: 'saas', channels: ['checkout'] })
+  await payvora.accounts.ensure('acct_plain')
+  const account = await payvora.accounts.get('acct_plain')
+  assert.equal(account?.activeTrial, null)
+  await assert.rejects(
+    async () => payvora.trials.getForAccount('acct_plain'),
+    (error: PayvoraError) => error.code === 'FEATURE_NOT_ENABLED',
+  )
+  await assert.rejects(
+    async () => payvora.trials.listForAccount('acct_plain'),
+    (error: PayvoraError) => error.code === 'FEATURE_NOT_ENABLED',
+  )
+  const handler = createPayvoraHandler({ payvora, authenticate: async () => ({ accountId: 'acct_plain', isOwner: true }) })
+  const response = await handler(new Request('http://payvora.test/v1/trials/current'))
+  assert.equal(response.status, 404)
+  await payvora.close()
+})
+
+test('trial read route is in the registry, OpenAPI, and capabilities', async () => {
+  assert.equal(FEATURES.trials.routes.includes('GET /v1/trials/current'), true)
+  assert.equal(HTTP_ROUTES.some((route) => route.method === 'GET' && route.path === '/v1/trials/current'), true)
+  const { payvora } = await createTestPayvora()
+  const openapi = payvora.discovery.openapi() as {
+    paths: Record<string, unknown>
+    components?: { schemas?: Record<string, unknown> }
+  }
+  assert.ok(openapi.paths['/v1/trials/current'])
+  assert.ok(openapi.components?.schemas?.ActiveTrial)
+  assert.ok(openapi.components?.schemas?.AccountTrial)
+  assert.match(JSON.stringify(openapi.paths['/v1/accounts/{accountId}']), /activeTrial/)
+  await payvora.close()
+
+  const root = repoRoot(fileURLToPath(new URL('.', import.meta.url)))
+  const packageSpec = readFileSync(join(root, 'packages/payvora/schemas/openapi.json'), 'utf8')
+  const rootSpec = readFileSync(join(root, 'schemas/openapi.json'), 'utf8')
+  assert.equal(packageSpec, rootSpec)
+  const spec = JSON.parse(packageSpec) as { paths: Record<string, unknown>; components?: { schemas?: Record<string, unknown> } }
+  assert.deepEqual(spec.paths['/v1/trials/current'], openapi.paths['/v1/trials/current'])
+  assert.deepEqual(spec.components?.schemas?.ActiveTrial, openapi.components?.schemas?.ActiveTrial)
+  assert.deepEqual(spec.components?.schemas?.AccountTrial, openapi.components?.schemas?.AccountTrial)
+  assert.deepEqual(spec.paths['/v1/accounts/{accountId}'], openapi.paths['/v1/accounts/{accountId}'])
+  const docsCaps = readFileSync(join(root, 'docs/agents/capabilities.json'), 'utf8')
+  const packageCaps = readFileSync(join(root, 'packages/payvora/capabilities.json'), 'utf8')
+  assert.equal(docsCaps, packageCaps)
+  const caps = JSON.parse(docsCaps) as { selection: { features: { trials: { routes: number } }; presets: { all: { routes: number } } } }
+  assert.equal(caps.selection.features.trials.routes, FEATURES.trials.routes.length)
+  assert.equal(caps.selection.presets.all.routes, 119)
 })

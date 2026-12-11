@@ -619,6 +619,8 @@ export const publicContracts = {
     get: arg(inputs.invoiceGet),
   },
   trials: {
+    getForAccount: arg(str),
+    listForAccount: arg(str),
     createSetupIntent: arg(inputs.trialSetup),
     start: arg(inputs.trialStart),
     replacePaymentMethod: arg(inputs.trialReplace),

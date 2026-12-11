@@ -680,6 +680,28 @@ export class Payvora {
 }
 
 
+const nullableString = { anyOf: [{ type: 'string' }, { type: 'null' }] }
+const trialStatusEnum = ['pending_card', 'active', 'converting', 'converted', 'failed', 'canceled']
+const activeTrialProperties = {
+  id: { type: 'string' },
+  status: { type: 'string', enum: trialStatusEnum },
+  targetPlanId: nullableString,
+  targetPlanName: { ...nullableString, description: 'Display name of targetPlanId, or null when that plan is missing.' },
+  targetInterval: nullableString,
+  currency: nullableString,
+  trialCredits: { type: 'integer' },
+  startsAt: nullableString,
+  endsAt: nullableString,
+  reminderSentAt: nullableString,
+  chargeAttempts: { type: 'integer' },
+  nextChargeAt: nullableString,
+  lastDeclineCode: nullableString,
+  stepDownPlanId: nullableString,
+  autoChargeDiscountCode: nullableString,
+  hasPaymentMethod: { type: 'boolean', description: 'True when a card is saved. The payment method id is not returned.' },
+}
+const activeTrialRequired = Object.keys(activeTrialProperties)
+
 function buildOpenApi(features: readonly FeatureId[], poweredBy: boolean) {
   const paths: Record<string, Record<string, unknown>> = {}
   for (const route of HTTP_ROUTES) {
@@ -688,11 +710,41 @@ function buildOpenApi(features: readonly FeatureId[], poweredBy: boolean) {
     }
     const method = route.method.toLowerCase()
     const entry = paths[route.path] ?? {}
+    const response: Record<string, unknown> = { description: route.summary }
+    if (route.method === 'GET' && route.path === '/v1/accounts/{accountId}') {
+      response.content = {
+        'application/json': {
+          schema: {
+            type: 'object',
+            description: 'Account billing state. activeTrial is the open card-required trial, or null when none is open or the trials feature is disabled.',
+            properties: {
+              activeTrial: { anyOf: [{ $ref: '#/components/schemas/ActiveTrial' }, { type: 'null' }] },
+            },
+          },
+        },
+      }
+    }
+    if (route.method === 'GET' && route.path === '/v1/trials/current') {
+      response.content = {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['trial'],
+            properties: {
+              trial: {
+                description: 'Open card-required trial for the authenticated account, or null when none is open.',
+                anyOf: [{ $ref: '#/components/schemas/AccountTrial' }, { type: 'null' }],
+              },
+            },
+          },
+        },
+      }
+    }
     entry[method] = {
       summary: route.summary,
       operationId: `${method}${route.path.replace(/[^\w]+/g, '_')}`,
       tags: [route.auth],
-      responses: { '200': { description: route.summary } },
+      responses: { '200': response },
     }
     paths[route.path] = entry
   }
@@ -708,7 +760,35 @@ function buildOpenApi(features: readonly FeatureId[], poweredBy: boolean) {
       },
     }
   }
-  return { openapi: '3.1.0', info: { title: 'Payvora merchant API', version: '1.0.0-rc.3' }, paths }
+  return {
+    openapi: '3.1.0',
+    info: { title: 'Payvora merchant API', version: '1.0.0-rc.3' },
+    paths,
+    components: {
+      schemas: {
+        ActiveTrial: {
+          type: 'object',
+          description: 'Open card-required trial on the account billing view. Payment method ids, card fingerprints, card numbers, and Stripe secrets are omitted.',
+          additionalProperties: false,
+          required: activeTrialRequired,
+          properties: activeTrialProperties,
+        },
+        AccountTrial: {
+          type: 'object',
+          description: 'Card-required trial for an account. getForAccount returns the open trial or null. listForAccount returns history newest first. Payment method ids, card fingerprints, card numbers, and Stripe secrets are omitted.',
+          additionalProperties: false,
+          required: [...activeTrialRequired, 'accountId', 'cancelReason', 'createdAt', 'updatedAt'],
+          properties: {
+            ...activeTrialProperties,
+            accountId: { type: 'string' },
+            cancelReason: nullableString,
+            createdAt: { type: 'string' },
+            updatedAt: { type: 'string' },
+          },
+        },
+      },
+    },
+  }
 }
 
 export const HTTP_ROUTES = [
@@ -717,11 +797,12 @@ export const HTTP_ROUTES = [
   { method: 'GET', path: '/v1/catalog/resolve', auth: 'public', summary: 'Resolve the catalog for an account' },
   { method: 'GET', path: '/v1/credit-packages', auth: 'public', summary: 'Public credit packages' },
   { method: 'GET', path: '/v1/one-time-prices', auth: 'public', summary: 'Public one-time prices' },
-  { method: 'GET', path: '/v1/accounts/{accountId}', auth: 'owner', summary: 'Account billing state, including subtotalMinor, discountMinor, taxMinor, totalMinor, taxBehavior, and taxStatus' },
+  { method: 'GET', path: '/v1/accounts/{accountId}', auth: 'owner', summary: 'Account billing state, including subtotalMinor, discountMinor, taxMinor, totalMinor, taxBehavior, taxStatus, and activeTrial' },
   { method: 'PATCH', path: '/v1/accounts/{accountId}/settings', auth: 'owner', summary: 'Update auto top-up and metered overage' },
   { method: 'PATCH', path: '/v1/accounts/{accountId}/customer', auth: 'owner', summary: 'Update the Stripe customer profile' },
   { method: 'POST', path: '/v1/accounts/{accountId}/transfer-ownership', auth: 'owner', summary: 'Transfer account ownership' },
   { method: 'POST', path: '/v1/checkout/subscription', auth: 'owner', summary: 'Start subscription Checkout' },
+  { method: 'GET', path: '/v1/trials/current', auth: 'owner', summary: 'Read the open card-required trial for the authenticated account' },
   { method: 'POST', path: '/v1/trials/setup-intent', auth: 'owner', summary: 'Start a card-required trial' },
   { method: 'POST', path: '/v1/trials/start', auth: 'owner', summary: 'Start a trial after the card is saved' },
   { method: 'POST', path: '/v1/trials/replace-payment-method', auth: 'owner', summary: 'Replace the trial card' },

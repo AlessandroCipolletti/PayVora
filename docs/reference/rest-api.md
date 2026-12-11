@@ -4,7 +4,7 @@ The Feature column is the registry owner. `core` is always on.
 
 `createPayvoraHandler` serves these routes. The static document is `schemas/openapi.json`. `GET /openapi.json` returns the same shape at runtime, plus `GET /v1/powered-by` when `publicUsageEndpoint.enabled` is true. That route stays off by default. Its body is the library name and, by default, only the major version. `exact` publishes the full package version, which helps an attacker find installs with a known issue.
 
-Quotes return `taxTreatment`: `included`, `added_at_checkout`, or `none`. Quote amounts stay the catalog price. Payvora does not compute that tax. See [Tax](../guides/tax.md). Account billing state, order status, and the order receipt include `subtotalMinor`, `discountMinor`, `taxMinor`, `taxBehavior`, and `taxStatus`. Invoice list and invoice get include `subtotal`, `discount`, `tax`, `total`, and `taxStatus`. `taxStatus` is `taxed`, `untaxed`, `not_applicable`, or `unknown`.
+Quotes return `taxTreatment`: `included`, `added_at_checkout`, or `none`. Quote amounts stay the catalog price. Payvora does not compute that tax. See [Tax](../guides/tax.md). Account billing state, order status, and the order receipt include `subtotalMinor`, `discountMinor`, `taxMinor`, `taxBehavior`, and `taxStatus`. Account billing state also includes `activeTrial`. It is `null` when no card-required trial is open or the `trials` feature is disabled. `GET /v1/trials/current` returns that open trial for the owner as `{ trial }`, or `{ trial: null }`. Invoice list and invoice get include `subtotal`, `discount`, `tax`, `total`, and `taxStatus`. `taxStatus` is `taxed`, `untaxed`, `not_applicable`, or `unknown`.
 
 Auth:
 
@@ -43,6 +43,7 @@ Auth:
 | POST | `/v1/accounts/{accountId}/transfer-ownership` | owner | core |
 | PATCH | `/v1/accounts/{accountId}/settings` | owner | subscriptions |
 | POST | `/v1/checkout/subscription` | owner | subscriptions |
+| GET | `/v1/trials/current` | owner | trials |
 | POST | `/v1/trials/setup-intent` | owner | trials |
 | POST | `/v1/trials/start` | owner | trials |
 | POST | `/v1/trials/replace-payment-method` | owner | trials |

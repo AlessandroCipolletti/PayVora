@@ -643,6 +643,12 @@
       "owner": "subscriptions"
     },
     {
+      "id": "GET /v1/trials/current",
+      "method": "GET",
+      "path": "/v1/trials/current",
+      "owner": "trials"
+    },
+    {
       "id": "POST /v1/trials/setup-intent",
       "method": "POST",
       "path": "/v1/trials/setup-intent",
@@ -2285,6 +2291,22 @@
       "action": "write",
       "later": "skip",
       "detail": "handleEvent calls trials.noteTrialEnding for customer.subscription.trial_will_end and trials.noteSetupFailed for setup_intent.setup_failed. Skip both when trials is off."
+    },
+    {
+      "id": "billing-view-reads-open-trial",
+      "features": [
+        "core",
+        "trials"
+      ],
+      "reader": "core",
+      "writer": "trials",
+      "file": "packages/payvora/src/server/payvora-orders.ts",
+      "functions": [
+        "billingView"
+      ],
+      "action": "read",
+      "later": "skip",
+      "detail": "accounts.get attaches activeTrial from findOpenTrial when trials is on. The summary includes targetPlanName and hasPaymentMethod and omits payment method ids, card fingerprints, and Stripe secrets. When trials is off, activeTrial is null and payvora_trials is not read. trials.getForAccount and trials.listForAccount are the same reads for the open trial and the full history."
     },
     {
       "id": "renewal-rolls-credit-lots",

@@ -6,6 +6,8 @@ import { hasFeature } from '../features/runtime.js'
 import { createId, sha256, safeEqual } from '../ids.js'
 import { checkoutTax, machineChargeTax, storedTax, taxEventData } from './modules/tax-record.js'
 import { PayvoraStore } from '../storage/store.js'
+import type { ActiveTrialSummary } from '../types/index.js'
+import { accountTrialView, activeTrialSummary } from './trial-views.js'
 import type { StripeEvent } from '../stripe/types.js'
 import { assertJson } from '../validation/schema.js'
 
@@ -380,5 +382,14 @@ export async function billingView(host: ModuleHost, accountId: string) {
   const payments = await store.listPayments({ accountId, limit: 8 })
   const latest = payments.items.find((item) => item.type !== 'refund')
   const credits = hasFeature(host, 'credits') ? await host.credits.getBalance(accountId) : { total: 0, available: 0, reserved: 0, debt: account.creditDebt, netAvailable: 0 - account.creditDebt, frozen: 0, byBucket: { rollover: 0, plan: 0, promo: 0, topup: 0, trial: 0 }, lots: [] }
-  return { ...account, pendingDowngradePlanName: pending?.name ?? null, credits, tax: { subtotalMinor: latest?.subtotalMinor ?? null, discountMinor: latest?.discountMinor ?? null, taxMinor: latest?.taxMinor ?? null, totalMinor: latest?.totalMinor ?? null, taxBehavior: latest?.taxBehavior ?? null, taxStatus: latest?.taxStatus ?? 'unknown' } }
+  const activeTrial = await openActiveTrial(host, store, accountId)
+  return { ...account, pendingDowngradePlanName: pending?.name ?? null, credits, activeTrial, tax: { subtotalMinor: latest?.subtotalMinor ?? null, discountMinor: latest?.discountMinor ?? null, taxMinor: latest?.taxMinor ?? null, totalMinor: latest?.totalMinor ?? null, taxBehavior: latest?.taxBehavior ?? null, taxStatus: latest?.taxStatus ?? 'unknown' } }
+}
+
+async function openActiveTrial(host: ModuleHost, store: PayvoraStore, accountId: string): Promise<ActiveTrialSummary | null> {
+  if (!hasFeature(host, 'trials')) return null
+  const trial = await store.findOpenTrial(accountId)
+  if (!trial) return null
+  const plan = trial.targetPlanId ? await store.getPlan(trial.targetPlanId) : null
+  return activeTrialSummary(accountTrialView(trial, plan?.name ?? null))
 }

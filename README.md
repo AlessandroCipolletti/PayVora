@@ -91,7 +91,7 @@ Unsupported in the manifest today: `hostedControlPlane`, `payerWalletIssuance`, 
 
 What a preset installs, including core:
 
-- all installs 42 tables and 118 routes.
+- all installs 42 tables and 119 routes.
 - credits-only installs 12 tables and 31 routes.
 - saas installs 19 tables and 65 routes.
 - saas-credits installs 22 tables and 73 routes.

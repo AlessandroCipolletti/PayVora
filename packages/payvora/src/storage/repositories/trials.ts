@@ -71,6 +71,12 @@ export async function findOpenTrial(ctx: StoreContext, accountId: string): Promi
   
 }
 
+export async function listTrialsForAccount(ctx: StoreContext, accountId: string): Promise<TrialRow[]> {
+    const rows = await ctx.db.all<any>('SELECT * FROM payvora_trials WHERE account_id=? ORDER BY created_at DESC, id DESC', [accountId])
+    return rows.map(mapTrial)
+  
+}
+
 export async function listTrialsNeedingReminder(ctx: StoreContext, reminderBeforeIso: string, nowIsoValue: string): Promise<TrialRow[]> {
     const rows = await ctx.db.all<any>(
       "SELECT * FROM payvora_trials WHERE status='active' AND reminder_sent_at IS NULL AND ends_at IS NOT NULL AND ends_at <= ? AND ends_at > ? ORDER BY ends_at, id",

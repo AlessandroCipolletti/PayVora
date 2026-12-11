@@ -2,6 +2,8 @@ import { isPayvoraError, PayvoraError } from '../../errors.js'
 import { hasFeature, requireFeature } from '../../features/runtime.js'
 import type { TrialRow } from '../../storage/store.js'
 import type { StripeSubscription } from '../../stripe/types.js'
+import type { AccountTrialView } from '../../types/index.js'
+import { accountTrialView } from '../trial-views.js'
 import { releaseSubscriptionCredits } from './credits.js'
 import type { ModuleHost } from './host.js'
 import { machineChargeTax, storedTax, taxEventData } from './tax-record.js'
@@ -9,8 +11,42 @@ import { taxedSubscriptionOffSession } from './tax-charge.js'
 
 const RETRYABLE_DECLINES = new Set(['try_again_later', 'processing_error', 'issuer_not_available', 'approve_with_id', 'reenter_transaction', 'insufficient_funds'])
 
+async function readOpenTrial(host: ModuleHost, accountId: string): Promise<AccountTrialView | null> {
+  const store = await host.use()
+  const trial = await store.findOpenTrial(accountId)
+  if (!trial) return null
+  return presentTrial(store, trial)
+}
+
+async function listAccountTrials(host: ModuleHost, accountId: string): Promise<AccountTrialView[]> {
+  const store = await host.use()
+  const trials = await store.listTrialsForAccount(accountId)
+  const names = new Map<string, string | null>()
+  const views: AccountTrialView[] = []
+  for (const trial of trials) {
+    views.push(await presentTrial(store, trial, names))
+  }
+  return views
+}
+
+async function presentTrial(store: { getPlan(id: string): Promise<{ name: string } | null> }, trial: TrialRow, names?: Map<string, string | null>): Promise<AccountTrialView> {
+  let targetPlanName: string | null = null
+  if (trial.targetPlanId) {
+    const cached = names?.get(trial.targetPlanId)
+    if (cached !== undefined) {
+      targetPlanName = cached
+    } else {
+      targetPlanName = (await store.getPlan(trial.targetPlanId))?.name ?? null
+      names?.set(trial.targetPlanId, targetPlanName)
+    }
+  }
+  return accountTrialView(trial, targetPlanName)
+}
+
 export function createTrials(host: ModuleHost) {
   return {
+    getForAccount: (accountId: string) => readOpenTrial(host, accountId),
+    listForAccount: (accountId: string) => listAccountTrials(host, accountId),
     createSetupIntent: (input: { accountId: string; targetPlanId: string; targetInterval: 'month' | 'year'; currency?: string; requestThreeDSecure?: 'automatic' | 'challenge'; mandateOptions?: Record<string, unknown> }) =>
       host.withLock(`trial-account:${input.accountId}`, () => openSetupIntent(host, input)),
     start: (input: { accountId: string; setupIntentId: string; trialCredits: number; durationHours: number; targetPlanId: string; targetInterval: 'month' | 'year'; stepDownPlanId?: string; autoChargeDiscountCode?: string }) =>

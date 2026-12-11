@@ -45,7 +45,7 @@ import { createPayvoraHandler } from 'payvora/http'
 
 `credits.tryDebit`, `grant`, and `refund` keep their existing arguments. `refund` accepts `originalDebitKey` to put credits back on the lots that were spent. `getBalance` returns available, reserved, debt, net available, frozen, and per-bucket totals. When `allowNegativeCreditBalance` is on, a clawback that cannot recover spent credits records that shortfall as debt, and the next credit grant repays it before minting a lot. `blockDebitWhenInDebt` refuses debits and new holds while debt remains. `credits.reserve`, `capture`, and `release` hold credits for a job and settle or return them. `expireDueReservations` returns holds whose time limit has passed. `listLedger` pages the history. `expireDueLots` closes lots whose expiry has passed. A plan `rolloverPolicy` decides how unused plan credits carry into the next renewal, upgrade, downgrade, early renewal, or monthly drip. `annualCreditReleaseMode` defaults to `upfront`. Set it to `monthly_drip` on a plan or catalog entry so an annual subscription grants one twelfth per calendar month. `credits.processDueDrips` issues the drips that are due, and `reconcile --apply` does the same. `accounts.setSpendingLimit` and `getSpendingLimitUsage` cap debits for a UTC day, week, or month. `purchases.buyCreditPackageOffSession` charges the saved card and falls back to Checkout. Account status includes the credit breakdown.
 
-`checkout.createSubscription` accepts optional `trialPeriodDays` for a Stripe-native trial. `trials.createSetupIntent`, `start`, `replacePaymentMethod`, `switchTargetPlan`, `convertNow`, `cancel`, and `processDue` run a card-required trial. `beforeStartTrial` lets the host refuse a card. A failed-card cap cancels further SetupIntents.
+`checkout.createSubscription` accepts optional `trialPeriodDays` for a Stripe-native trial. `trials.createSetupIntent`, `start`, `replacePaymentMethod`, `switchTargetPlan`, `convertNow`, `cancel`, and `processDue` run a card-required trial. `trials.getForAccount` returns the open trial as an `AccountTrialView`, or `null`. `trials.listForAccount` returns `AccountTrialView` rows for that account, newest first, including converted, canceled, and failed rows. `accounts.get` includes `activeTrial` as an `ActiveTrialSummary`, or `null` when no trial is open or the `trials` feature is disabled. Both types are exported from `payvora/types`. A `converting` trial stays open until the charge finishes. During an active SetupIntent trial the account `status` is `trialing` and `stripeSubscriptionId` is `null` until conversion. `beforeStartTrial` lets the host refuse a card. A failed-card cap cancels further SetupIntents.
 
 `catalogs.createDraft`, `upsertEntry`, `deleteDraft`, and `publish` version a catalog. `catalogs.resolveForAccount` picks a cohort, an active overlay, the account's bound catalog, or the published default. Checkout and subscription updates stamp the catalog id, entry id, and config hash on the Stripe subscription.
 
@@ -256,6 +256,8 @@ The feature is the registry owner. `core` is always on.
 | `trials.completeFromSubscription` | trials |
 | `trials.convertNow` | trials |
 | `trials.createSetupIntent` | trials |
+| `trials.getForAccount` | trials |
+| `trials.listForAccount` | trials |
 | `trials.noteSetupFailed` | trials |
 | `trials.noteTrialEnding` | trials |
 | `trials.processDue` | trials |

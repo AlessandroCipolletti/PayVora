@@ -733,6 +733,7 @@ export const FEATURES: Record<FeatureId, FeatureDefinition> = {
       'payvora_trial_signals',
     ],
     routes: [
+      'GET /v1/trials/current',
       'POST /v1/trials/setup-intent',
       'POST /v1/trials/start',
       'POST /v1/trials/replace-payment-method',

@@ -225,7 +225,7 @@
           "seats"
         ],
         "tables": 42,
-        "routes": 118
+        "routes": 119
       },
       "credits-only": {
         "features": [
@@ -395,7 +395,7 @@
           "any": []
         },
         "tables": 2,
-        "routes": 6
+        "routes": 7
       },
       "catalog-versions": {
         "requires": {

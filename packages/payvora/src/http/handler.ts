@@ -216,6 +216,7 @@ async function route(options: PayvoraHandlerOptions, request: Request, path: str
   }
   if (method === 'POST' && path === '/v1/checkout/subscription') return json(await payvora.checkout.createSubscription(read(inputs.checkoutSubscription, body, { accountId: principal.accountId, ...idempotency(request, body) })), 201)
   if (!principal.accountId) throw new PayvoraError('UNAUTHORIZED')
+  if (method === 'GET' && path === '/v1/trials/current') return json({ trial: await payvora.trials.getForAccount(principal.accountId) })
   if (method === 'POST' && path === '/v1/trials/setup-intent') return json(await payvora.trials.createSetupIntent(read(inputs.trialSetup, body, { accountId: principal.accountId })), 201)
   if (method === 'POST' && path === '/v1/trials/start') return json(await payvora.trials.start(read(inputs.trialStart, body, { accountId: principal.accountId })), 201)
   if (method === 'POST' && path === '/v1/trials/replace-payment-method') return json(await payvora.trials.replacePaymentMethod(read(inputs.trialReplace, body, { accountId: principal.accountId })))

@@ -4,7 +4,7 @@ import { readMigrationStatus, runMigrations, type FeatureMigrationReport } from 
 import type { FeatureId } from '../features/registry.js'
 import { audit, listAudit, beginWebhook, finishWebhook, ignoreWebhook, failWebhook, getIdempotency, putIdempotency, webhookInboxStatus, pruneWebhookInbox, prunePublishedOutbox, pruneExpiredChallenges, pruneSettledReservations } from './repositories/ops.js'
 import { insertVoucherBatch, getVoucherBatch, updateVoucherBatch, insertVoucher, getVoucher, getVoucherByCode, listVouchers, updateVoucher, claimVoucherSlot, voucherBatchUsage, insertVoucherRedemption, getVoucherRedemption, getVoucherRedemptionForAccount, listVoucherRedemptions, listVoucherRedemptionsForCode, listDueVoucherRedemptions, updateVoucherRedemption } from './repositories/vouchers.js'
-import { insertTrial, updateTrial, getTrial, getTrialBySetupIntent, findOpenTrial, listTrialsNeedingReminder, listTrialsDueForCharge, insertTrialSignal, countTrialSignals } from './repositories/trials.js'
+import { insertTrial, updateTrial, getTrial, getTrialBySetupIntent, findOpenTrial, listTrialsForAccount, listTrialsNeedingReminder, listTrialsDueForCharge, insertTrialSignal, countTrialSignals } from './repositories/trials.js'
 import { insertOutbox, insertDomainEvent, listPendingOutbox, outboxCounts, claimOutbox, claimOutboxById, markOutboxPublished, failOutbox, resetOutbox, listDeadLetters, publishOutbox, insertJob, claimJob, updateJob, outboxStatus } from './repositories/outbox.js'
 import { upsertService, listServices, getService, insertQuote, getQuote, consumeQuote, insertOrder, getOrder, updateOrder, insertAttempt, listAttempts, updateAttempt, insertChallenge, getChallenge, latestChallenge, findOpenChallenge, updateChallenge, countStaleAttempts, findAttemptByPaymentIntent, listAttemptsWithIntent, expireStaleAttempts, insertPurchase, getPurchase, findOpenPurchase, findPurchaseByOrder, findPurchaseByIdempotency, findPurchaseByPaymentIntent, updatePurchase, listPurchasesWithIntent } from './repositories/orders.js'
 import { upsertDiscount, getDiscountByCode, getDiscount, listDiscounts, markDiscountStripe, clearDiscountStripe, deactivateDiscount, redemptionCount, insertRedemption, redemptionBySession, listRedemptions } from './repositories/discounts.js'
@@ -457,6 +457,9 @@ export class PayvoraStore {
   }
   async findOpenTrial(accountId: string): Promise<TrialRow | null> {
     return findOpenTrial(this.ctx, accountId)
+  }
+  async listTrialsForAccount(accountId: string): Promise<TrialRow[]> {
+    return listTrialsForAccount(this.ctx, accountId)
   }
   async listTrialsNeedingReminder(reminderBeforeIso: string, nowIsoValue: string): Promise<TrialRow[]> {
     return listTrialsNeedingReminder(this.ctx, reminderBeforeIso, nowIsoValue)

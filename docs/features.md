@@ -21,7 +21,7 @@ Counts include core. `GET /v1/powered-by` is included in the route count and is 
 
 | Preset | Features | Tables | Routes |
 | --- | --- | --- | --- |
-| `all` | 18 | 42 | 118 |
+| `all` | 18 | 42 | 119 |
 | `credits-only` | 1 | 12 | 31 |
 | `saas` | 4 | 19 | 65 |
 | `saas-credits` | 5 | 22 | 73 |
@@ -322,7 +322,7 @@ Requires any: none
 
 Tables (2): payvora_trials, payvora_trial_signals
 
-Routes (6): POST /v1/trials/setup-intent, POST /v1/trials/start, POST /v1/trials/replace-payment-method, POST /v1/trials/switch-plan, POST /v1/trials/convert, POST /v1/trials/cancel
+Routes (7): GET /v1/trials/current, POST /v1/trials/setup-intent, POST /v1/trials/start, POST /v1/trials/replace-payment-method, POST /v1/trials/switch-plan, POST /v1/trials/convert, POST /v1/trials/cancel
 
 Stripe events: customer.subscription.trial_will_end, setup_intent.setup_failed
 

@@ -63,14 +63,34 @@
     },
     "/v1/accounts/{accountId}": {
       "get": {
-        "summary": "Account billing state, including subtotalMinor, discountMinor, taxMinor, totalMinor, taxBehavior, and taxStatus",
+        "summary": "Account billing state, including subtotalMinor, discountMinor, taxMinor, totalMinor, taxBehavior, taxStatus, and activeTrial",
         "operationId": "get_v1_accounts_accountId_",
         "tags": [
           "owner"
         ],
         "responses": {
           "200": {
-            "description": "Account billing state, including subtotalMinor, discountMinor, taxMinor, totalMinor, taxBehavior, and taxStatus"
+            "description": "Account billing state, including subtotalMinor, discountMinor, taxMinor, totalMinor, taxBehavior, taxStatus, and activeTrial",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Account billing state. activeTrial is the open card-required trial, or null when none is open or the trials feature is disabled.",
+                  "properties": {
+                    "activeTrial": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/ActiveTrial"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -113,6 +133,43 @@
         "responses": {
           "200": {
             "description": "Transfer account ownership"
+          }
+        }
+      }
+    },
+    "/v1/trials/current": {
+      "get": {
+        "summary": "Read the open card-required trial for the authenticated account",
+        "operationId": "get_v1_trials_current",
+        "tags": [
+          "owner"
+        ],
+        "responses": {
+          "200": {
+            "description": "Read the open card-required trial for the authenticated account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trial"
+                  ],
+                  "properties": {
+                    "trial": {
+                      "description": "Open card-required trial for the authenticated account, or null when none is open.",
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/AccountTrial"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -1059,6 +1116,354 @@
         "responses": {
           "200": {
             "description": "OpenAPI document"
+          }
+        }
+      }
+    }
+  }
+,
+  "components": {
+    "schemas": {
+      "ActiveTrial": {
+        "type": "object",
+        "description": "Open card-required trial on the account billing view. Payment method ids, card fingerprints, card numbers, and Stripe secrets are omitted.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "targetPlanId",
+          "targetPlanName",
+          "targetInterval",
+          "currency",
+          "trialCredits",
+          "startsAt",
+          "endsAt",
+          "reminderSentAt",
+          "chargeAttempts",
+          "nextChargeAt",
+          "lastDeclineCode",
+          "stepDownPlanId",
+          "autoChargeDiscountCode",
+          "hasPaymentMethod"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending_card",
+              "active",
+              "converting",
+              "converted",
+              "failed",
+              "canceled"
+            ]
+          },
+          "targetPlanId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetPlanName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Display name of targetPlanId, or null when that plan is missing."
+          },
+          "targetInterval": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trialCredits": {
+            "type": "integer"
+          },
+          "startsAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "endsAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reminderSentAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "chargeAttempts": {
+            "type": "integer"
+          },
+          "nextChargeAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastDeclineCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stepDownPlanId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "autoChargeDiscountCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hasPaymentMethod": {
+            "type": "boolean",
+            "description": "True when a card is saved. The payment method id is not returned."
+          }
+        }
+      },
+      "AccountTrial": {
+        "type": "object",
+        "description": "Card-required trial for an account. getForAccount returns the open trial or null. listForAccount returns history newest first. Payment method ids, card fingerprints, card numbers, and Stripe secrets are omitted.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "targetPlanId",
+          "targetPlanName",
+          "targetInterval",
+          "currency",
+          "trialCredits",
+          "startsAt",
+          "endsAt",
+          "reminderSentAt",
+          "chargeAttempts",
+          "nextChargeAt",
+          "lastDeclineCode",
+          "stepDownPlanId",
+          "autoChargeDiscountCode",
+          "hasPaymentMethod",
+          "accountId",
+          "cancelReason",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending_card",
+              "active",
+              "converting",
+              "converted",
+              "failed",
+              "canceled"
+            ]
+          },
+          "targetPlanId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetPlanName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Display name of targetPlanId, or null when that plan is missing."
+          },
+          "targetInterval": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trialCredits": {
+            "type": "integer"
+          },
+          "startsAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "endsAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reminderSentAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "chargeAttempts": {
+            "type": "integer"
+          },
+          "nextChargeAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastDeclineCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stepDownPlanId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "autoChargeDiscountCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hasPaymentMethod": {
+            "type": "boolean",
+            "description": "True when a card is saved. The payment method id is not returned."
+          },
+          "accountId": {
+            "type": "string"
+          },
+          "cancelReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
           }
         }
       }
