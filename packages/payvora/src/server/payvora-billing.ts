@@ -483,12 +483,34 @@ async function cardPaymentForContract(host: ModuleHost, invoice: Record<string, 
   return null
 }
 
+export function invoiceSubscriptionId(invoice: Record<string, any> | null | undefined): string | null {
+  if (!invoice || typeof invoice !== 'object') return null
+  if (typeof invoice.subscription === 'string' && invoice.subscription) return invoice.subscription
+  if (invoice.subscription && typeof invoice.subscription === 'object' && typeof invoice.subscription.id === 'string' && invoice.subscription.id) {
+    return invoice.subscription.id
+  }
+  const nested = invoice.parent?.subscription_details?.subscription
+  if (typeof nested === 'string' && nested) return nested
+  if (nested && typeof nested === 'object' && typeof nested.id === 'string' && nested.id) return nested.id
+  return null
+}
+
+export function invoiceAccountId(invoice: Record<string, any> | null | undefined): string | null {
+  if (!invoice || typeof invoice !== 'object') return null
+  const direct = invoice.metadata?.accountId
+  if (typeof direct === 'string' && direct) return direct
+  const nested = invoice.parent?.subscription_details?.metadata?.accountId
+  if (typeof nested === 'string' && nested) return nested
+  return null
+}
+
 export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, any>): Promise<void> {
+  const subscriptionId = invoiceSubscriptionId(invoice)
   const automaticTax = invoice.automatic_tax
   if (automaticTax && automaticTax.enabled === false && automaticTax.disabled_reason === 'requires_location_inputs') {
-    let accountId: string | null = invoice.metadata?.accountId ?? null
-    if (!accountId && invoice.subscription) {
-      const created = await host.requireStripe().retrieveSubscription(invoice.subscription)
+    let accountId: string | null = invoiceAccountId(invoice)
+    if (!accountId && subscriptionId) {
+      const created = await host.requireStripe().retrieveSubscription(subscriptionId)
       accountId = created.metadata.accountId ?? null
     }
     await recordChargedUntaxed(host, { accountId, path: 'invoice.paid', code: 'requires_location_inputs', amount: Number(invoice.amount_paid ?? invoice.total ?? 0) })
@@ -496,8 +518,8 @@ export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, an
   const reason = invoice.billing_reason
   const grantFlag = invoice.metadata?.payvora_credit_grant
   if (reason === 'subscription_create') {
-    if (invoice.subscription) {
-      const created = await host.requireStripe().retrieveSubscription(invoice.subscription)
+    if (subscriptionId) {
+      const created = await host.requireStripe().retrieveSubscription(subscriptionId)
       if (created.metadata.payvora_contract_id && created.metadata.collectionMethod === 'send_invoice' && hasFeature(host, 'custom-contracts')) await host.activateSendInvoiceContract(invoice, created)
       else if (created.metadata.payvora_trial_id && hasFeature(host, 'trials')) await host.trials.completeFromSubscription(created)
     }
@@ -505,7 +527,8 @@ export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, an
   }
   if (reason === 'subscription_update' && grantFlag !== 'full') return
   if (reason !== 'subscription_cycle' && grantFlag !== 'full') return
-  const subscription = await host.requireStripe().retrieveSubscription(invoice.subscription)
+  if (!subscriptionId) return
+  const subscription = await host.requireStripe().retrieveSubscription(subscriptionId)
   const accountId = subscription.metadata.accountId
   const plan = await (await host.use()).getPlan(subscription.metadata.planId)
   if (!accountId || !plan) return

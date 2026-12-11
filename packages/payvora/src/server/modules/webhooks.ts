@@ -2,6 +2,7 @@ import { PayvoraError } from '../../errors.js'
 import { hasFeature, webhookOwner } from '../../features/runtime.js'
 import type { StripeEvent } from '../../stripe/types.js'
 import { parseStripeEvent, verifyStripeSignature } from '../../stripe/webhook.js'
+import { invoiceAccountId, invoiceSubscriptionId } from '../payvora-billing.js'
 import type { ModuleHost } from './host.js'
 
 export function createWebhooks(host: ModuleHost) {
@@ -20,7 +21,7 @@ export function createWebhooks(host: ModuleHost) {
       const fresh = await store.beginWebhook(event.id, event.type, event)
       if (!fresh) return { duplicate: true }
       try {
-        await store.audit({ accountId: event.data.object?.metadata?.accountId ?? null, action: 'webhook_received', payload: { eventId: event.id, type: event.type } })
+        await store.audit({ accountId: invoiceAccountId(event.data.object), action: 'webhook_received', payload: { eventId: event.id, type: event.type } })
         const owner = webhookOwner(event.type)
         if (!owner) {
           await store.ignoreWebhook(event.id, 'no enabled feature handles this event')
@@ -33,9 +34,9 @@ export function createWebhooks(host: ModuleHost) {
         if (event.type === 'checkout.session.completed') await host.onCheckoutCompleted(event.data.object)
         if (event.type === 'invoice.paid') await host.onInvoicePaid(event.data.object)
         if (event.type === 'invoice.marked_uncollectible') {
-          const subscriptionId = typeof event.data.object?.subscription === 'string' ? event.data.object.subscription : null
+          const subscriptionId = invoiceSubscriptionId(event.data.object)
           const subscription = subscriptionId && host.stripe ? await host.stripe.retrieveSubscription(subscriptionId) : null
-          const accountId = event.data.object?.metadata?.accountId ?? subscription?.metadata?.accountId ?? null
+          const accountId = invoiceAccountId(event.data.object) ?? subscription?.metadata?.accountId ?? null
           await host.withEvents(() => store.transaction(async () => {
             await host.recordEvent({
               type: 'invoice.uncollectible',
@@ -68,7 +69,7 @@ export function createWebhooks(host: ModuleHost) {
           }
         }
         if (event.type === 'invoice.payment_failed') {
-          const accountId = event.data.object?.metadata?.accountId ?? null
+          const accountId = invoiceAccountId(event.data.object)
           const invoiceId = event.data.object?.id ?? null
           await host.withEvents(() => store.transaction(async () => {
             await store.audit({ accountId, action: 'invoice_payment_failed', payload: { invoiceId } })
