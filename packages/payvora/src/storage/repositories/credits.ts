@@ -75,37 +75,39 @@ export async function listDueCreditLots(ctx: StoreContext, nowIsoValue: string):
 export async function listLedger(ctx: StoreContext, query: { accountId: string; kind?: string; bucket?: string; from?: string; to?: string; sourceType?: string; cursor?: string; limit?: number }): Promise<Page<LedgerRow>> {
     const limit = clampLimit(query.limit)
     const cursor = decodeCursor(query.cursor)
-    const bucket = query.bucket ? `"${query.bucket}"` : null
-    const source = query.sourceType ? `"sourceType":"${query.sourceType}"` : null
+    const where: string[] = ['account_id = ?']
+    const params: unknown[] = [query.accountId]
+    if (query.kind != null) {
+      where.push('kind = ?')
+      params.push(query.kind)
+    }
+    if (query.bucket != null) {
+      where.push(`COALESCE(metadata_json, '') LIKE ?`)
+      params.push(`%"${query.bucket}"%`)
+    }
+    if (query.sourceType != null) {
+      where.push(`COALESCE(metadata_json, '') LIKE ?`)
+      params.push(`%"sourceType":"${query.sourceType}"%`)
+    }
+    if (query.from != null) {
+      where.push('created_at >= ?')
+      params.push(query.from)
+    }
+    if (query.to != null) {
+      where.push('created_at <= ?')
+      params.push(query.to)
+    }
+    if (cursor) {
+      where.push('(created_at < ? OR (created_at = ? AND id < ?))')
+      params.push(cursor.createdAt, cursor.createdAt, cursor.id)
+    }
+    params.push(limit + 1)
     const rows = await ctx.db.all<any>(
       `SELECT * FROM payvora_credit_ledger
-       WHERE account_id = ?
-         AND (? IS NULL OR kind = ?)
-         AND (? IS NULL OR instr(COALESCE(metadata_json, ''), ?) > 0)
-         AND (? IS NULL OR instr(COALESCE(metadata_json, ''), ?) > 0)
-         AND (? IS NULL OR created_at >= ?)
-         AND (? IS NULL OR created_at <= ?)
-         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
+       WHERE ${where.join(' AND ')}
        ORDER BY created_at DESC, id DESC
        LIMIT ?`,
-      [
-        query.accountId,
-        query.kind ?? null,
-        query.kind ?? null,
-        bucket,
-        bucket,
-        source,
-        source,
-        query.from ?? null,
-        query.from ?? null,
-        query.to ?? null,
-        query.to ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.id ?? null,
-        limit + 1,
-      ],
+      params,
     )
     return page(rows, limit, (row) => ({
       id: row.id,

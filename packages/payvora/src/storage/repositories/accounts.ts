@@ -108,13 +108,24 @@ export async function listAccounts(ctx: StoreContext, query: ListQuery = {}): Pr
     const limit = clampLimit(query.limit)
     const cursor = decodeCursor(query.cursor)
     const q = likeTerm(query.q)
+    const where: string[] = []
+    const params: unknown[] = []
+    if (q != null) {
+      where.push(`(account_id LIKE ? OR COALESCE(user_id, '') LIKE ? OR COALESCE(email, '') LIKE ? OR COALESCE(name, '') LIKE ?)`)
+      params.push(q, q, q, q)
+    }
+    if (cursor) {
+      where.push('(created_at < ? OR (created_at = ? AND account_id < ?))')
+      params.push(cursor.createdAt, cursor.createdAt, cursor.id)
+    }
+    const clause = where.length ? `WHERE ${where.join(' AND ')}` : ''
+    params.push(limit + 1)
     const rows = await ctx.db.all<any>(
       `SELECT * FROM payvora_accounts
-       WHERE (? IS NULL OR account_id LIKE ? OR COALESCE(user_id, '') LIKE ? OR COALESCE(email, '') LIKE ? OR COALESCE(name, '') LIKE ?)
-         AND (? IS NULL OR created_at < ? OR (created_at = ? AND account_id < ?))
+       ${clause}
        ORDER BY created_at DESC, account_id DESC
        LIMIT ?`,
-      [q, q, q, q, q, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+      params,
     )
     return page(rows, limit, mapAccount, (row) => row.account_id)
   

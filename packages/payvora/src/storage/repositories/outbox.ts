@@ -118,13 +118,19 @@ export async function resetOutbox(ctx: StoreContext, id: string): Promise<boolea
 export async function listDeadLetters(ctx: StoreContext, query: ListQuery = {}): Promise<Page<any>> {
     const limit = clampLimit(query.limit)
     const cursor = decodeCursor(query.cursor)
+    const where: string[] = [`status='dead_letter'`]
+    const params: unknown[] = []
+    if (cursor) {
+      where.push('(created_at < ? OR (created_at = ? AND id < ?))')
+      params.push(cursor.createdAt, cursor.createdAt, cursor.id)
+    }
+    params.push(limit + 1)
     const rows = await ctx.db.all<any>(
       `SELECT * FROM payvora_outbox
-       WHERE status='dead_letter'
-         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
+       WHERE ${where.join(' AND ')}
        ORDER BY created_at DESC, id DESC
        LIMIT ?`,
-      [cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+      params,
     )
     return page(rows, limit, mapOutboxSummary, (row) => row.id)
   

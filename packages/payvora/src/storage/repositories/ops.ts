@@ -16,25 +16,28 @@ export async function listAudit(ctx: StoreContext, query: ListQuery = {}): Promi
     const limit = clampLimit(query.limit)
     const cursor = decodeCursor(query.cursor)
     const q = likeTerm(query.q)
+    const where: string[] = []
+    const params: unknown[] = []
+    if (query.accountId != null) {
+      where.push('account_id = ?')
+      params.push(query.accountId)
+    }
+    if (q != null) {
+      where.push(`(action LIKE ? OR COALESCE(account_id, '') LIKE ?)`)
+      params.push(q, q)
+    }
+    if (cursor) {
+      where.push('(created_at < ? OR (created_at = ? AND id < ?))')
+      params.push(cursor.createdAt, cursor.createdAt, cursor.id)
+    }
+    const clause = where.length ? `WHERE ${where.join(' AND ')}` : ''
+    params.push(limit + 1)
     const rows = await ctx.db.all<any>(
       `SELECT * FROM payvora_audit_logs
-       WHERE (? IS NULL OR account_id = ?)
-         AND (? IS NULL OR action LIKE ? OR COALESCE(account_id, '') LIKE ?)
-         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
+       ${clause}
        ORDER BY created_at DESC, id DESC
        LIMIT ?`,
-      [
-        query.accountId ?? null,
-        query.accountId ?? null,
-        q,
-        q,
-        q,
-        cursor?.createdAt ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.id ?? null,
-        limit + 1,
-      ],
+      params,
     )
     return page(rows, limit, mapAudit, (row) => row.id)
   

@@ -83,14 +83,23 @@ export async function listRedemptions(ctx: StoreContext, discountId: string, que
     const limit = clampLimit(query.limit)
     const cursor = decodeCursor(query.cursor)
     const q = likeTerm(query.q)
+    const where: string[] = ['discount_code_id=?']
+    const params: unknown[] = [discountId]
+    if (q != null) {
+      where.push(`(account_id LIKE ? OR COALESCE(user_id, '') LIKE ? OR context LIKE ?)`)
+      params.push(q, q, q)
+    }
+    if (cursor) {
+      where.push('(created_at < ? OR (created_at = ? AND id < ?))')
+      params.push(cursor.createdAt, cursor.createdAt, cursor.id)
+    }
+    params.push(limit + 1)
     const rows = await ctx.db.all<any>(
       `SELECT * FROM payvora_discount_redemptions
-       WHERE discount_code_id=?
-         AND (? IS NULL OR account_id LIKE ? OR COALESCE(user_id, '') LIKE ? OR context LIKE ?)
-         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
+       WHERE ${where.join(' AND ')}
        ORDER BY created_at DESC, id DESC
        LIMIT ?`,
-      [discountId, q, q, q, q, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+      params,
     )
     return page(rows, limit, mapRedemption, (row) => row.id)
   

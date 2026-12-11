@@ -58,44 +58,52 @@ export async function listPayments(ctx: StoreContext, query: ListQuery = {}): Pr
     const limit = clampLimit(query.limit)
     const cursor = decodeCursor(query.cursor)
     const q = likeTerm(query.q)
+    const where: string[] = []
+    const params: unknown[] = []
+    if (query.accountId != null) {
+      where.push('account_id = ?')
+      params.push(query.accountId)
+    }
+    if (query.planId != null) {
+      where.push('plan_id = ?')
+      params.push(query.planId)
+    }
+    if (query.packageId != null) {
+      where.push('package_id = ?')
+      params.push(query.packageId)
+    }
+    if (query.oneTimePriceId != null) {
+      where.push('one_time_price_id = ?')
+      params.push(query.oneTimePriceId)
+    }
+    if (query.type != null) {
+      where.push('type = ?')
+      params.push(query.type)
+    }
+    if (query.from != null) {
+      where.push('created_at >= ?')
+      params.push(query.from)
+    }
+    if (query.to != null) {
+      where.push('created_at <= ?')
+      params.push(query.to)
+    }
+    if (q != null) {
+      where.push(`(account_id LIKE ? OR type LIKE ? OR COALESCE(provider_object_id, '') LIKE ?)`)
+      params.push(q, q, q)
+    }
+    if (cursor) {
+      where.push('(created_at < ? OR (created_at = ? AND id < ?))')
+      params.push(cursor.createdAt, cursor.createdAt, cursor.id)
+    }
+    const clause = where.length ? `WHERE ${where.join(' AND ')}` : ''
+    params.push(limit + 1)
     const rows = await ctx.db.all<any>(
       `SELECT * FROM payvora_payment_logs
-       WHERE (? IS NULL OR account_id = ?)
-         AND (? IS NULL OR plan_id = ?)
-         AND (? IS NULL OR package_id = ?)
-         AND (? IS NULL OR one_time_price_id = ?)
-         AND (? IS NULL OR type = ?)
-         AND (? IS NULL OR created_at >= ?)
-         AND (? IS NULL OR created_at <= ?)
-         AND (? IS NULL OR account_id LIKE ? OR type LIKE ? OR COALESCE(provider_object_id, '') LIKE ?)
-         AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
+       ${clause}
        ORDER BY created_at DESC, id DESC
        LIMIT ?`,
-      [
-        query.accountId ?? null,
-        query.accountId ?? null,
-        query.planId ?? null,
-        query.planId ?? null,
-        query.packageId ?? null,
-        query.packageId ?? null,
-        query.oneTimePriceId ?? null,
-        query.oneTimePriceId ?? null,
-        query.type ?? null,
-        query.type ?? null,
-        query.from ?? null,
-        query.from ?? null,
-        query.to ?? null,
-        query.to ?? null,
-        q,
-        q,
-        q,
-        q,
-        cursor?.createdAt ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.createdAt ?? null,
-        cursor?.id ?? null,
-        limit + 1,
-      ],
+      params,
     )
     return page(rows, limit, mapPayment, (row) => row.id)
   
