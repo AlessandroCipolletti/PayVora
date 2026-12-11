@@ -708,7 +708,7 @@ function buildOpenApi(features: readonly FeatureId[], poweredBy: boolean) {
       },
     }
   }
-  return { openapi: '3.1.0', info: { title: 'Payvora merchant API', version: '0.1.0' }, paths }
+  return { openapi: '3.1.0', info: { title: 'Payvora merchant API', version: '1.0.0-rc.1' }, paths }
 }
 
 export const HTTP_ROUTES = [
