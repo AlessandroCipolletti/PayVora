@@ -51,41 +51,49 @@
     "./server": {
       "types": "./dist/server/index.d.ts",
       "import": "./dist/server/index.js",
+      "require": "./dist/server/index.js",
       "default": "./dist/server/index.js"
     },
     "./http": {
       "types": "./dist/http/index.d.ts",
       "import": "./dist/http/index.js",
+      "require": "./dist/http/index.js",
       "default": "./dist/http/index.js"
     },
     "./stripe": {
       "types": "./dist/stripe/index.d.ts",
       "import": "./dist/stripe/index.js",
+      "require": "./dist/stripe/index.js",
       "default": "./dist/stripe/index.js"
     },
     "./types": {
       "types": "./dist/types/index.d.ts",
       "import": "./dist/types/index.js",
+      "require": "./dist/types/index.js",
       "default": "./dist/types/index.js"
     },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js",
+      "require": "./dist/testing/index.js",
       "default": "./dist/testing/index.js"
     },
     "./manifest": {
       "types": "./dist/manifest/index.d.ts",
       "import": "./dist/manifest/index.js",
+      "require": "./dist/manifest/index.js",
       "default": "./dist/manifest/index.js"
     },
     "./buyer": {
       "types": "./dist/buyer/index.d.ts",
       "import": "./dist/buyer/index.js",
+      "require": "./dist/buyer/index.js",
       "default": "./dist/buyer/index.js"
     },
     "./mcp": {
       "types": "./dist/mcp/index.d.ts",
       "import": "./dist/mcp/index.js",
+      "require": "./dist/mcp/index.js",
       "default": "./dist/mcp/index.js"
     }
   },
