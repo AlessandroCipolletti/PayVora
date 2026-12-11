@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "payvora",
   "package": "payvora",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "needsAccount": false,
   "hostedControlPlane": "unsupported",
   "imports": [
