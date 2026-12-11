@@ -18,7 +18,8 @@
     "recipes": "pnpm --filter ./packages/payvora build && tsc -p tsconfig.recipes.json && tsc -p tsconfig.examples.json && node scripts-dist/recipes.js",
     "test:stripe": "pnpm --filter ./packages/payvora build && tsc -p packages/payvora/test-stripe/tsconfig.json && node packages/payvora/test-stripe-dist/main.js",
     "test:stripe-test": "pnpm run test:stripe",
-    "payvora": "node --experimental-strip-types packages/payvora/src/cli/main.ts"
+    "payvora": "node --experimental-strip-types packages/payvora/src/cli/main.ts",
+    "prepare": "husky"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
@@ -29,6 +30,7 @@
     "@eslint/js": "^9.39.1",
     "@types/node": "^24.10.1",
     "eslint": "^9.39.1",
+    "husky": "^9.1.7",
     "playwright": "^1.66.0",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.46.2"
