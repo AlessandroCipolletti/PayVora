@@ -13,3 +13,4 @@ examples-dist
 coverage
 *.sqlite
 *.sqlite-journal
+graphify-out/
