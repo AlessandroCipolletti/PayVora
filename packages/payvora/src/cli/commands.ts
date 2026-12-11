@@ -15,7 +15,7 @@ import { inputs } from '../validation/contracts.js'
 import { checkInput } from '../validation/schema.js'
 import { runScenario, SCENARIOS } from './scenarios.js'
 
-export const PACKAGE_VERSION = '1.0.0-rc.2'
+export const PACKAGE_VERSION = '1.0.0-rc.3'
 
 const TOPICS: Record<string, string> = {
   configuration: 'Set PAYVORA_DATABASE_URL to sqlite:./payvora.sqlite, a postgres URL, or mysql:/mariadb: (optional mysql2). Set PAYVORA_STRIPE_SECRET_KEY and PAYVORA_STRIPE_WEBHOOK_SECRET. Fake mode: PAYVORA_STRIPE_MODE=fake. Run payvora migrate before serving traffic. Do not put secrets in client bundles.',

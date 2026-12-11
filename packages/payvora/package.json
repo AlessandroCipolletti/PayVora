@@ -1,6 +1,6 @@
 {
   "name": "payvora",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "description": "Open-source payment SDK for plans, credits, Stripe Checkout, and agent-payable one-time purchases. Self-hosted. No Payvora account.",
   "type": "module",
   "license": "MIT",
