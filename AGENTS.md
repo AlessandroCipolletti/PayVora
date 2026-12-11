@@ -32,9 +32,9 @@ node packages/payvora/bin/payvora.js --help
 - Never log Stripe secrets, webhook secrets, order access tokens, or shared payment tokens.
 - `PAYVORA_LIVE_AUTHORIZED` defaults off. Live mode refuses Checkout and sync until it is explicitly true.
 - Do not enable MPP or SPT in discovery as live just because the SDK can speak the protocol. `enabledLive` requires live mode, the channel, a business profile where required, and live authorization.
-- Publishing is a maintainer action. Agents must not run a publish.
+- Publishing is a maintainer action (`pnpm release`, see [docs/releasing.md](docs/releasing.md)). Agents must not run it, and must not read or write `.env.release.local`.
 - Payvora never computes tax and does not send `managed_payments`. Stripe Tax runs only when `stripe.tax.mode` is `stripe_tax`. Do not enable automatic tax on an existing subscription except `payvora reconcile --enable-tax-on-existing-subscriptions`. The scope is [docs/guides/tax.md](docs/guides/tax.md) and [adr/0021-tax-scope.md](adr/0021-tax-scope.md).
 
 ## Milestones
 
-Shipped behavior is listed in [CHANGELOG.md](CHANGELOG.md). `stripeTestModeSuite` is `tested` for Stripe test mode. Live mode and live MPP eligibility are not claimed. `hostedControlPlane` stays `unsupported`. Publishing is still a maintainer action. Do not depend on Filevora. A host may install both. Payvora does not publish framework packages.
+Shipped behavior is listed in [CHANGELOG.md](CHANGELOG.md). `stripeTestModeSuite` is `tested` for Stripe test mode. Live mode and live MPP eligibility are not claimed. `hostedControlPlane` stays `unsupported`. Publishing is still a maintainer action (`pnpm release`). Do not depend on Filevora. A host may install both. Payvora does not publish framework packages.

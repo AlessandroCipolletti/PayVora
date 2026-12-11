@@ -145,7 +145,7 @@ Read [docs/quickstart.md](docs/quickstart.md) for env, migrate, seed, and the th
 
 Payvora does not depend on Filevora; both can be installed in one project. See [docs/agents/coexistence-filevora.md](docs/agents/coexistence-filevora.md).
 
-Publishing steps for maintainers are in [docs/releasing.md](docs/releasing.md). Agents must not publish.
+Maintainers publish with `pnpm release` ([docs/releasing.md](docs/releasing.md)). Agents must not publish.
 
 ## Commands
 
@@ -153,6 +153,9 @@ Publishing steps for maintainers are in [docs/releasing.md](docs/releasing.md). 
 pnpm install
 pnpm run ci
 node packages/payvora/bin/payvora.js info --json
+pnpm release:dry patch
+pnpm release patch
+pnpm release rc
 ```
 
-`pnpm run ci` typechecks, lints, and runs the package tests. Agents must not publish the package.
+`pnpm run ci` typechecks, lints, runs the package tests, and runs the release-script tests. `pnpm release` is the maintainer publish. Agents must not run it.

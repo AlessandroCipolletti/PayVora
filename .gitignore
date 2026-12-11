@@ -4,10 +4,12 @@ packages/payvora/test-dist
 packages/payvora/test-stripe-dist
 scripts-dist
 examples-dist
+.env.release.local
 *.tsbuildinfo
 .DS_Store
 .env
 .env.*
+!.env.release.local.example
 coverage
 *.sqlite
 *.sqlite-journal

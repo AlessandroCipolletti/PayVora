@@ -50,7 +50,7 @@ Stop and tell the user when the request needs any of these:
 - Marketplace Connect payouts
 - Tax collected on an agent or machine payment. Payvora does not cover that path. Checkout, or pricing outside Payvora, are the options
 - A claim that live mode or live MPP eligibility was tested. `stripeTestModeSuite` covers Stripe test mode only. Live mode and live MPP eligibility are not claimed
-- Publishing `payvora`. That is a maintainer action
+- Publishing `payvora`. Running `pnpm release` or reading or writing `.env.release.local` is a maintainer action
 - Importing Filevora from Payvora, or adding a Filevora dependency to this package
 - A Nest or Next npm subpath
 - Putting a card number, shared payment token, or Payment credential in MCP arguments
