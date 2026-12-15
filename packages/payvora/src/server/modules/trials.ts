@@ -236,11 +236,13 @@ async function cancelTrial(host: ModuleHost, input: { accountId: string; reason?
   const trial = await requireRunningTrial(store, input.accountId)
   const account = await store.getAccount(input.accountId)
   await host.withEvents(() => store.transaction(async () => {
-    const expired = await zeroTrialLots(store, input.accountId)
-    const balanceAfter = await store.refreshCreditBalance(input.accountId, host.config.now().toISOString())
-    if (expired > 0 && !(await store.getLedger(`trial-cancel:${trial.id}`))) {
-      await store.insertLedger({ accountId: input.accountId, kind: 'expire', amount: expired, balanceAfter, idempotencyKey: `trial-cancel:${trial.id}`, reason: 'trial_canceled', metadata: { bucket: 'trial', sourceType: 'trial_cancel' } })
-      await host.recordEvent({ type: 'credit.expired', accountId: input.accountId, correlationId: trial.id, data: { amount: expired, balanceAfter, reason: 'trial_canceled', idempotencyKey: `trial-cancel:${trial.id}` } })
+    if (hasFeature(host, 'credits')) {
+      const expired = await zeroTrialLots(store, input.accountId)
+      const balanceAfter = await store.refreshCreditBalance(input.accountId, host.config.now().toISOString())
+      if (expired > 0 && !(await store.getLedger(`trial-cancel:${trial.id}`))) {
+        await store.insertLedger({ accountId: input.accountId, kind: 'expire', amount: expired, balanceAfter, idempotencyKey: `trial-cancel:${trial.id}`, reason: 'trial_canceled', metadata: { bucket: 'trial', sourceType: 'trial_cancel' } })
+        await host.recordEvent({ type: 'credit.expired', accountId: input.accountId, correlationId: trial.id, data: { amount: expired, balanceAfter, reason: 'trial_canceled', idempotencyKey: `trial-cancel:${trial.id}` } })
+      }
     }
     await store.updateTrial(trial.id, { status: 'canceled', cancelReason: input.reason ?? 'canceled', nextChargeAt: null })
     if (account?.status === 'trialing' && !account.stripeSubscriptionId) {
@@ -384,10 +386,12 @@ async function applyConversion(host: ModuleHost, subscription: StripeSubscriptio
   await host.withEvents(() => store.transaction(async () => {
     const fresh = await store.getTrial(trialId)
     if (!fresh || fresh.status === 'converted') return
-    const expired = await zeroTrialLots(store, trial.accountId)
-    if (expired > 0 && !(await store.getLedger(`trial-convert-lots:${trial.id}`))) {
-      const afterExpire = await store.refreshCreditBalance(trial.accountId, host.config.now().toISOString())
-      await store.insertLedger({ accountId: trial.accountId, kind: 'expire', amount: expired, balanceAfter: afterExpire, idempotencyKey: `trial-convert-lots:${trial.id}`, reason: 'trial_converted', metadata: { bucket: 'trial' } })
+    if (hasFeature(host, 'credits')) {
+      const expired = await zeroTrialLots(store, trial.accountId)
+      if (expired > 0 && !(await store.getLedger(`trial-convert-lots:${trial.id}`))) {
+        const afterExpire = await store.refreshCreditBalance(trial.accountId, host.config.now().toISOString())
+        await store.insertLedger({ accountId: trial.accountId, kind: 'expire', amount: expired, balanceAfter: afterExpire, idempotencyKey: `trial-convert-lots:${trial.id}`, reason: 'trial_converted', metadata: { bucket: 'trial' } })
+      }
     }
     await store.updateAccount(trial.accountId, {
       stripeCustomerId: subscription.customer,

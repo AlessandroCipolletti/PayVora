@@ -440,3 +440,50 @@ test('trial read route is in the registry, OpenAPI, and capabilities', async () 
   assert.equal(caps.selection.features.trials.routes, FEATURES.trials.routes.length)
   assert.equal(caps.selection.presets.all.routes, 119)
 })
+
+test('a zero-credit card trial cancels and converts without the credits feature', async () => {
+  const clock = { now: new Date('2026-06-01T00:00:00.000Z') }
+  const { payvora, stripe } = await createTestPayvora({ features: 'saas,trials', channels: ['checkout'], now: () => clock.now })
+  const plan = await payvora.catalog.upsertPlan({
+    slug: 'plain-pro',
+    name: 'Plain Pro',
+    creditsPerPeriod: 0,
+    displayOrder: 1,
+    fullMonthlyListAmountCents: 2000,
+    discountedMonthlyAmountCents: 2000,
+    annualDisplayMonthlyAmountCents: 1600,
+  })
+  await payvora.catalog.syncPlan(plan.id)
+  const opened = await payvora.trials.createSetupIntent({ accountId: 'acct_plain_trial', targetPlanId: plan.id, targetInterval: 'month' })
+  stripe.confirmSetupIntent(opened.setupIntentId, { fingerprint: 'fp_plain', funding: 'credit' })
+  await payvora.trials.start({
+    accountId: 'acct_plain_trial',
+    setupIntentId: opened.setupIntentId,
+    trialCredits: 0,
+    durationHours: 48,
+    targetPlanId: plan.id,
+    targetInterval: 'month',
+  })
+  const canceled = await payvora.trials.cancel({ accountId: 'acct_plain_trial' })
+  assert.equal(canceled?.status, 'canceled')
+  assert.equal((await payvora.accounts.get('acct_plain_trial'))?.status, 'none')
+
+  const again = await payvora.trials.createSetupIntent({ accountId: 'acct_plain_convert', targetPlanId: plan.id, targetInterval: 'month' })
+  stripe.confirmSetupIntent(again.setupIntentId, { fingerprint: 'fp_convert', funding: 'credit' })
+  const started = await payvora.trials.start({
+    accountId: 'acct_plain_convert',
+    setupIntentId: again.setupIntentId,
+    trialCredits: 0,
+    durationHours: 48,
+    targetPlanId: plan.id,
+    targetInterval: 'month',
+  })
+  if (!started?.endsAt) throw new Error('The trial is missing endsAt.')
+  clock.now = new Date(Date.parse(started.endsAt) + 1000)
+  const due = await payvora.trials.processDue()
+  assert.deepEqual(due.converted, ['acct_plain_convert'])
+  const account = await payvora.accounts.get('acct_plain_convert')
+  assert.equal(account?.status, 'active')
+  assert.equal(typeof account?.stripeSubscriptionId, 'string')
+  await payvora.close()
+})
