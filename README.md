@@ -162,4 +162,4 @@ pnpm release patch
 pnpm release rc
 ```
 
-`pnpm run ci` typechecks, lints, runs the package tests, and runs the release-script tests. `pnpm release` is the maintainer publish. Agents must not run it.
+`pnpm run ci` typechecks and lints. Husky pre-commit runs that script. `pnpm run verify` adds the package tests and release-script tests. `pnpm release` is the maintainer publish. Agents must not run it.

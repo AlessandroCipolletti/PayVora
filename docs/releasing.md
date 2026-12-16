@@ -18,14 +18,14 @@ An explicit version must parse as `X.Y.Z`, `X.Y.Z-beta.N`, or `X.Y.Z-rc.N` and m
 
 ## Before you run it
 
-`pnpm run ci` and `pnpm run recipes` must pass on this machine. The release runs both. CI is typecheck, ESLint, and the package tests (SQLite and FakeStripe). Recipes run the advertised FakeStripe scenarios and examples. Neither calls Stripe.
+`pnpm run verify` and `pnpm run recipes` must pass on this machine. The release runs both. Verify is typecheck, ESLint, and the package tests (SQLite and FakeStripe). Recipes run the advertised FakeStripe scenarios and examples. Neither calls Stripe.
 
 ## What it does
 
 1. Checks the git tree is clean, the branch is `main`, and `HEAD` equals `origin/main` (it fetches first). Push and wait for CI before releasing.
 2. Loads the npm token and creates a temporary npmrc (see below).
 3. Works out the new version, rewrites `CHANGELOG.md` in memory (and fails here if that is not safe), checks the git tag `vX.Y.Z` is free locally and on origin, and checks `payvora@X.Y.Z` is not on the registry.
-4. Runs `pnpm run ci`, then `pnpm run recipes`. A failure stops the release before anything is bumped. If those commands change a tracked file, the release stops as well.
+4. Runs `pnpm run verify`, then `pnpm run recipes`. A failure stops the release before anything is bumped. If those commands change a tracked file, the release stops as well.
 5. On a real release, bumps the published version everywhere it is written, then builds with `pnpm build`. A dry run builds the current version and does not write those files. The version sites are `packages/payvora/package.json`, `PACKAGE_VERSION` in `src/cli/commands.ts`, the OpenAPI info version, the MCP `serverInfo` version, both `capabilities.json` copies, both `openapi.json` copies, and both `payvora.integration.json` copies.
 6. Runs `npm pack --json --dry-run` and checks the file list. `LICENSE`, `README.md`, `package.json`, `capabilities.json`, `payvora.integration.json`, `bin/`, `dist/`, and `schemas/` must be there, and nothing else: no tests, no sources.
 7. Updates `CHANGELOG.md`, commits `release: vX.Y.Z` (hooks are skipped because step 4 just ran the same checks), and tags `vX.Y.Z`.

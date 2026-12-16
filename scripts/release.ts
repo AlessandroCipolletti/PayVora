@@ -188,8 +188,8 @@ function checkNotPublished(version: string, hasToken: boolean): void {
 }
 
 function runChecks(): void {
-  step('Typecheck, lint, and package tests (pnpm run ci)')
-  run('pnpm', ['run', 'ci'])
+  step('Typecheck, lint, and package tests (pnpm run verify)')
+  run('pnpm', ['run', 'verify'])
   step('Recipes and examples (pnpm run recipes)')
   run('pnpm', ['run', 'recipes'])
   const dirty = git(['status', '--porcelain'])

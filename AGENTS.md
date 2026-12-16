@@ -11,11 +11,15 @@ From the repository root, with pnpm and Node `>=22.13`:
 ```bash
 pnpm install
 pnpm run ci
-pnpm --filter ./packages/payvora test
+pnpm run verify
 node packages/payvora/bin/payvora.js --help
 ```
 
-`pnpm run ci` typechecks, runs ESLint, and runs the package tests. `pnpm run recipes` runs the advertised FakeStripe scenarios and examples. The tests compile TypeScript and then execute against `dist/`. They use SQLite and `FakeStripe`. They do not call Stripe. GitHub Actions runs the same checks on every push and pull request to `main`.
+`pnpm run ci` typechecks and runs ESLint only. Husky pre-commit runs `pnpm run ci`. GitHub Actions runs the same script on every push and pull request to `main`.
+
+`pnpm run verify` runs `pnpm run ci`, the package tests, and the release-script tests. Run verify before opening a pull request. The tests compile TypeScript and then execute against `dist/`. They use SQLite and `FakeStripe`. They do not call Stripe.
+
+`pnpm run recipes` runs the advertised FakeStripe scenarios and examples. The monthly scheduled workflow runs `pnpm run verify` and `pnpm run recipes`.
 
 ## Layout
 
@@ -26,6 +30,11 @@ node packages/payvora/bin/payvora.js --help
 - Do not claim a feature `tested` in `docs/agents/capabilities.json` unless a file in `packages/payvora/test/*.test.ts` covers it. Keep `packages/payvora/capabilities.json` identical.
 - Add a selectable feature only in the registry, then its migration, routes, activation, live-state check, and docs. Do not assign a table, route, webhook, task, config key, or env key in a second place.
 - Architecture choices live in `adr/`. Change a decision with a new ADR.
+
+## Git and collaboration
+
+- Direct pushes to `main` are for the repository owner only. Other contributors use pull requests.
+- On GitHub, protect `main`: require a pull request before merge and restrict who can push (owner only).
 
 ## Safety
 

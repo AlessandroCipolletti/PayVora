@@ -9,54 +9,17 @@ on:
     - cron: "0 9 1 * *"
 
 jobs:
-  typecheck:
-    name: typecheck
+  ci:
+    name: ci
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      - run: pnpm typecheck
-
-  lint:
-    name: lint
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-      - run: pnpm lint
-
-  test:
-    name: test (Node ${{ matrix.node }})
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node: [22, 24]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          node-version: ${{ matrix.node }}
-      - run: pnpm test
-
-  recipes:
-    name: recipes (Node ${{ matrix.node }})
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node: [22, 24]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          node-version: ${{ matrix.node }}
-      - run: pnpm run recipes
+      - run: pnpm run ci
 
   monthly:
-    name: monthly ci and recipes (Node ${{ matrix.node }})
+    name: monthly verify and recipes (Node ${{ matrix.node }})
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     strategy:
@@ -72,5 +35,5 @@ jobs:
         env:
           EXPECTED_NODE_MAJOR: ${{ matrix.node }}
         run: node --experimental-strip-types scripts/assert-ci-node.ts
-      - run: pnpm run ci
+      - run: pnpm run verify
       - run: pnpm run recipes
