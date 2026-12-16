@@ -28,6 +28,10 @@ Node `>=22.13`, ESM. This repository is the source. The package is publish-ready
 
 Public imports: `payvora/server`, `payvora/http`, `payvora/stripe`, `payvora/types`, `payvora/testing`, `payvora/manifest`, `payvora/buyer`, `payvora/mcp`.
 
+### Local ports
+
+`pnpm test` uses in-memory SQLite. Adopt tests against real databases when you set `PAYVORA_POSTGRES_URL` or `PAYVORA_MYSQL_URL`. `docker compose -f docker-compose.test.yml up -d` binds **`54451`** (Postgres) and **`13451`** (MySQL). Full workspace map: [`LOCAL_DEV_PORTS.md`](../LOCAL_DEV_PORTS.md).
+
 ## Fit / not a fit
 
 **Install Payvora when** the host needs Stripe-backed plans or credit balances, one-time Checkout, guest quotes/orders for a paid result, or agent-payable fiat charges (Checkout URL, Shared Payment Token, or MPP) inside its own Node process and database.
