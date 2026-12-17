@@ -215,6 +215,8 @@ test('trial HTTP routes and the real stripe trial requests', async () => {
   await stripe.createCheckoutSession({ mode: 'subscription', customerId: 'cus_1', priceId: 'price_1', successUrl: urls.successUrl, cancelUrl: urls.cancelUrl, metadata: {}, trialPeriodDays: 14, idempotencyKey: 'trial-checkout' })
   const bodyText = decodeURIComponent(calls.join('\n'))
   assert.match(bodyText, /usage=off_session/)
+  assert.match(bodyText, /automatic_payment_methods\[enabled\]=true/)
+  assert.equal(bodyText.includes('payment_method_types'), false)
   assert.match(bodyText, /request_three_d_secure\]=challenge/)
   assert.match(bodyText, /payment_behavior=error_if_incomplete/)
   assert.match(bodyText, /off_session=true/)

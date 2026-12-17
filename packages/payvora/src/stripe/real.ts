@@ -735,10 +735,11 @@ export class RealStripe implements StripePort {
   }
 
   async createSetupIntent(input: { customerId: string; metadata: Record<string, string>; requestThreeDSecure?: 'automatic' | 'challenge'; mandateOptions?: Record<string, unknown> }) {
+    // Dashboard-managed payment methods reject payment_method_types. The Payment Element reads the account configuration.
     const body: Record<string, unknown> = {
       customer: input.customerId,
       usage: 'off_session',
-      payment_method_types: ['card'],
+      automatic_payment_methods: { enabled: true },
       metadata: input.metadata,
       payment_method_options: { card: { request_three_d_secure: input.requestThreeDSecure ?? 'automatic' } },
     }
