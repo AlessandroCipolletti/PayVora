@@ -15,7 +15,13 @@ const history = await payvora.trials.listForAccount(accountId)
 
 `GET /v1/trials/current` is owner-authenticated. It uses `principal.accountId` and returns `{ trial }` from `trials.getForAccount`. `{ trial: null }` means no open trial.
 
-`trials.createSetupIntent` collects a card before a trial. `trials.start` opens the trial on that SetupIntent, grants `trialCredits`, and remembers the target plan. `replacePaymentMethod` and `switchTargetPlan` update the card or the plan that conversion will buy. `convertNow` starts that subscription. `cancel` ends the trial.
+`trials.createSetupIntent` collects a payment method before a trial. Omit `allowedPaymentMethodTypes` and Payvora sends Stripe `automatic_payment_methods`, so the SetupIntent offers the payment methods enabled in the Stripe Dashboard. Pass a list such as `['card']` or `['card', 'sepa_debit']` and Payvora sends that list as `allowed_payment_method_types` instead. The host chooses the list. Payvora does not pick a method set for one product. An empty list, a duplicate-only mistake, or a token that is not a lowercase Stripe type id is `INVALID_INPUT`. The same field exists on `stripe.createSetupIntent` when the host creates the SetupIntent itself, for example to replace a saved card. Do not send `payment_method_types`. The pinned Stripe API rejects it.
+
+Stripe Link, Apple Pay, and Google Pay are wallets on the Payment Element. Hide those in the browser with the Payment Element `wallets` option. They are not entries in `allowedPaymentMethodTypes`.
+
+`POST /v1/trials/setup-intent` accepts the same optional `allowedPaymentMethodTypes` field. The host server should set it. Do not let an untrusted browser choose a wider list than the product allows.
+
+`trials.start` opens the trial on that SetupIntent, grants `trialCredits`, and remembers the target plan. `replacePaymentMethod` and `switchTargetPlan` update the saved payment method or the plan that conversion will buy. `convertNow` starts that subscription. `cancel` ends the trial.
 
 `processDue` sends the reminder, converts a trial whose duration has elapsed, and retries a failed charge. `completeFromSubscription`, `noteSetupFailed`, and `noteTrialEnding` record the Stripe outcomes. A card that cannot start a trial throws `TRIAL_NOT_ALLOWED`. A declined card throws `CARD_DECLINED`.
 

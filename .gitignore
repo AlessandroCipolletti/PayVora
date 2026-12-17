@@ -9,6 +9,7 @@ examples-dist
 .DS_Store
 .env
 .env.*
+!.env.example
 !.env.release.local.example
 coverage
 *.sqlite

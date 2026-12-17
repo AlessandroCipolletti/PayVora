@@ -36,7 +36,7 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Guest orders](docs/guides/guest-orders.md)
 - [Credits](docs/guides/credits.md) — lots, rollover, spending limits, reservations, and debt.
 - [Vouchers](docs/guides/vouchers.md)
-- [Trials](docs/guides/trials.md) — read `accounts.get(accountId).activeTrial`, `trials.getForAccount`, `trials.listForAccount`, and `GET /v1/trials/current`. Do not query `payvora_trials`.
+- [Trials](docs/guides/trials.md) — read `accounts.get(accountId).activeTrial`, `trials.getForAccount`, `trials.listForAccount`, and `GET /v1/trials/current`. Do not query `payvora_trials`. `allowedPaymentMethodTypes` on `trials.createSetupIntent` chooses the SetupIntent methods. Omit it for the Stripe Dashboard list.
 - [Metered overage](docs/guides/metered-overage.md)
 - [Private plans and contracts](docs/guides/private-plans-and-contracts.md)
 - [Versioned catalogs](docs/guides/versioned-catalogs.md)

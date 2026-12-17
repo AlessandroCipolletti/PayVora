@@ -3,11 +3,30 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { featuresListCommand, featuresListText, initCommand, inspectCommand } from '../dist/cli/commands.js'
 import { main as cliMain } from '../dist/cli/main.js'
+import { validateConfigEnv } from '../dist/config.js'
 import { PayvoraError } from '../dist/errors.js'
-import { FEATURE_IDS, FEATURE_PRESETS, FEATURES } from '../dist/features/registry.js'
+import { CORE_FEATURE, FEATURE_IDS, FEATURE_PRESETS, FEATURES } from '../dist/features/registry.js'
 import { createPayvora } from '../dist/server/index.js'
+import { repoRoot } from './repo-root.js'
+
+const ACCEPTED_ENV_KEYS = [
+  'PAYVORA_FEATURES',
+  'PAYVORA_POSTGRES_URL',
+  'PAYVORA_STRIPE_TEST_KEY',
+  ...new Set([
+    ...CORE_FEATURE.env,
+    ...Object.values(FEATURES).flatMap((feature) => feature.env),
+  ]),
+]
+
+function assertEnvCatalog(text: string): void {
+  for (const key of ACCEPTED_ENV_KEYS) {
+    assert.match(text, new RegExp(`(?:^|\\n)#? ?${key}=`), key)
+  }
+}
 
 test('features list is the registry in human and JSON form', async () => {
   const report = featuresListCommand()
@@ -66,11 +85,27 @@ test('init writes the chosen set and rejects an unknown id or preset', async () 
   )
   const env = { PAYVORA_DATABASE_URL: `sqlite:${cwd}/payvora.sqlite`, PAYVORA_FEATURES: 'paid-api', PAYVORA_STRIPE_MODE: 'fake' }
   await initCommand({ cwd, apply: true, preset: 'paid-api', force: true, env })
-  assert.match(readFileSync(path.join(cwd, '.env.payvora.example'), 'utf8'), /PAYVORA_FEATURES=paid-api/)
+  const writtenExample = readFileSync(path.join(cwd, '.env.payvora.example'), 'utf8')
+  assert.match(writtenExample, /PAYVORA_FEATURES=paid-api/)
+  assertEnvCatalog(writtenExample)
   assert.match(readFileSync(path.join(cwd, 'payvora.host.example.ts'), 'utf8'), /features: 'paid-api'/)
   await initCommand({ cwd, apply: true, features: 'credits', force: true, env: { ...env, PAYVORA_FEATURES: 'credits' } })
   assert.match(readFileSync(path.join(cwd, '.env.payvora.example'), 'utf8'), /PAYVORA_FEATURES=credits/)
   assert.match(readFileSync(path.join(cwd, 'payvora.host.example.ts'), 'utf8'), /features: 'credits'/)
+})
+
+test('the repository env example lists every accepted variable and is a valid config', () => {
+  const example = readFileSync(path.join(repoRoot(path.dirname(fileURLToPath(import.meta.url))), '.env.example'), 'utf8')
+  assertEnvCatalog(example)
+  const env: NodeJS.ProcessEnv = {}
+  for (const line of example.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const eq = trimmed.indexOf('=')
+    env[trimmed.slice(0, eq)] = trimmed.slice(eq + 1)
+  }
+  const result = validateConfigEnv(env)
+  assert.deepEqual(result.issues, [])
 })
 
 test('inspect suggests one preset from host files and does not change them', async () => {

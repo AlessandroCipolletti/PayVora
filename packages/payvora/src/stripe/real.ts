@@ -1,7 +1,8 @@
 import { isPayvoraError, PayvoraError } from '../errors.js'
 import type { RequestMetadataTag } from '../config.js'
 import { subscriptionPeriodEndUnix } from '../server/modules/period.js'
-import type { CheckoutSessionSnapshot, CreatedPrice, PaymentIntentResult, PortalFeatures, SptRecord, StripeInvoice, StripePort, StripeSubscription, StripeTaxId, UpdateSubscriptionInput, UpdateSubscriptionResult, WebhookEndpointList } from './types.js'
+import type { CheckoutSessionSnapshot, CreatedPrice, PaymentIntentResult, PortalFeatures, SetupIntentCreateInput, SptRecord, StripeInvoice, StripePort, StripeSubscription, StripeTaxId, UpdateSubscriptionInput, UpdateSubscriptionResult, WebhookEndpointList } from './types.js'
+import { normalizeAllowedPaymentMethodTypes } from './setup-intent-methods.js'
 import { stripeContracts } from '../validation/contracts.js'
 import { installStripeChecks } from '../validation/guard.js'
 import { isCustomerTaxStatus, metadataWithUntaxed, sumAmountList, untaxedRetryCode, withUntaxedRetry } from './tax.js'
@@ -734,14 +735,22 @@ export class RealStripe implements StripePort {
     await this.request('DELETE', `/customers/${input.customerId}/tax_ids/${input.taxId}`)
   }
 
-  async createSetupIntent(input: { customerId: string; metadata: Record<string, string>; requestThreeDSecure?: 'automatic' | 'challenge'; mandateOptions?: Record<string, unknown> }) {
-    // Dashboard-managed payment methods reject payment_method_types. The Payment Element reads the account configuration.
+  async createSetupIntent(input: SetupIntentCreateInput) {
+    // Omit allowedPaymentMethodTypes to follow the Dashboard via automatic_payment_methods.
+    // payment_method_types is rejected by the pinned Stripe API. A host list uses allowed_payment_method_types.
+    const allowedPaymentMethodTypes = normalizeAllowedPaymentMethodTypes(input.allowedPaymentMethodTypes)
     const body: Record<string, unknown> = {
       customer: input.customerId,
       usage: 'off_session',
-      automatic_payment_methods: { enabled: true },
       metadata: input.metadata,
-      payment_method_options: { card: { request_three_d_secure: input.requestThreeDSecure ?? 'automatic' } },
+    }
+    if (allowedPaymentMethodTypes) {
+      body.allowed_payment_method_types = allowedPaymentMethodTypes
+    } else {
+      body.automatic_payment_methods = { enabled: true }
+    }
+    if (!allowedPaymentMethodTypes || allowedPaymentMethodTypes.includes('card')) {
+      body.payment_method_options = { card: { request_three_d_secure: input.requestThreeDSecure ?? 'automatic' } }
     }
     return mapSetupIntent(await this.request('POST', '/setup_intents', body))
   }

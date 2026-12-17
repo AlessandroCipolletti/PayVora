@@ -21,6 +21,20 @@ export interface StripeSubscription {
   automaticTax?: boolean
 }
 
+/**
+ * Input for a trial or saved-card SetupIntent.
+ * Omit `allowedPaymentMethodTypes` to offer the payment methods enabled in the Stripe Dashboard.
+ * Pass Stripe type ids such as `card` or `sepa_debit` to allow only that list.
+ * The pinned Stripe API rejects `payment_method_types`, so an explicit list is sent as `allowed_payment_method_types`.
+ */
+export interface SetupIntentCreateInput {
+  customerId: string
+  metadata: Record<string, string>
+  requestThreeDSecure?: 'automatic' | 'challenge'
+  mandateOptions?: Record<string, unknown>
+  allowedPaymentMethodTypes?: string[]
+}
+
 export interface StripeSetupIntent {
   id: string
   clientSecret: string | null
@@ -261,12 +275,7 @@ export interface StripePort {
   listTaxIds(customerId: string): Promise<StripeTaxId[]>
   createTaxId(input: { customerId: string; type: string; value: string }): Promise<StripeTaxId>
   deleteTaxId(input: { customerId: string; taxId: string }): Promise<void>
-  createSetupIntent(input: {
-    customerId: string
-    metadata: Record<string, string>
-    requestThreeDSecure?: 'automatic' | 'challenge'
-    mandateOptions?: Record<string, unknown>
-  }): Promise<StripeSetupIntent>
+  createSetupIntent(input: SetupIntentCreateInput): Promise<StripeSetupIntent>
   retrieveSetupIntent(setupIntentId: string): Promise<StripeSetupIntent>
   cancelSetupIntent(setupIntentId: string): Promise<void>
   retrievePaymentMethod(paymentMethodId: string): Promise<StripePaymentMethod>

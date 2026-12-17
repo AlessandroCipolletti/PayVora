@@ -211,20 +211,57 @@ test('trial HTTP routes and the real stripe trial requests', async () => {
     }) as typeof fetch,
   })
   await stripe.createSetupIntent({ customerId: 'cus_1', metadata: { accountId: 'ws' }, requestThreeDSecure: 'challenge', mandateOptions: { customer_acceptance: { type: 'online' } } })
+  const restricted = new RealStripe({
+    secretKey: 'sk_test_mock',
+    fetchImpl: (async (_url: string | URL | Request, init?: RequestInit) => {
+      calls.push(`RESTRICTED ${typeof init?.body === 'string' ? init.body : ''}`)
+      return new Response(JSON.stringify({ id: 'seti_card', client_secret: 'seti_card_secret', status: 'requires_payment_method' }), { status: 200 })
+    }) as typeof fetch,
+  })
+  await restricted.createSetupIntent({ customerId: 'cus_1', metadata: { accountId: 'ws' }, allowedPaymentMethodTypes: ['card', 'sepa_debit'] })
   await stripe.createSubscriptionOffSession({ customerId: 'cus_1', priceId: 'price_1', paymentMethodId: 'pm_1', metadata: { payvora_trial_id: 'trl_1' }, offSession: true, idempotencyKey: 'trial-1' })
   await stripe.createCheckoutSession({ mode: 'subscription', customerId: 'cus_1', priceId: 'price_1', successUrl: urls.successUrl, cancelUrl: urls.cancelUrl, metadata: {}, trialPeriodDays: 14, idempotencyKey: 'trial-checkout' })
   const bodyText = decodeURIComponent(calls.join('\n'))
+  const restrictedBody = decodeURIComponent(calls.filter((call) => call.startsWith('RESTRICTED')).join('\n'))
+  const dashboardBody = decodeURIComponent(calls.filter((call) => !call.startsWith('RESTRICTED')).join('\n'))
   assert.match(bodyText, /usage=off_session/)
-  assert.match(bodyText, /automatic_payment_methods\[enabled\]=true/)
-  assert.equal(bodyText.includes('payment_method_types'), false)
+  assert.match(dashboardBody, /automatic_payment_methods\[enabled\]=true/)
+  assert.equal(dashboardBody.includes('allowed_payment_method_types'), false)
+  assert.match(restrictedBody, /allowed_payment_method_types\[0\]=card/)
+  assert.match(restrictedBody, /allowed_payment_method_types\[1\]=sepa_debit/)
+  assert.equal(restrictedBody.includes('automatic_payment_methods'), false)
+  assert.equal(/(?:^|[&\n])payment_method_types(?:\[|=)/.test(bodyText), false)
   assert.match(bodyText, /request_three_d_secure\]=challenge/)
   assert.match(bodyText, /payment_behavior=error_if_incomplete/)
   assert.match(bodyText, /off_session=true/)
   assert.match(bodyText, /trial_period_days\]=14/)
   assert.equal(bodyText.includes('mandate_data'), false)
   assert.equal(bodyText.includes('confirm=true'), false)
-  const unconfirmed = await new FakeStripe().createSetupIntent({ customerId: 'cus_fake', metadata: { accountId: 'ws' }, mandateOptions: { customer_acceptance: { type: 'online' } } })
+  const unconfirmedStripe = new FakeStripe()
+  const unconfirmed = await unconfirmedStripe.createSetupIntent({ customerId: 'cus_fake', metadata: { accountId: 'ws' }, mandateOptions: { customer_acceptance: { type: 'online' } } })
   assert.equal(unconfirmed.status, 'requires_payment_method')
+  assert.equal(unconfirmedStripe.lastSetupIntentAllowedPaymentMethodTypes, undefined)
+})
+
+test('the host chooses which SetupIntent payment methods Payvora sends to Stripe', async () => {
+  const ctx = await planContext('ws_methods')
+  await ctx.payvora.trials.createSetupIntent({ accountId: 'ws_methods', targetPlanId: ctx.plan.id, targetInterval: 'month' })
+  assert.equal(ctx.stripe.lastSetupIntentAllowedPaymentMethodTypes, undefined)
+  await ctx.payvora.trials.createSetupIntent({
+    accountId: 'ws_methods',
+    targetPlanId: ctx.plan.id,
+    targetInterval: 'month',
+    allowedPaymentMethodTypes: ['card', 'card'],
+  })
+  assert.deepEqual(ctx.stripe.lastSetupIntentAllowedPaymentMethodTypes, ['card'])
+  await assert.rejects(
+    () => ctx.payvora.trials.createSetupIntent({ accountId: 'ws_methods', targetPlanId: ctx.plan.id, targetInterval: 'month', allowedPaymentMethodTypes: [] }),
+    (error: unknown) => error instanceof PayvoraError && error.code === 'INVALID_INPUT',
+  )
+  await assert.rejects(
+    () => new FakeStripe().createSetupIntent({ customerId: 'cus_bad', metadata: {}, allowedPaymentMethodTypes: ['Card'] }),
+    (error: unknown) => error instanceof PayvoraError && error.code === 'INVALID_INPUT',
+  )
 })
 
 test('failed charge resets trialing account, replacePaymentMethod checks customer ownership, and auto-charge applies discount code', async () => {

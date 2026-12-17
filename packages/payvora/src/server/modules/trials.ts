@@ -1,6 +1,7 @@
 import { isPayvoraError, PayvoraError } from '../../errors.js'
 import { hasFeature, requireFeature } from '../../features/runtime.js'
 import type { TrialRow } from '../../storage/store.js'
+import { normalizeAllowedPaymentMethodTypes } from '../../stripe/setup-intent-methods.js'
 import type { StripeSubscription } from '../../stripe/types.js'
 import type { AccountTrialView } from '../../types/index.js'
 import { accountTrialView } from '../trial-views.js'
@@ -47,7 +48,7 @@ export function createTrials(host: ModuleHost) {
   return {
     getForAccount: (accountId: string) => readOpenTrial(host, accountId),
     listForAccount: (accountId: string) => listAccountTrials(host, accountId),
-    createSetupIntent: (input: { accountId: string; targetPlanId: string; targetInterval: 'month' | 'year'; currency?: string; requestThreeDSecure?: 'automatic' | 'challenge'; mandateOptions?: Record<string, unknown> }) =>
+    createSetupIntent: (input: { accountId: string; targetPlanId: string; targetInterval: 'month' | 'year'; currency?: string; requestThreeDSecure?: 'automatic' | 'challenge'; mandateOptions?: Record<string, unknown>; allowedPaymentMethodTypes?: string[] }) =>
       host.withLock(`trial-account:${input.accountId}`, () => openSetupIntent(host, input)),
     start: (input: { accountId: string; setupIntentId: string; trialCredits: number; durationHours: number; targetPlanId: string; targetInterval: 'month' | 'year'; stepDownPlanId?: string; autoChargeDiscountCode?: string }) =>
       host.withLock(`trial-account:${input.accountId}`, () => startTrial(host, input)),
@@ -64,7 +65,7 @@ export function createTrials(host: ModuleHost) {
   }
 }
 
-async function openSetupIntent(host: ModuleHost, input: { accountId: string; targetPlanId: string; targetInterval: 'month' | 'year'; currency?: string; requestThreeDSecure?: 'automatic' | 'challenge'; mandateOptions?: Record<string, unknown> }) {
+async function openSetupIntent(host: ModuleHost, input: { accountId: string; targetPlanId: string; targetInterval: 'month' | 'year'; currency?: string; requestThreeDSecure?: 'automatic' | 'challenge'; mandateOptions?: Record<string, unknown>; allowedPaymentMethodTypes?: string[] }) {
   const store = await host.use()
   const account = await store.ensureAccount(input.accountId)
   if (account.blockedAt) {
@@ -100,6 +101,7 @@ async function openSetupIntent(host: ModuleHost, input: { accountId: string; tar
     metadata: { accountId: account.accountId, planId: plan.id },
     requestThreeDSecure: input.requestThreeDSecure,
     mandateOptions: input.mandateOptions,
+    allowedPaymentMethodTypes: normalizeAllowedPaymentMethodTypes(input.allowedPaymentMethodTypes),
   })
   const trial = await store.insertTrial({ accountId: account.accountId, status: 'pending_card', setupIntentId: intent.id, targetPlanId: plan.id, targetInterval: input.targetInterval, currency })
   return { trial, setupIntentId: intent.id, clientSecret: intent.clientSecret }

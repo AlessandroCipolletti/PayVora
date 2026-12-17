@@ -375,7 +375,7 @@ export const inputs = {
   offSession: shape({ accountId: str, packageId: str, successUrl: str, cancelUrl: str, idempotencyKey: str }, { currency: str }),
   trialSetup: shape(
     { accountId: str, targetPlanId: str, targetInterval: interval },
-    { currency: str, requestThreeDSecure: en('automatic', 'challenge'), mandateOptions: rec(json) },
+    { currency: str, requestThreeDSecure: en('automatic', 'challenge'), mandateOptions: rec(json), allowedPaymentMethodTypes: arr(str) },
   ),
   trialStart: shape(
     { accountId: str, setupIntentId: str, trialCredits: int, durationHours: num, targetPlanId: str, targetInterval: interval },
@@ -764,7 +764,7 @@ export const stripeContracts: Record<string, Operation> = {
   listTaxIds: arg(str),
   createTaxId: arg(shape({ customerId: str, type: str, value: str })),
   deleteTaxId: arg(shape({ customerId: str, taxId: str }), empty),
-  createSetupIntent: arg(shape({ customerId: str, metadata }, { requestThreeDSecure: en('automatic', 'challenge'), mandateOptions: rec(json) })),
+  createSetupIntent: arg(shape({ customerId: str, metadata }, { requestThreeDSecure: en('automatic', 'challenge'), mandateOptions: rec(json), allowedPaymentMethodTypes: arr(str) })),
   retrieveSetupIntent: arg(str),
   cancelSetupIntent: arg(str, empty),
   retrievePaymentMethod: arg(str),

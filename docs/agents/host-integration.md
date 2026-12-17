@@ -20,6 +20,8 @@ Pass the merchant's secret key and webhook signing secret. Use `mode: 'fake'` in
 
 Channels default to Checkout. Add `spt` when the host wants direct shared payment tokens. Add `mpp` only after the Stripe account has a business profile id (`profile_...`, not `acct_...`).
 
+A trial SetupIntent follows the payment methods enabled in the Stripe Dashboard unless the host passes `allowedPaymentMethodTypes` to `trials.createSetupIntent` or `stripe.createSetupIntent`. Pass `['card']` to keep that form on cards, or a wider list such as `['card', 'sepa_debit']` when the product should offer those methods. The host owns that choice. Payvora does not hard-code a method list. See [Trials](../guides/trials.md).
+
 Mount `POST /internal/webhooks/stripe` with the raw request body. The HTTP adapter reads `stripe-signature` and verifies it before any credit grant.
 
 ## 3. Process API

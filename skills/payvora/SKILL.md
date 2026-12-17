@@ -29,7 +29,7 @@ description: Integrate payvora for Stripe plans, credits, Checkout, or agent-pay
 | Release an annual grant monthly | `annualCreditReleaseMode: monthly_drip` | Set it on the plan or catalog entry |
 | Scale grants with seats | `creditsScaleWithSeats` | Set it on the plan |
 | Prepaid codes | `admin.vouchers.createBatch` and `vouchers.redeem` | Create a batch |
-| Card-required trial | `trials.createSetupIntent` and `trials.start` | Call those methods |
+| Card-required trial | `trials.createSetupIntent` and `trials.start` | Call those methods. Omit `allowedPaymentMethodTypes` to follow the Stripe Dashboard. Pass `['card']` or another Stripe type list when the host wants a fixed set. See `docs/guides/trials.md` |
 | Read a card-required trial | `trials.getForAccount`, `trials.listForAccount`, or `GET /v1/trials/current` | `accounts.get(accountId).activeTrial` is `null` when trials is off or no trial is open. During an active SetupIntent trial, `status` is `trialing` and `stripeSubscriptionId` is `null` until conversion |
 | Bill usage above the included credits | Metered overage price and `overageEnabled` | Sync the overage price, then enable it on the account |
 | Hide a plan from the public catalog | `visibility: 'private'` | Set it on the plan or add-on |

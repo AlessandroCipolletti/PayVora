@@ -1,4 +1,5 @@
 import { createId } from '../ids.js'
+import { normalizeAllowedPaymentMethodTypes } from './setup-intent-methods.js'
 import { STRIPE_API_VERSION } from './version.js'
 import { PayvoraError } from '../errors.js'
 import { metadataWithUntaxed, rethrowTaxFailure, taxMinor, untaxedRetryCode, type CustomerTaxStatus } from './tax.js'
@@ -13,6 +14,7 @@ import type {
   SptRecord,
   StripeEvent,
   StripeInvoice,
+  SetupIntentCreateInput,
   StripePort,
   StripeSubscription,
   StripeTaxId,
@@ -78,6 +80,7 @@ export class FakeStripe implements StripePort {
   }
 
   readonly stripeEvents: StripeEvent[] = []
+  lastSetupIntentAllowedPaymentMethodTypes: string[] | undefined = undefined
 
   takeStripeEvents(): StripeEvent[] {
     return this.stripeEvents.splice(0, this.stripeEvents.length)
@@ -1073,7 +1076,8 @@ export class FakeStripe implements StripePort {
     this.taxIds.delete(input.taxId)
   }
 
-  async createSetupIntent(input: { customerId: string; metadata: Record<string, string>; requestThreeDSecure?: 'automatic' | 'challenge'; mandateOptions?: Record<string, unknown> }) {
+  async createSetupIntent(input: SetupIntentCreateInput) {
+    this.lastSetupIntentAllowedPaymentMethodTypes = normalizeAllowedPaymentMethodTypes(input.allowedPaymentMethodTypes)
     const id = createId('seti')
     const intent = { id, clientSecret: `${id}_secret`, customerId: input.customerId, status: 'requires_payment_method', paymentMethodId: null as string | null, metadata: input.metadata }
     this.setupIntents.set(id, intent)

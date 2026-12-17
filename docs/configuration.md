@@ -1,6 +1,6 @@
 # Configuration
 
-Pass options to `createPayvora` or use environment variables via `configFromEnv`. The SDK does not load `.env` files.
+Pass options to `createPayvora` or use environment variables via `configFromEnv`. The SDK does not load `.env` files. The repository `.env.example` lists every `PAYVORA_*` variable the SDK, the buyer CLI, and the test harness accept. `payvora init` writes that same set to `.env.payvora.example`.
 
 | Variable | Role |
 | --- | --- |
