@@ -25,7 +25,7 @@ import { featureApi, requireFeature, routeEnabled } from '../features/runtime.js
 import { openDriver } from '../storage/driver.js'
 import { REQUIRED_SCHEMA_VERSION } from '../storage/baselines.js'
 import type { FeatureMigrationReport } from '../storage/migrations.js'
-import { PayvoraStore, type AccountRow } from '../storage/store.js'
+import { PayvoraStore, type AccountRow, type AttemptRow, type OrderRow } from '../storage/store.js'
 import { FakeStripe } from '../stripe/fake.js'
 import { RealStripe } from '../stripe/real.js'
 import type { StripeEvent, StripePort } from '../stripe/types.js'
@@ -559,7 +559,7 @@ export class Payvora {
     return ensureOrderPrice(this as unknown as ModuleHost, order, pricing)
   }
 
-  private async reserveAttempt(order: { id: string; totalMinor: number; currency: string; paymentStatus: string }, channel: string, idempotencyKey: string): Promise<any> {
+  private async reserveAttempt(order: { id: string; totalMinor: number; currency: string; paymentStatus: string }, channel: string, idempotencyKey: string): Promise<AttemptRow> {
     return reserveAttempt(this as unknown as ModuleHost, order, channel, idempotencyKey)
   }
 
@@ -583,7 +583,7 @@ export class Payvora {
     return challengeExpired(this as unknown as ModuleHost, challenge)
   }
 
-  private async paidMpp(order: any, challengeId?: string) {
+  private async paidMpp(order: OrderRow, challengeId?: string) {
     return paidMpp(this as unknown as ModuleHost, order, challengeId)
   }
 
@@ -617,11 +617,11 @@ export class Payvora {
 
   fulfillment = featureApi(this as unknown as ModuleHost, 'guest-orders', guardApi(createFulfillment(this as unknown as ModuleHost), publicContracts.fulfillment))
 
-  private async authorizedOrder(orderId: string, accessToken: string): Promise<any> {
+  private async authorizedOrder(orderId: string, accessToken: string): Promise<OrderRow> {
     return authorizedOrder(this as unknown as ModuleHost, orderId, accessToken)
   }
 
-  private publicOrder(order: any) {
+  private publicOrder(order: OrderRow) {
     return publicOrder(order)
   }
 

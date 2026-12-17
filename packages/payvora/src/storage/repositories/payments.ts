@@ -1,7 +1,8 @@
+import type { PaymentSql } from '../sql-rows.js'
 import { createId } from '../../ids.js'
 import { page, mapPayment, clampLimit, decodeCursor, likeTerm } from '../mappers.js'
 import type { StoreContext } from '../context.js'
-import type { ListQuery, Page } from '../rows.js'
+import type { ListQuery, Page, PaymentRow } from '../rows.js'
 
 export async function insertPayment(ctx: StoreContext, input: { accountId?: string | null; orderId?: string | null; type: string; amountCents: number; currency: string; providerObjectId?: string | null; metadata?: Record<string, unknown>; planId?: string | null; packageId?: string | null; oneTimePriceId?: string | null; channel?: string | null; subtotalMinor?: number | null; discountMinor?: number | null; taxMinor?: number | null; totalMinor?: number | null; taxBehavior?: string | null; taxStatus?: string | null; taxEstimated?: boolean }): Promise<void> {
     if (input.providerObjectId) {
@@ -19,20 +20,20 @@ export async function insertPayment(ctx: StoreContext, input: { accountId?: stri
   
 }
 
-export async function getPayment(ctx: StoreContext, id: string): Promise<any | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_payment_logs WHERE id=?', [id])
+export async function getPayment(ctx: StoreContext, id: string): Promise<PaymentRow | null> {
+    const row = await ctx.db.get<PaymentSql>('SELECT * FROM payvora_payment_logs WHERE id=?', [id])
     return row ? mapPayment(row) : null
   
 }
 
-export async function findPaymentByProvider(ctx: StoreContext, providerObjectId: string): Promise<any | null> {
-    const row = await ctx.db.get<any>(`SELECT * FROM payvora_payment_logs WHERE provider_object_id=? AND type <> 'refund' ORDER BY created_at DESC LIMIT 1`, [providerObjectId])
+export async function findPaymentByProvider(ctx: StoreContext, providerObjectId: string): Promise<PaymentRow | null> {
+    const row = await ctx.db.get<PaymentSql>(`SELECT * FROM payvora_payment_logs WHERE provider_object_id=? AND type <> 'refund' ORDER BY created_at DESC LIMIT 1`, [providerObjectId])
     return row ? mapPayment(row) : null
   
 }
 
-export async function listPaymentsForOrder(ctx: StoreContext, orderId: string): Promise<any[]> {
-    const rows = await ctx.db.all<any>(`SELECT * FROM payvora_payment_logs WHERE order_id=? AND type <> 'refund' AND amount_cents > 0 ORDER BY created_at ASC`, [orderId])
+export async function listPaymentsForOrder(ctx: StoreContext, orderId: string): Promise<PaymentRow[]> {
+    const rows = await ctx.db.all<PaymentSql>(`SELECT * FROM payvora_payment_logs WHERE order_id=? AND type <> 'refund' AND amount_cents > 0 ORDER BY created_at ASC`, [orderId])
     return rows.map(mapPayment)
   
 }
@@ -54,7 +55,7 @@ export async function setPaymentDispute(ctx: StoreContext, id: string, input: { 
   
 }
 
-export async function listPayments(ctx: StoreContext, query: ListQuery = {}): Promise<Page<any>> {
+export async function listPayments(ctx: StoreContext, query: ListQuery = {}): Promise<Page<PaymentRow>> {
     const limit = clampLimit(query.limit)
     const cursor = decodeCursor(query.cursor)
     const q = likeTerm(query.q)
@@ -98,7 +99,7 @@ export async function listPayments(ctx: StoreContext, query: ListQuery = {}): Pr
     }
     const clause = where.length ? `WHERE ${where.join(' AND ')}` : ''
     params.push(limit + 1)
-    const rows = await ctx.db.all<any>(
+    const rows = await ctx.db.all<PaymentSql>(
       `SELECT * FROM payvora_payment_logs
        ${clause}
        ORDER BY created_at DESC, id DESC

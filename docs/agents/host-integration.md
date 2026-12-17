@@ -64,6 +64,8 @@ await payvora.credits.tryDebit({
 
 Use `tryDebitWithAutoTopUp` when a shortfall should buy whole top-up packs from the active plan. Both calls are idempotent on `idempotencyKey`.
 
+Payment, audit, discount, service, and order results are named types from `payvora/types`. Read [Typed results](types.md) before annotating those calls. Do not query `payvora_*` tables for the same rows.
+
 ## 4. Catalog
 
 Admin code in the host calls `catalog.upsertPlan`, `catalog.upsertPlanPrice`, `catalog.upsertCreditPackage`, `catalog.upsertCreditPackagePrice`, `catalog.upsertOneTimePrice`, `catalog.upsertOneTimeCurrency`, and `catalog.syncAll`. Public clients should read `catalog.listPublicPlans()`, which returns only active plans whose monthly and yearly Stripe prices exist.

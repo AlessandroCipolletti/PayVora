@@ -5,7 +5,7 @@ description: Integrate payvora for Stripe plans, credits, Checkout, or agent-pay
 
 # Payvora integration
 
-1. Read `llms.txt`, then `docs/agents/capabilities.json`. Read `tested`, `productionUsage`, `stripeTestMode`, and `maintenance`. `stripeTestModeSuite` covers Stripe test mode. Do not claim live mode or live MPP eligibility unless that file says they are tested. When the user's needs rely on a feature absent from `productionVerified`, say so. That is information, not a stop.
+1. Read `llms.txt`, then `docs/agents/capabilities.json`. When the host reads payments, audit, discounts, services, or orders, read `docs/agents/types.md` and import those names from `payvora/types`. Read `tested`, `productionUsage`, `stripeTestMode`, and `maintenance`. `stripeTestModeSuite` covers Stripe test mode. Do not claim live mode or live MPP eligibility unless that file says they are tested. When the user's needs rely on a feature absent from `productionVerified`, say so. That is information, not a stop.
 2. Choose a feature set with `payvora features list --json` and `docs/features.md`. Set `PAYVORA_FEATURES` or `features`. Do not enable `all` unless the user asks. Show the tables and routes before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
 3. Read `docs/quickstart.md` for env, migrate, seed, and mount. Read `docs/integration-decision-tree.md` to choose Nest, Next, Node, guest, or owner billing.
 4. Run `payvora inspect --json`. Note `hasFilevora` if present. Do not import Filevora from Payvora code.

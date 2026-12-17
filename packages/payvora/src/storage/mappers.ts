@@ -1,4 +1,5 @@
-import type { AccountAddonRow, AccountRow, AddonRow, CatalogEntryRow, CatalogRow, CreditDripRow, CreditLotRow, CreditReservationRow, OneTimeRow, PackageRow, Page, PlanRow, PriceRow, TrialRow, VoucherBatchRow, VoucherRedemptionRow, VoucherRow } from './rows.js'
+import type { AccountAddonSql, AccountSql, AddonSql, AttemptSql, AuditSql, CatalogEntrySql, CatalogSql, DiscountSql, DripSql, LotSql, OneTimeSql, OrderSql, OutboxSql, PackageSql, PaymentSql, PlanSql, PriceSql, PurchaseSql, RedemptionSql, ReservationSql, ServiceSql, TrialSql, VoucherBatchSql, VoucherRedemptionSql, VoucherSql } from './sql-rows.js'
+import type { AccountAddonRow, AccountRow, AddonRow, AttemptRow, AuditRow, CatalogEntryRow, CatalogRow, CreditDripRow, CreditLotRow, CreditReservationRow, DiscountRedemptionRow, DiscountRow, OneTimeRow, OrderRow, OutboxRow, PackageRow, Page, PaymentRow, PlanRow, PriceRow, PurchaseRow, ServiceRow, TrialRow, VoucherBatchRow, VoucherRedemptionRow, VoucherRow } from './rows.js'
 
 function readTaxStatus(value: unknown): 'taxed' | 'untaxed' | 'not_applicable' | 'unknown' {
   if (value === 'taxed' || value === 'untaxed' || value === 'not_applicable' || value === 'unknown') {
@@ -15,7 +16,7 @@ export function readAggregate(data: unknown): string | null {
   return null
 }
 
-export function mapOutboxSummary(row: any) {
+export function mapOutboxSummary(row: OutboxSql): OutboxRow {
   return {
     id: row.id,
     aggregateId: row.aggregate_id,
@@ -33,14 +34,14 @@ export function mapOutboxSummary(row: any) {
   }
 }
 
-export function page<T>(rows: any[], limit: number, map: (row: any) => T, idOf: (row: any) => string): Page<T> {
+export function page<TRow extends { created_at: string }, T>(rows: TRow[], limit: number, map: (row: TRow) => T, idOf: (row: TRow) => string): Page<T> {
   const slice = rows.slice(0, limit)
   const last = slice.at(-1)
   const next = rows.length > limit && last ? encodeCursor(last.created_at, idOf(last)) : null
   return { items: slice.map(map), nextCursor: next }
 }
 
-export function mapPayment(row: any) {
+export function mapPayment(row: PaymentSql): PaymentRow {
   return {
     id: row.id,
     accountId: row.account_id,
@@ -74,7 +75,7 @@ export function mapPayment(row: any) {
   }
 }
 
-export function mapRedemption(row: any) {
+export function mapRedemption(row: RedemptionSql): DiscountRedemptionRow {
   return {
     id: row.id,
     discountCodeId: row.discount_code_id,
@@ -90,7 +91,7 @@ export function mapRedemption(row: any) {
   }
 }
 
-export function mapAudit(row: any) {
+export function mapAudit(row: AuditSql): AuditRow {
   return { id: row.id, accountId: row.account_id, actorType: row.actor_type, action: row.action, payload: JSON.parse(row.payload_json), createdAt: row.created_at }
 }
 
@@ -98,7 +99,7 @@ export function bit(value: unknown): boolean {
   return value === 1 || value === true || value === '1'
 }
 
-export function mapPlan(row: any): PlanRow {
+export function mapPlan(row: PlanSql): PlanRow {
   return {
     id: row.id,
     name: row.name,
@@ -129,7 +130,7 @@ export function mapPlan(row: any): PlanRow {
   }
 }
 
-export function mapPrice(row: any): PriceRow {
+export function mapPrice(row: PriceSql): PriceRow {
   return {
     id: row.id,
     planId: row.plan_id,
@@ -145,7 +146,7 @@ export function mapPrice(row: any): PriceRow {
   }
 }
 
-export function mapPackage(row: any): PackageRow {
+export function mapPackage(row: PackageSql): PackageRow {
   return {
     id: row.id,
     name: row.name,
@@ -163,7 +164,7 @@ export function mapPackage(row: any): PackageRow {
   }
 }
 
-export function mapOneTime(row: any): OneTimeRow {
+export function mapOneTime(row: OneTimeSql): OneTimeRow {
   return {
     id: row.id,
     name: row.name,
@@ -180,7 +181,7 @@ export function mapOneTime(row: any): OneTimeRow {
   }
 }
 
-export function mapAccount(row: any): AccountRow {
+export function mapAccount(row: AccountSql): AccountRow {
   return {
     accountId: row.account_id,
     stripeCustomerId: row.stripe_customer_id,
@@ -221,7 +222,7 @@ export function mapAccount(row: any): AccountRow {
   }
 }
 
-export function mapCatalog(row: any): CatalogRow {
+export function mapCatalog(row: CatalogSql): CatalogRow {
   return {
     id: row.id,
     version: Number(row.version),
@@ -238,7 +239,7 @@ export function mapCatalog(row: any): CatalogRow {
   }
 }
 
-export function mapCatalogEntry(row: any): CatalogEntryRow {
+export function mapCatalogEntry(row: CatalogEntrySql): CatalogEntryRow {
   return {
     id: row.id,
     catalogId: row.catalog_id,
@@ -279,7 +280,7 @@ export function parseRollover(value: unknown): PlanRow['rolloverPolicy'] {
   }
 }
 
-export function mapLot(row: any): CreditLotRow {
+export function mapLot(row: LotSql): CreditLotRow {
   return {
     id: row.id,
     accountId: row.account_id,
@@ -295,7 +296,7 @@ export function mapLot(row: any): CreditLotRow {
   }
 }
 
-export function mapReservation(row: any): CreditReservationRow {
+export function mapReservation(row: ReservationSql): CreditReservationRow {
   const allocations = row.allocations_json ? JSON.parse(row.allocations_json) : []
   return {
     id: row.id,
@@ -314,7 +315,7 @@ export function mapReservation(row: any): CreditReservationRow {
   }
 }
 
-export function mapVoucherBatch(row: any): VoucherBatchRow {
+export function mapVoucherBatch(row: VoucherBatchSql): VoucherBatchRow {
   return {
     id: row.id,
     name: row.name,
@@ -330,7 +331,7 @@ export function mapVoucherBatch(row: any): VoucherBatchRow {
   }
 }
 
-export function mapVoucher(row: any): VoucherRow {
+export function mapVoucher(row: VoucherSql): VoucherRow {
   return {
     id: row.id,
     batchId: row.batch_id,
@@ -344,7 +345,7 @@ export function mapVoucher(row: any): VoucherRow {
   }
 }
 
-export function mapVoucherRedemption(row: any): VoucherRedemptionRow {
+export function mapVoucherRedemption(row: VoucherRedemptionSql): VoucherRedemptionRow {
   return {
     id: row.id,
     voucherId: row.voucher_id,
@@ -358,7 +359,7 @@ export function mapVoucherRedemption(row: any): VoucherRedemptionRow {
   }
 }
 
-export function mapTrial(row: any): TrialRow {
+export function mapTrial(row: TrialSql): TrialRow {
   return {
     id: row.id,
     accountId: row.account_id,
@@ -425,7 +426,7 @@ export function likeTerm(q?: string): string | null {
   return term ? `%${term}%` : null
 }
 
-export function mapAddon(row: any): AddonRow {
+export function mapAddon(row: AddonSql): AddonRow {
   return {
     id: row.id,
     slug: row.slug,
@@ -448,7 +449,7 @@ export function mapAddon(row: any): AddonRow {
   }
 }
 
-export function mapAccountAddon(row: any): AccountAddonRow {
+export function mapAccountAddon(row: AccountAddonSql): AccountAddonRow {
   return {
     id: row.id,
     accountId: row.account_id,
@@ -461,7 +462,7 @@ export function mapAccountAddon(row: any): AccountAddonRow {
   }
 }
 
-export function mapCreditDrip(row: any): CreditDripRow {
+export function mapCreditDrip(row: DripSql): CreditDripRow {
   return {
     id: row.id,
     accountId: row.account_id,
@@ -480,7 +481,7 @@ export function mapCreditDrip(row: any): CreditDripRow {
   }
 }
 
-export function mapPurchase(row: any) {
+export function mapPurchase(row: PurchaseSql): PurchaseRow {
   return {
     id: row.id,
     kind: row.kind,
@@ -523,7 +524,7 @@ export function parsePlanIds(value: string | null | undefined): string[] {
   }
 }
 
-export function mapDiscount(row: any) {
+export function mapDiscount(row: DiscountSql): DiscountRow {
   return {
     id: row.id,
     code: row.code,
@@ -548,7 +549,7 @@ export function mapDiscount(row: any) {
   }
 }
 
-export function mapService(row: any) {
+export function mapService(row: ServiceSql): ServiceRow {
   return {
     id: row.id,
     version: row.version,
@@ -560,7 +561,7 @@ export function mapService(row: any) {
   }
 }
 
-export function mapOrder(row: any) {
+export function mapOrder(row: OrderSql): OrderRow {
   return {
     id: row.id,
     quoteId: row.quote_id,
@@ -586,7 +587,7 @@ export function mapOrder(row: any) {
   }
 }
 
-export function mapAttempt(row: any) {
+export function mapAttempt(row: AttemptSql): AttemptRow {
   return {
     id: row.id,
     orderId: row.order_id,

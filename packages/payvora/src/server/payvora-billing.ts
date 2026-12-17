@@ -94,7 +94,7 @@ export async function refundOrder(host: ModuleHost, input: { orderId: string; re
   const refund = await issueRefund(host, { paymentIntentId: paid.paymentIntentId, invoiceId: null, amount: requested, reason: input.reason, idempotencyKey: `refund:${order.id}:${order.refundedMinor}:${requested}`, chargedTaxMinor: order.taxMinor ?? null, chargedTotalMinor: order.totalMinor, chargedStatus: order.taxStatus ?? 'unknown' })
   const refundedMinor = order.refundedMinor + refund.amount
   const paymentStatus = refundedMinor >= order.totalMinor ? 'refunded' : 'partially_refunded'
-  const quote = await store.getQuote(order.quoteId)
+  const quote = order.quoteId ? await store.getQuote(order.quoteId) : null
   const mode = clawbackMode(input.creditClawback, 'none')
   await host.withEvents(() => store.transaction(async () => {
     await store.updateOrder(order.id, { paymentStatus, refundedMinor, orderStatus: paymentStatus === 'refunded' ? 'closed' : order.orderStatus })
@@ -172,8 +172,9 @@ export async function refundPaymentLog(host: ModuleHost, input: { paymentLogId?:
     paymentIntentId = invoice.paymentIntentId
     chargeId = invoice.chargeId
   }
-  if (!paymentIntentId && String(log.providerObjectId ?? '').startsWith('in_')) {
-    const invoice = await host.requireStripe().retrieveInvoice(log.providerObjectId)
+  const storedInvoiceId = log.providerObjectId
+  if (!paymentIntentId && storedInvoiceId?.startsWith('in_')) {
+    const invoice = await host.requireStripe().retrieveInvoice(storedInvoiceId)
     paymentIntentId = invoice.paymentIntentId
     chargeId = invoice.chargeId
   }

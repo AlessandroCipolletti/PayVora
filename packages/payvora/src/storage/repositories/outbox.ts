@@ -1,7 +1,8 @@
+import type { JobSql, OutboxSql } from '../sql-rows.js'
 import { createId } from '../../ids.js'
 import { readAggregate, mapOutboxSummary, page, clampLimit, decodeCursor } from '../mappers.js'
 import type { StoreContext } from '../context.js'
-import type { ListQuery, Page } from '../rows.js'
+import type { ClaimedOutboxRow, JobRow, ListQuery, OutboxRow, Page } from '../rows.js'
 
 export async function insertOutbox(ctx: StoreContext, aggregateId: string, kind: string, payload: unknown): Promise<string> {
     const id = createId('out')
@@ -20,8 +21,8 @@ export async function insertDomainEvent(ctx: StoreContext, event: { id: string; 
   
 }
 
-export async function listPendingOutbox(ctx: StoreContext): Promise<any[]> {
-    const rows = await ctx.db.all<any>(`SELECT * FROM payvora_outbox WHERE status IN ('pending', 'processing') ORDER BY created_at`)
+export async function listPendingOutbox(ctx: StoreContext): Promise<OutboxRow[]> {
+    const rows = await ctx.db.all<OutboxSql>(`SELECT * FROM payvora_outbox WHERE status IN ('pending', 'processing') ORDER BY created_at`)
     return rows.map(mapOutboxSummary)
   
 }
@@ -34,15 +35,15 @@ export async function outboxCounts(ctx: StoreContext): Promise<{ pending: number
   
 }
 
-export async function claimOutbox(ctx: StoreContext, limit: number, leaseMs: number, now: Date): Promise<any[]> {
+export async function claimOutbox(ctx: StoreContext, limit: number, leaseMs: number, now: Date): Promise<ClaimedOutboxRow[]> {
     const iso = now.toISOString()
     await ctx.db.run(
       `UPDATE payvora_outbox SET status='pending', lease_until=NULL, lease_owner=NULL WHERE status='processing' AND lease_until IS NOT NULL AND lease_until <= ?`,
       [iso],
     )
-    const claimed: any[] = []
+    const claimed: ClaimedOutboxRow[] = []
     for (let index = 0; index < limit; index += 1) {
-      const row = await ctx.db.get<any>(
+      const row = await ctx.db.get<OutboxSql>(
         `SELECT * FROM payvora_outbox WHERE status='pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY created_at LIMIT 1`,
         [iso],
       )
@@ -60,7 +61,7 @@ export async function claimOutbox(ctx: StoreContext, limit: number, leaseMs: num
   
 }
 
-export async function claimOutboxById(ctx: StoreContext, id: string, leaseMs: number, now: Date): Promise<any | null> {
+export async function claimOutboxById(ctx: StoreContext, id: string, leaseMs: number, now: Date): Promise<ClaimedOutboxRow | null> {
     const owner = createId('lease')
     const leaseUntil = new Date(now.getTime() + leaseMs).toISOString()
     const updated = await ctx.db.run(
@@ -68,7 +69,7 @@ export async function claimOutboxById(ctx: StoreContext, id: string, leaseMs: nu
       [leaseUntil, owner, id],
     )
     if (updated.changes !== 1) return null
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_outbox WHERE id=?', [id])
+    const row = await ctx.db.get<OutboxSql>('SELECT * FROM payvora_outbox WHERE id=?', [id])
     if (!row) return null
     return { ...mapOutboxSummary(row), leaseOwner: owner, event: JSON.parse(row.payload_json) }
   
@@ -83,7 +84,7 @@ export async function markOutboxPublished(ctx: StoreContext, id: string, leaseOw
 }
 
 export async function failOutbox(ctx: StoreContext, id: string, error: string, now: Date, leaseOwner?: string): Promise<'retry' | 'dead' | 'skipped'> {
-    const row = await ctx.db.get<any>('SELECT attempts, max_attempts, lease_owner FROM payvora_outbox WHERE id=?', [id])
+    const row = await ctx.db.get<OutboxSql>('SELECT attempts, max_attempts, lease_owner FROM payvora_outbox WHERE id=?', [id])
     if (!row) return 'skipped'
     if (leaseOwner && row.lease_owner !== leaseOwner) return 'skipped'
     const attempts = Number(row.attempts ?? 0) + 1
@@ -115,7 +116,7 @@ export async function resetOutbox(ctx: StoreContext, id: string): Promise<boolea
   
 }
 
-export async function listDeadLetters(ctx: StoreContext, query: ListQuery = {}): Promise<Page<any>> {
+export async function listDeadLetters(ctx: StoreContext, query: ListQuery = {}): Promise<Page<OutboxRow>> {
     const limit = clampLimit(query.limit)
     const cursor = decodeCursor(query.cursor)
     const where: string[] = [`status='dead_letter'`]
@@ -125,7 +126,7 @@ export async function listDeadLetters(ctx: StoreContext, query: ListQuery = {}):
       params.push(cursor.createdAt, cursor.createdAt, cursor.id)
     }
     params.push(limit + 1)
-    const rows = await ctx.db.all<any>(
+    const rows = await ctx.db.all<OutboxSql>(
       `SELECT * FROM payvora_outbox
        WHERE ${where.join(' AND ')}
        ORDER BY created_at DESC, id DESC
@@ -149,13 +150,13 @@ export async function insertJob(ctx: StoreContext, orderId: string): Promise<voi
   
 }
 
-export async function claimJob(ctx: StoreContext, leaseMs = 60_000): Promise<any | null> {
+export async function claimJob(ctx: StoreContext, leaseMs = 60_000): Promise<JobRow | null> {
     const now = ctx.iso()
     await ctx.db.run(
       `UPDATE payvora_jobs SET status='queued', lease_until=NULL, lease_owner=NULL WHERE status='running' AND lease_until IS NOT NULL AND lease_until <= ?`,
       [now],
     )
-    const row = await ctx.db.get<any>(`SELECT * FROM payvora_jobs WHERE status='queued' ORDER BY created_at LIMIT 1`)
+    const row = await ctx.db.get<JobSql>(`SELECT * FROM payvora_jobs WHERE status='queued' ORDER BY created_at LIMIT 1`)
     if (!row) return null
     const token = Number(row.attempt_token ?? 0) + 1
     const leaseUntil = new Date(ctx.clock().getTime() + leaseMs).toISOString()

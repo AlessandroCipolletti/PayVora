@@ -14,7 +14,7 @@ Imports:
 - `payvora/server`
 - `payvora/http`
 - `payvora/stripe`
-- `payvora/types`
+- `payvora/types` — config, errors, domain events, and the row results in [Typed results](types.md)
 - `payvora/testing`
 - `payvora/manifest`
 - `payvora/buyer`

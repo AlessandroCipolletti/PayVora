@@ -3,6 +3,7 @@ import { hasFeature } from '../../features/runtime.js'
 import { canonicalJson, createId, createSecret, sha256 } from '../../ids.js'
 import { nonNegative, positive, validateInput } from './helpers.js'
 import { assertJson } from '../../validation/schema.js'
+import type { OrderCreateResult } from '../../storage/rows.js'
 import type { ModuleHost } from './host.js'
 import { taxedCheckout } from './tax-charge.js'
 import { taxTreatmentFor } from './tax-record.js'
@@ -51,13 +52,15 @@ export function createQuotes(host: ModuleHost) {
 
 export function createOrders(host: ModuleHost) {
   return {
-    create: async (input: { quoteId: string; idempotencyKey: string }) => {
+    create: async (input: { quoteId: string; idempotencyKey: string }): Promise<OrderCreateResult> => {
       const store = await host.use()
       const digest = sha256(canonicalJson({ quoteId: input.quoteId }))
       const existing = await store.getIdempotency('order', input.idempotencyKey)
       if (existing) {
         if (existing.digest !== digest) throw new PayvoraError('IDEMPOTENCY_CONFLICT')
-        return existing.response
+        const replay = replayedOrder(existing.response)
+        if (!replay) throw new PayvoraError('IDEMPOTENCY_CONFLICT')
+        return replay
       }
       const quote = await store.getQuote(input.quoteId)
       if (!quote) throw new PayvoraError('QUOTE_NOT_FOUND')
@@ -77,7 +80,9 @@ export function createOrders(host: ModuleHost) {
         if (!consumed) throw new PayvoraError('QUOTE_CONSUMED')
         await store.insertOrder({ id, quoteId: current.id, accessTokenHash: sha256(accessToken), idempotencyKey: input.idempotencyKey, total: current.total, currency: current.currency })
         if (hasFeature(host, 'account-purchases')) {
-          await store.insertPurchase({ kind: current.oneTimePriceId ? 'one_time_catalog' : 'guest_order', orderId: id, accountId: current.accountId, targetId: current.oneTimePriceId ?? current.serviceId, amountMinor: current.total, currency: current.currency, state: 'attempting', idempotencyKey: input.idempotencyKey })
+          const targetId = current.oneTimePriceId ?? current.serviceId
+        if (!targetId) throw new PayvoraError('INVALID_INPUT', { field: 'quoteId' }, 'Quote has no target')
+        await store.insertPurchase({ kind: current.oneTimePriceId ? 'one_time_catalog' : 'guest_order', orderId: id, accountId: current.accountId, targetId, amountMinor: current.total, currency: current.currency, state: 'attempting', idempotencyKey: input.idempotencyKey })
         }
         await store.putIdempotency('order', input.idempotencyKey, digest, 201, response)
       })
@@ -220,8 +225,8 @@ export function createFulfillment(host: ModuleHost) {
       const job = await store.claimJob()
       if (!job) return { processed: false }
       const order = await store.getOrder(job.orderId)
-      const quote = order ? await store.getQuote(order.quoteId) : null
-      const handler = quote ? host.handlers.get(quote.serviceId) : undefined
+      const quote = order?.quoteId ? await store.getQuote(order.quoteId) : null
+      const handler = quote?.serviceId ? host.handlers.get(quote.serviceId) : undefined
       if (!order || !quote || !handler) {
         await store.updateJob(job.id, 'failed', 'HANDLER_NOT_REGISTERED', job.attemptToken)
         if (order) await host.noteOrderFulfillment(order.id, quote?.accountId ?? null, 'failed')
@@ -248,5 +253,20 @@ export function createFulfillment(host: ModuleHost) {
         return { processed: true, status: 'failed', orderId: order.id }
       }
     },
+  }
+}
+
+function replayedOrder(value: unknown): OrderCreateResult | null {
+  if (!value || typeof value !== 'object') return null
+  const row = value as Record<string, unknown>
+  if (typeof row.orderId !== 'string' || typeof row.paymentStatus !== 'string' || typeof row.fulfillmentStatus !== 'string' || typeof row.totalMinor !== 'number' || typeof row.currency !== 'string' || typeof row.accessTokenReturned !== 'boolean') return null
+  return {
+    orderId: row.orderId,
+    paymentStatus: row.paymentStatus,
+    fulfillmentStatus: row.fulfillmentStatus,
+    totalMinor: row.totalMinor,
+    currency: row.currency,
+    accessTokenReturned: row.accessTokenReturned,
+    ...(typeof row.accessToken === 'string' ? { accessToken: row.accessToken } : {}),
   }
 }

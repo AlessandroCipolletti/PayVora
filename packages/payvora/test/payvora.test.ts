@@ -128,6 +128,7 @@ test('credit packs, one-time prices, cancel lock, and subscription lifecycle', a
 test('discount codes are single use and sync to Stripe', async () => {
   const { payvora, stripe, plan } = await starterFixture()
   const discount = await payvora.discounts.upsert({ code: 'SAVE100', kind: 'percent', percentOff: 100, usageMode: 'single_global' })
+  if (!discount) throw new Error('missing discount')
   await payvora.discounts.sync(discount.id)
   const session = await payvora.checkout.createSubscription({ accountId: 'ws_d', planId: plan.id, billingInterval: 'month', userId: 'user_d', promotionCode: 'SAVE100', ...urls })
   const completed = stripe.completeCheckout(session.id)
@@ -137,7 +138,7 @@ test('discount codes are single use and sync to Stripe', async () => {
   assert.equal((await payvora.accounts.get('ws_d'))?.creditsBalance, 1000)
   assert.equal((await payvora.discounts.listRedemptions(discount.id)).items.length, 1)
   const paid = (await payvora.admin.listPayments('ws_d')).items[0]
-  assert.equal(paid.metadata.promotionCode, 'SAVE100')
+  assert.equal(paid?.metadata?.promotionCode, 'SAVE100')
   await assert.rejects(() => payvora.discounts.validate({ code: 'SAVE100', context: 'subscription', planId: plan.id, userId: 'other' }), (error: PayvoraError) => error.code === 'DISCOUNT_ALREADY_USED')
   await payvora.close()
 })
@@ -148,6 +149,7 @@ test('phase 2 discounts, schedules, and admin http', async () => {
   await payvora.catalog.syncPlan(pro.id)
 
   const fixed = await payvora.discounts.upsert({ code: 'FIVE', kind: 'fixed_amount', amountOffCents: 500, currency: 'usd', usageMode: 'once_per_user', appliesToSubscription: false, appliesToCreditPackage: true })
+  if (!fixed) throw new Error('missing discount')
   await payvora.discounts.sync(fixed.id)
   await assert.rejects(() => payvora.discounts.validate({ code: 'FIVE', context: 'subscription', planId: plan.id }), (error: PayvoraError) => error.code === 'DISCOUNT_CODE_NOT_APPLICABLE')
   await assert.rejects(() => payvora.discounts.validate({ code: 'FIVE', context: 'credit_package' }), (error: PayvoraError) => error.code === 'INVALID_INPUT')
@@ -167,6 +169,7 @@ test('phase 2 discounts, schedules, and admin http', async () => {
   const capped = await payvora.discounts.upsert({ code: 'ONCE', kind: 'percent', percentOff: 15, usageMode: 'single_global', maxRedemptions: 0 })
   await assert.rejects(() => payvora.discounts.validate({ code: 'ONCE', context: 'subscription', planId: plan.id }), (error: PayvoraError) => error.code === 'DISCOUNT_ALREADY_USED')
   const restricted = await payvora.discounts.upsert({ code: 'PROONLY', kind: 'percent', percentOff: 20, usageMode: 'single_global', restrictedPlanId: pro.id })
+  if (!restricted) throw new Error('missing discount')
   await payvora.discounts.sync(restricted.id)
   await assert.rejects(() => payvora.discounts.validate({ code: 'PROONLY', context: 'subscription', planId: plan.id }), (error: PayvoraError) => error.code === 'DISCOUNT_CODE_NOT_APPLICABLE')
   await payvora.discounts.validate({ code: 'PROONLY', context: 'subscription', planId: pro.id })
@@ -476,7 +479,7 @@ test('guest quotes freeze, expire, and checkout can be replaced', async () => {
   await payvora.store.insertJob('ord_claim_a')
   await payvora.store.insertJob('ord_claim_b')
   const claimed = await Promise.all([payvora.store.claimJob(), payvora.store.claimJob(), payvora.store.claimJob()])
-  const ids = claimed.filter((job) => job).map((job) => job.id as string)
+  const ids = claimed.flatMap((job) => (job ? [job.id] : []))
   assert.equal(new Set(ids).size, 2)
   assert.equal(ids.length, 2)
 
@@ -740,6 +743,7 @@ test('SPT and MPP charge once across retries, conflicts, and HTTP', async () => 
   assert.equal((await conflicted.payvora.store.listAttempts(processingOrder.orderId))[0]?.state, 'processing')
   await assert.rejects(() => conflicted.payvora.orders.payMpp({ orderId: processingOrder.orderId, accessToken: processingOrder.accessToken! }), (error: PayvoraError) => error.code === 'CHANNEL_CONFLICT')
   const processingAttempt = (await conflicted.payvora.store.listAttempts(processingOrder.orderId))[0]
+  if (!processingAttempt?.paymentIntentId) throw new Error('missing processing intent')
   const processingIntent = conflicted.stripe.paymentIntents.get(processingAttempt.paymentIntentId)
   if (!processingIntent) throw new Error('missing processing intent')
   processingIntent.status = 'succeeded'
@@ -1216,8 +1220,10 @@ test('reliability webhooks, spt verify, leases, and disputes', async () => {
 
   await payvora.store.insertJob('ord_lease')
   const first = await payvora.store.claimJob(1_000)
+  if (!first) throw new Error('missing job')
   await payvora.store.db.run('UPDATE payvora_jobs SET lease_until=? WHERE id=?', ['2000-01-01T00:00:00.000Z', first.id])
   const second = await payvora.store.claimJob()
+  if (!second) throw new Error('missing job')
   assert.equal(second.id, first.id)
   assert.notEqual(second.attemptToken, first.attemptToken)
   assert.equal(await payvora.store.updateJob(first.id, 'succeeded', undefined, first.attemptToken), false)
@@ -1307,8 +1313,8 @@ test('m2m catalog, multi-currency, and account purchases', async () => {
   await payvora.webhooks.handleEvent(stripe.emitRenewal(subscriptionId!))
   assert.equal((await payvora.accounts.get('ws_spt'))?.creditsBalance, 2000)
   const subLogs = await payvora.admin.listPayments({ accountId: 'ws_spt', planId: plan.id })
-  assert.equal(subLogs.items.some((item: { type: string; channel: string }) => item.type === 'initial' && item.channel === 'spt'), true)
-  assert.equal(subLogs.items.some((item: { type: string; channel: string }) => item.type === 'renewal' && item.channel === 'invoice'), true)
+  assert.equal(subLogs.items.some((item) => item.type === 'initial' && item.channel === 'spt'), true)
+  assert.equal(subLogs.items.some((item) => item.type === 'renewal' && item.channel === 'invoice'), true)
 
   const packToken = stripe.grantSpt({ amountCap: 450, currency: 'eur', profileId: 'profile_test' })
   const packed = await payvora.purchases.payCreditPackage({ accountId: 'ws_spt', packageId: pack.id, channel: 'spt', currency: 'eur', idempotencyKey: 'pack-spt', sharedPaymentToken: packToken })

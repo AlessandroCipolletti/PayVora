@@ -1,9 +1,10 @@
+import type { CountSql, DiscountSql, RedemptionSql } from '../sql-rows.js'
 import { createId } from '../../ids.js'
 import { page, mapRedemption, clampLimit, decodeCursor, likeTerm, mapDiscount } from '../mappers.js'
 import type { StoreContext } from '../context.js'
-import type { ListQuery, Page } from '../rows.js'
+import type { DiscountRedemptionRow, DiscountRow, DiscountWrite, ListQuery, Page, RedemptionWrite } from '../rows.js'
 
-export async function upsertDiscount(ctx: StoreContext, input: any): Promise<any> {
+export async function upsertDiscount(ctx: StoreContext, input: DiscountWrite): Promise<DiscountRow | null> {
     const existing = await ctx.getDiscountByCode(input.code)
     const ts = ctx.iso()
     if (!existing) {
@@ -23,20 +24,20 @@ export async function upsertDiscount(ctx: StoreContext, input: any): Promise<any
   
 }
 
-export async function getDiscountByCode(ctx: StoreContext, code: string): Promise<any | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_discount_codes WHERE code=?', [code])
+export async function getDiscountByCode(ctx: StoreContext, code: string): Promise<DiscountRow | null> {
+    const row = await ctx.db.get<DiscountSql>('SELECT * FROM payvora_discount_codes WHERE code=?', [code])
     return row ? mapDiscount(row) : null
   
 }
 
-export async function getDiscount(ctx: StoreContext, id: string): Promise<any | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_discount_codes WHERE id=?', [id])
+export async function getDiscount(ctx: StoreContext, id: string): Promise<DiscountRow | null> {
+    const row = await ctx.db.get<DiscountSql>('SELECT * FROM payvora_discount_codes WHERE id=?', [id])
     return row ? mapDiscount(row) : null
   
 }
 
-export async function listDiscounts(ctx: StoreContext): Promise<any[]> {
-    const rows = await ctx.db.all<any>('SELECT * FROM payvora_discount_codes ORDER BY created_at DESC')
+export async function listDiscounts(ctx: StoreContext): Promise<DiscountRow[]> {
+    const rows = await ctx.db.all<DiscountSql>('SELECT * FROM payvora_discount_codes ORDER BY created_at DESC')
     return rows.map(mapDiscount)
   
 }
@@ -58,13 +59,13 @@ export async function deactivateDiscount(ctx: StoreContext, id: string): Promise
 
 export async function redemptionCount(ctx: StoreContext, discountId: string, userId?: string): Promise<number> {
     const row = userId
-      ? await ctx.db.get<any>('SELECT COUNT(*) AS count FROM payvora_discount_redemptions WHERE discount_code_id=? AND user_id=?', [discountId, userId])
-      : await ctx.db.get<any>('SELECT COUNT(*) AS count FROM payvora_discount_redemptions WHERE discount_code_id=?', [discountId])
+      ? await ctx.db.get<CountSql>('SELECT COUNT(*) AS count FROM payvora_discount_redemptions WHERE discount_code_id=? AND user_id=?', [discountId, userId])
+      : await ctx.db.get<CountSql>('SELECT COUNT(*) AS count FROM payvora_discount_redemptions WHERE discount_code_id=?', [discountId])
     return Number(row?.count ?? 0)
   
 }
 
-export async function insertRedemption(ctx: StoreContext, input: any): Promise<void> {
+export async function insertRedemption(ctx: StoreContext, input: RedemptionWrite): Promise<void> {
     await ctx.db.run(
       `INSERT INTO payvora_discount_redemptions (id, discount_code_id, account_id, user_id, context, stripe_checkout_session_id, subtotal_cents, discount_amount_cents, amount_paid_cents, currency, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -79,7 +80,7 @@ export async function redemptionBySession(ctx: StoreContext, sessionId: string):
   
 }
 
-export async function listRedemptions(ctx: StoreContext, discountId: string, query: ListQuery = {}): Promise<Page<any>> {
+export async function listRedemptions(ctx: StoreContext, discountId: string, query: ListQuery = {}): Promise<Page<DiscountRedemptionRow>> {
     const limit = clampLimit(query.limit)
     const cursor = decodeCursor(query.cursor)
     const q = likeTerm(query.q)
@@ -94,7 +95,7 @@ export async function listRedemptions(ctx: StoreContext, discountId: string, que
       params.push(cursor.createdAt, cursor.createdAt, cursor.id)
     }
     params.push(limit + 1)
-    const rows = await ctx.db.all<any>(
+    const rows = await ctx.db.all<RedemptionSql>(
       `SELECT * FROM payvora_discount_redemptions
        WHERE ${where.join(' AND ')}
        ORDER BY created_at DESC, id DESC

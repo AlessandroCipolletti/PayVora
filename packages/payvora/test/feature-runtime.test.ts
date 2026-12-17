@@ -130,6 +130,7 @@ async function exercise(payvora: Payvora, feature: FeatureId): Promise<void> {
   }
   if (feature === 'discounts') {
     const saved = await payvora.discounts.upsert({ code: 'SAVE10', kind: 'percent', percentOff: 10 })
+    if (!saved) throw new Error('missing discount')
     assert.equal(saved.code, 'SAVE10')
     return
   }

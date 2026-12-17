@@ -5,6 +5,7 @@ import type { ModuleHost } from '../server/modules/host.js'
 import { Payvora } from '../server/payvora.js'
 import type { SqlDriver } from '../storage/driver.js'
 import { featureClosure } from '../storage/baselines.js'
+import type { CatalogSql } from '../storage/sql-rows.js'
 import { mapCatalog, type CatalogRow, type PlanRow } from '../storage/store.js'
 import { activeDataCount } from './active-state.js'
 import { resolveConfiguredFeatures } from './configured.js'
@@ -419,7 +420,7 @@ async function activateAutoTopUp(payvora: Payvora, processed: { count: number },
 
 async function findActivationCatalog(payvora: Payvora): Promise<CatalogRow | null> {
   try {
-    const rows = await payvora.store.db.all<Record<string, unknown>>('SELECT * FROM payvora_catalogs WHERE is_overlay=0 ORDER BY version ASC')
+    const rows = await payvora.store.db.all<CatalogSql>('SELECT * FROM payvora_catalogs WHERE is_overlay=0 ORDER BY version ASC')
     for (const row of rows) {
       const catalog = mapCatalog(row)
       const metadata = catalog.metadata

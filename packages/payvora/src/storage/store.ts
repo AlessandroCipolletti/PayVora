@@ -14,8 +14,8 @@ import { findAccountByScheduleId, insertUpgradeAttempt, resolveUpgradeAttempts, 
 import { nextCatalogVersion, insertCatalog, getCatalog, updateCatalog, archiveOtherDefaults, publishedDefault, activeOverlay, insertCatalogEntry, updateCatalogEntry, getCatalogEntry, listCatalogEntries, deleteCatalog } from './repositories/catalogs.js'
 import { upsertPlan, upsertPriceRow, getPlanBySlug, getPlan, listPlans, markPlanStripe, findPlanPriceByStripePriceId, listPrices, markPriceSynced, upsertPackage, getPackage, getPackageBySlug, listPackages, markPackageStripe, upsertOneTime, getOneTime, getOneTimeBySlug, listOneTime, markOneTimeStripe, upsertPackagePrice, listPackagePrices, markPackagePriceSynced, upsertOneTimeAmount, listOneTimeAmounts, markOneTimeAmountSynced, upsertPlanTopUp, listPlanTopUps, markPlanTopUpSynced, markPlanMeter, upsertPlanOveragePrice, listPlanOveragePrices, markPlanOverageSynced, setPlanActive, setPackageActive, setOneTimeActive, upsertAddon, getAddon, getAddonBySlug, findAddonByStripePriceId, listAddons, markAddonStripe, listSyncedPriceRefs } from './repositories/catalog.js'
 import type { SqlDriver } from './driver.js'
-import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow } from './rows.js'
-export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow }
+import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow, PaymentRow, AuditRow, DiscountRow, DiscountWrite, DiscountRedemptionRow, RedemptionWrite, IdempotencyRecord, ServiceRow, QuoteRow, QuoteWrite, OrderRow, OrderWrite, AttemptRow, AttemptWrite, ChallengeRow, ChallengeWrite, OutboxRow, ClaimedOutboxRow, JobRow, StaleAttemptRow, PurchaseRow, UpgradeAttemptRow } from './rows.js'
+export type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AccountRow, CreditBucket, CreditLotRow, CreditDripStatus, CreditDripRow, AccountAddonStatus, AddonRow, AccountAddonRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, VoucherKind, VoucherGrantMode, VoucherBatchRow, VoucherRow, VoucherRedemptionRow, TrialStatus, TrialRow, CatalogStatus, CatalogPrice, CatalogOverage, CatalogTopUp, CatalogRow, CatalogEntryRow, ListQuery, CurrencyPriceRow, Page, LedgerRow, PaymentRow, AuditRow, DiscountRow, DiscountWrite, DiscountRedemptionRow, RedemptionWrite, IdempotencyRecord, ServiceRow, QuoteRow, QuoteWrite, OrderRow, OrderWrite, AttemptRow, AttemptWrite, ChallengeRow, ChallengeWrite, OutboxRow, ClaimedOutboxRow, JobRow, StaleAttemptRow, PurchaseRow, UpgradeAttemptRow }
 export { readAggregate, mapOutboxSummary, page, mapPayment, mapRedemption, mapAudit, bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAccount, mapCatalog, mapCatalogEntry, parseJson, parseRollover, mapLot, mapReservation, mapVoucherBatch, mapVoucher, mapVoucherRedemption, mapTrial, parseMetadata, clampLimit, decodeCursor, encodeCursor, likeTerm, mapAddon, mapAccountAddon, mapCreditDrip, mapPurchase, parsePlanIds, mapDiscount, mapService, mapOrder, mapAttempt } from './mappers.js'
 export class PayvoraStore {
   migrated = false
@@ -100,7 +100,7 @@ export class PayvoraStore {
   async resolveUpgradeAttempts(accountId: string): Promise<void> {
     return resolveUpgradeAttempts(this.ctx, accountId)
   }
-  async listUpgradeAttempts(accountId: string): Promise<any[]> {
+  async listUpgradeAttempts(accountId: string): Promise<UpgradeAttemptRow[]> {
     return listUpgradeAttempts(this.ctx, accountId)
   }
   async listCreditLots(accountId: string): Promise<CreditLotRow[]> {
@@ -196,13 +196,13 @@ export class PayvoraStore {
   async insertPayment(input: { accountId?: string | null; orderId?: string | null; type: string; amountCents: number; currency: string; providerObjectId?: string | null; metadata?: Record<string, unknown>; planId?: string | null; packageId?: string | null; oneTimePriceId?: string | null; channel?: string | null; subtotalMinor?: number | null; discountMinor?: number | null; taxMinor?: number | null; totalMinor?: number | null; taxBehavior?: string | null; taxStatus?: string | null; taxEstimated?: boolean }): Promise<void> {
     return insertPayment(this.ctx, input)
   }
-  async getPayment(id: string): Promise<any | null> {
+  async getPayment(id: string): Promise<PaymentRow | null> {
     return getPayment(this.ctx, id)
   }
-  async findPaymentByProvider(providerObjectId: string): Promise<any | null> {
+  async findPaymentByProvider(providerObjectId: string): Promise<PaymentRow | null> {
     return findPaymentByProvider(this.ctx, providerObjectId)
   }
-  async listPaymentsForOrder(orderId: string): Promise<any[]> {
+  async listPaymentsForOrder(orderId: string): Promise<PaymentRow[]> {
     return listPaymentsForOrder(this.ctx, orderId)
   }
   async setPaymentRefunded(id: string, refundedAmountCents: number): Promise<void> {
@@ -211,7 +211,7 @@ export class PayvoraStore {
   async setPaymentDispute(id: string, input: { status: string; disputedAmountCents: number }): Promise<void> {
     return setPaymentDispute(this.ctx, id, input)
   }
-  async listPayments(query: ListQuery = {}): Promise<Page<any>> {
+  async listPayments(query: ListQuery = {}): Promise<Page<PaymentRow>> {
     return listPayments(this.ctx, query)
   }
   async countUntaxedPayments(sinceIso: string): Promise<number> {
@@ -220,7 +220,7 @@ export class PayvoraStore {
   async audit(input: { accountId?: string | null; actorType?: string; action: string; payload?: Record<string, unknown> }): Promise<void> {
     return audit(this.ctx, input)
   }
-  async listAudit(query: ListQuery = {}): Promise<Page<any>> {
+  async listAudit(query: ListQuery = {}): Promise<Page<AuditRow>> {
     return listAudit(this.ctx, query)
   }
   async beginWebhook(eventId: string, eventType: string, payload: unknown): Promise<boolean> {
@@ -235,16 +235,16 @@ export class PayvoraStore {
   async failWebhook(eventId: string, message: string): Promise<void> {
     return failWebhook(this.ctx, eventId, message)
   }
-  async upsertDiscount(input: any): Promise<any> {
+  async upsertDiscount(input: DiscountWrite): Promise<DiscountRow | null> {
     return upsertDiscount(this.ctx, input)
   }
-  async getDiscountByCode(code: string): Promise<any | null> {
+  async getDiscountByCode(code: string): Promise<DiscountRow | null> {
     return getDiscountByCode(this.ctx, code)
   }
-  async getDiscount(id: string): Promise<any | null> {
+  async getDiscount(id: string): Promise<DiscountRow | null> {
     return getDiscount(this.ctx, id)
   }
-  async listDiscounts(): Promise<any[]> {
+  async listDiscounts(): Promise<DiscountRow[]> {
     return listDiscounts(this.ctx)
   }
   async markDiscountStripe(id: string, couponId: string, promotionCodeId: string): Promise<void> {
@@ -259,16 +259,16 @@ export class PayvoraStore {
   async redemptionCount(discountId: string, userId?: string): Promise<number> {
     return redemptionCount(this.ctx, discountId, userId)
   }
-  async insertRedemption(input: any): Promise<void> {
+  async insertRedemption(input: RedemptionWrite): Promise<void> {
     return insertRedemption(this.ctx, input)
   }
   async redemptionBySession(sessionId: string): Promise<boolean> {
     return redemptionBySession(this.ctx, sessionId)
   }
-  async listRedemptions(discountId: string, query: ListQuery = {}): Promise<Page<any>> {
+  async listRedemptions(discountId: string, query: ListQuery = {}): Promise<Page<DiscountRedemptionRow>> {
     return listRedemptions(this.ctx, discountId, query)
   }
-  async getIdempotency(scope: string, key: string): Promise<any | null> {
+  async getIdempotency(scope: string, key: string): Promise<IdempotencyRecord | null> {
     return getIdempotency(this.ctx, scope, key)
   }
   async putIdempotency(scope: string, key: string, digest: string, status: number, response: unknown): Promise<void> {
@@ -277,49 +277,49 @@ export class PayvoraStore {
   async upsertService(input: { id: string; version: string; description: string; inputSchema: unknown; pricing: unknown; fulfillmentMode: string }): Promise<void> {
     return upsertService(this.ctx, input)
   }
-  async listServices(): Promise<any[]> {
+  async listServices(): Promise<ServiceRow[]> {
     return listServices(this.ctx)
   }
-  async getService(id: string): Promise<any | null> {
+  async getService(id: string): Promise<ServiceRow | null> {
     return getService(this.ctx, id)
   }
-  async insertQuote(input: any): Promise<void> {
+  async insertQuote(input: QuoteWrite): Promise<void> {
     return insertQuote(this.ctx, input)
   }
-  async getQuote(id: string): Promise<any | null> {
+  async getQuote(id: string): Promise<QuoteRow | null> {
     return getQuote(this.ctx, id)
   }
   async consumeQuote(quoteId: string, orderId: string): Promise<boolean> {
     return consumeQuote(this.ctx, quoteId, orderId)
   }
-  async insertOrder(input: any): Promise<void> {
+  async insertOrder(input: OrderWrite): Promise<void> {
     return insertOrder(this.ctx, input)
   }
-  async getOrder(id: string): Promise<any | null> {
+  async getOrder(id: string): Promise<OrderRow | null> {
     return getOrder(this.ctx, id)
   }
   async updateOrder(id: string, patch: Record<string, unknown>): Promise<void> {
     return updateOrder(this.ctx, id, patch)
   }
-  async insertAttempt(input: any): Promise<void> {
+  async insertAttempt(input: AttemptWrite): Promise<void> {
     return insertAttempt(this.ctx, input)
   }
-  async listAttempts(orderId: string): Promise<any[]> {
+  async listAttempts(orderId: string): Promise<AttemptRow[]> {
     return listAttempts(this.ctx, orderId)
   }
   async updateAttempt(id: string, patch: { state?: string; paymentIntentId?: string; checkoutSessionId?: string; checkoutUrl?: string }): Promise<void> {
     return updateAttempt(this.ctx, id, patch)
   }
-  async insertChallenge(input: any): Promise<void> {
+  async insertChallenge(input: ChallengeWrite): Promise<void> {
     return insertChallenge(this.ctx, input)
   }
-  async getChallenge(id: string): Promise<any | null> {
+  async getChallenge(id: string): Promise<ChallengeRow | null> {
     return getChallenge(this.ctx, id)
   }
-  async latestChallenge(orderId: string): Promise<any | null> {
+  async latestChallenge(orderId: string): Promise<ChallengeRow | null> {
     return latestChallenge(this.ctx, orderId)
   }
-  async findOpenChallenge(orderId: string): Promise<any | null> {
+  async findOpenChallenge(orderId: string): Promise<ChallengeRow | null> {
     return findOpenChallenge(this.ctx, orderId)
   }
   async updateChallenge(id: string, patch: { state?: string; receipt?: unknown }): Promise<void> {
@@ -331,16 +331,16 @@ export class PayvoraStore {
   async insertDomainEvent(event: { id: string; type: string; occurredAt: string; accountId: string | null; correlationId: string; data: unknown }): Promise<void> {
     return insertDomainEvent(this.ctx, event)
   }
-  async listPendingOutbox(): Promise<any[]> {
+  async listPendingOutbox(): Promise<OutboxRow[]> {
     return listPendingOutbox(this.ctx)
   }
   async outboxCounts(): Promise<{ pending: number; dead: number }> {
     return outboxCounts(this.ctx)
   }
-  async claimOutbox(limit: number, leaseMs: number, now: Date): Promise<any[]> {
+  async claimOutbox(limit: number, leaseMs: number, now: Date): Promise<ClaimedOutboxRow[]> {
     return claimOutbox(this.ctx, limit, leaseMs, now)
   }
-  async claimOutboxById(id: string, leaseMs: number, now: Date): Promise<any | null> {
+  async claimOutboxById(id: string, leaseMs: number, now: Date): Promise<ClaimedOutboxRow | null> {
     return claimOutboxById(this.ctx, id, leaseMs, now)
   }
   async markOutboxPublished(id: string, leaseOwner?: string): Promise<boolean> {
@@ -352,7 +352,7 @@ export class PayvoraStore {
   async resetOutbox(id: string): Promise<boolean> {
     return resetOutbox(this.ctx, id)
   }
-  async listDeadLetters(query: ListQuery = {}): Promise<Page<any>> {
+  async listDeadLetters(query: ListQuery = {}): Promise<Page<OutboxRow>> {
     return listDeadLetters(this.ctx, query)
   }
   async publishOutbox(id: string): Promise<void> {
@@ -361,19 +361,19 @@ export class PayvoraStore {
   async insertJob(orderId: string): Promise<void> {
     return insertJob(this.ctx, orderId)
   }
-  async claimJob(leaseMs = 60_000): Promise<any | null> {
+  async claimJob(leaseMs = 60_000): Promise<JobRow | null> {
     return claimJob(this.ctx, leaseMs)
   }
   async updateJob(id: string, status: string, lastError?: string, attemptToken?: number): Promise<boolean> {
     return updateJob(this.ctx, id, status, lastError, attemptToken)
   }
-  async countStaleAttempts(olderThanIso: string): Promise<any[]> {
+  async countStaleAttempts(olderThanIso: string): Promise<StaleAttemptRow[]> {
     return countStaleAttempts(this.ctx, olderThanIso)
   }
-  async findAttemptByPaymentIntent(paymentIntentId: string): Promise<any | null> {
+  async findAttemptByPaymentIntent(paymentIntentId: string): Promise<AttemptRow | null> {
     return findAttemptByPaymentIntent(this.ctx, paymentIntentId)
   }
-  async listAttemptsWithIntent(olderThanIso: string): Promise<any[]> {
+  async listAttemptsWithIntent(olderThanIso: string): Promise<AttemptRow[]> {
     return listAttemptsWithIntent(this.ctx, olderThanIso)
   }
   async expireStaleAttempts(olderThanIso: string): Promise<string[]> {
@@ -530,28 +530,28 @@ export class PayvoraStore {
   async setOneTimeActive(id: string, active: boolean): Promise<void> {
     return setOneTimeActive(this.ctx, id, active)
   }
-  async insertPurchase(input: { id?: string; kind: string; accountId?: string | null; orderId?: string | null; targetId: string; billingInterval?: string | null; amountMinor: number; currency: string; state: string; channel?: string | null; idempotencyKey?: string | null; promotionCode?: string | null; metadata?: Record<string, unknown> }): Promise<any> {
+  async insertPurchase(input: { id?: string; kind: string; accountId?: string | null; orderId?: string | null; targetId: string; billingInterval?: string | null; amountMinor: number; currency: string; state: string; channel?: string | null; idempotencyKey?: string | null; promotionCode?: string | null; metadata?: Record<string, unknown> }): Promise<PurchaseRow> {
     return insertPurchase(this.ctx, input)
   }
-  async getPurchase(id: string): Promise<any | null> {
+  async getPurchase(id: string): Promise<PurchaseRow | null> {
     return getPurchase(this.ctx, id)
   }
-  async findOpenPurchase(accountId: string): Promise<any | null> {
+  async findOpenPurchase(accountId: string): Promise<PurchaseRow | null> {
     return findOpenPurchase(this.ctx, accountId)
   }
-  async findPurchaseByOrder(orderId: string): Promise<any | null> {
+  async findPurchaseByOrder(orderId: string): Promise<PurchaseRow | null> {
     return findPurchaseByOrder(this.ctx, orderId)
   }
-  async findPurchaseByIdempotency(accountId: string, idempotencyKey: string): Promise<any | null> {
+  async findPurchaseByIdempotency(accountId: string, idempotencyKey: string): Promise<PurchaseRow | null> {
     return findPurchaseByIdempotency(this.ctx, accountId, idempotencyKey)
   }
-  async findPurchaseByPaymentIntent(paymentIntentId: string): Promise<any | null> {
+  async findPurchaseByPaymentIntent(paymentIntentId: string): Promise<PurchaseRow | null> {
     return findPurchaseByPaymentIntent(this.ctx, paymentIntentId)
   }
   async updatePurchase(id: string, patch: { state?: string; paymentIntentId?: string | null; checkoutSessionId?: string | null; checkoutUrl?: string | null; amountMinor?: number; refundedMinor?: number; disputeStatus?: string | null; subtotalMinor?: number | null; discountMinor?: number | null; taxMinor?: number | null; totalMinor?: number | null; taxBehavior?: string | null; taxStatus?: string | null }): Promise<void> {
     return updatePurchase(this.ctx, id, patch)
   }
-  async listPurchasesWithIntent(olderThanIso: string): Promise<any[]> {
+  async listPurchasesWithIntent(olderThanIso: string): Promise<PurchaseRow[]> {
     return listPurchasesWithIntent(this.ctx, olderThanIso)
   }
   async insertVoucherBatch(input: { name: string; kind: VoucherKind; creditsAmount: number; grantMode: VoucherGrantMode; expiresAt?: string | null; metadata?: Record<string, unknown> | null }): Promise<VoucherBatchRow> {

@@ -399,7 +399,7 @@ async function quoteInput(options: PayvoraHandlerOptions, request: Request, body
   return accountId ? { ...rest, accountId } : rest
 }
 
-function purchaseResponse(result: any): Response {
+function purchaseResponse(result: { status?: number; amountMinor?: number | string; currency?: string; profileId?: string; challengeId?: string }): Response {
   if (result?.status === 402) {
     const authenticate = `Payment method="stripe", intent="charge", amount="${result.amountMinor}", currency="${result.currency}", profile="${result.profileId}", challenge="${result.challengeId}"`
     return json(result, 402, undefined, true, { 'www-authenticate': authenticate })

@@ -1,8 +1,9 @@
+import type { AuditSql, IdempotencySql } from '../sql-rows.js'
 import { createId } from '../../ids.js'
 import { page, mapAudit, clampLimit, decodeCursor, likeTerm } from '../mappers.js'
 import { pruneBatch } from '../sql.js'
 import type { StoreContext } from '../context.js'
-import type { ListQuery, Page } from '../rows.js'
+import type { AuditRow, IdempotencyRecord, ListQuery, Page } from '../rows.js'
 
 export async function audit(ctx: StoreContext, input: { accountId?: string | null; actorType?: string; action: string; payload?: Record<string, unknown> }): Promise<void> {
     await ctx.db.run(
@@ -12,7 +13,7 @@ export async function audit(ctx: StoreContext, input: { accountId?: string | nul
   
 }
 
-export async function listAudit(ctx: StoreContext, query: ListQuery = {}): Promise<Page<any>> {
+export async function listAudit(ctx: StoreContext, query: ListQuery = {}): Promise<Page<AuditRow>> {
     const limit = clampLimit(query.limit)
     const cursor = decodeCursor(query.cursor)
     const q = likeTerm(query.q)
@@ -32,7 +33,7 @@ export async function listAudit(ctx: StoreContext, query: ListQuery = {}): Promi
     }
     const clause = where.length ? `WHERE ${where.join(' AND ')}` : ''
     params.push(limit + 1)
-    const rows = await ctx.db.all<any>(
+    const rows = await ctx.db.all<AuditSql>(
       `SELECT * FROM payvora_audit_logs
        ${clause}
        ORDER BY created_at DESC, id DESC
@@ -71,8 +72,8 @@ export async function failWebhook(ctx: StoreContext, eventId: string, message: s
   
 }
 
-export async function getIdempotency(ctx: StoreContext, scope: string, key: string): Promise<any | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_idempotency WHERE scope=? AND key=?', [scope, key])
+export async function getIdempotency(ctx: StoreContext, scope: string, key: string): Promise<IdempotencyRecord | null> {
+    const row = await ctx.db.get<IdempotencySql>('SELECT * FROM payvora_idempotency WHERE scope=? AND key=?', [scope, key])
     if (!row) return null
     return { digest: row.request_digest, status: Number(row.status), response: JSON.parse(row.response_json) }
   

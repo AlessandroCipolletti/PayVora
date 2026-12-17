@@ -1,3 +1,4 @@
+import type { AddonSql, CurrencyPriceSql, OneTimeSql, OverageSql, PackageSql, PlanSql, PriceSql } from '../sql-rows.js'
 import { createId } from '../../ids.js'
 import { bit, mapPlan, mapPrice, mapPackage, mapOneTime, mapAddon } from '../mappers.js'
 import { quoteIdent } from '../sql.js'
@@ -5,7 +6,7 @@ import type { StoreContext } from '../context.js'
 import type { PlanRow, OveragePriceRow, PriceRow, PackageRow, OneTimeRow, AddonRow, CurrencyPriceRow } from '../rows.js'
 
 export async function upsertPlan(ctx: StoreContext, input: Omit<PlanRow, 'id' | 'stripeProductId' | 'stripeTopUpPriceId' | 'topUpSyncedAmountCents' | 'rolloverPolicy' | 'overageMode' | 'stripeMeterId' | 'stripeMeterEventName' | 'billingThresholdMinor' | 'visibility' | 'annualCreditReleaseMode' | 'creditsScaleWithSeats' | 'taxCode' | 'createdAt' | 'updatedAt'> & { id?: string; rolloverPolicy?: PlanRow['rolloverPolicy']; overageMode?: PlanRow['overageMode']; billingThresholdMinor?: number | null; visibility?: PlanRow['visibility']; annualCreditReleaseMode?: PlanRow['annualCreditReleaseMode']; creditsScaleWithSeats?: boolean; taxCode?: string | null }): Promise<PlanRow> {
-    const existing = await ctx.db.get<any>('SELECT * FROM payvora_plans WHERE slug = ?', [input.slug])
+    const existing = await ctx.db.get<PlanSql>('SELECT * FROM payvora_plans WHERE slug = ?', [input.slug])
     const ts = ctx.iso()
     if (!existing) {
       const id = input.id ?? createId('pln')
@@ -54,7 +55,7 @@ export async function upsertPlan(ctx: StoreContext, input: Omit<PlanRow, 'id' | 
 
 export async function upsertPriceRow(ctx: StoreContext, planId: string, currency: string, interval: string, promotional: number, list: number, intervalCount = 1, taxBehavior?: string | null): Promise<void> {
     const intervalCol = quoteIdent(ctx.db, 'interval')
-    const existing = await ctx.db.get<any>(`SELECT * FROM payvora_plan_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
+    const existing = await ctx.db.get<PriceSql>(`SELECT * FROM payvora_plan_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
     const ts = ctx.iso()
     if (!existing) {
       await ctx.db.run(
@@ -69,26 +70,27 @@ export async function upsertPriceRow(ctx: StoreContext, planId: string, currency
       )
     }
     if (taxBehavior !== undefined) {
-      const row = existing ?? await ctx.db.get<any>(`SELECT id FROM payvora_plan_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
+      const row = existing ?? await ctx.db.get<PriceSql>(`SELECT id FROM payvora_plan_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
+      if (!row) throw new Error('Payvora price row was not stored')
       await ctx.db.run('UPDATE payvora_plan_prices SET tax_behavior=?, updated_at=? WHERE id=?', [taxBehavior, ctx.iso(), row.id])
     }
   
 }
 
 export async function getPlanBySlug(ctx: StoreContext, slug: string): Promise<PlanRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_plans WHERE slug=?', [slug])
+    const row = await ctx.db.get<PlanSql>('SELECT * FROM payvora_plans WHERE slug=?', [slug])
     return row ? mapPlan(row) : null
   
 }
 
 export async function getPlan(ctx: StoreContext, id: string): Promise<PlanRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_plans WHERE id=?', [id])
+    const row = await ctx.db.get<PlanSql>('SELECT * FROM payvora_plans WHERE id=?', [id])
     return row ? mapPlan(row) : null
   
 }
 
 export async function listPlans(ctx: StoreContext): Promise<PlanRow[]> {
-    const rows = await ctx.db.all<any>('SELECT * FROM payvora_plans ORDER BY display_order ASC, name ASC')
+    const rows = await ctx.db.all<PlanSql>('SELECT * FROM payvora_plans ORDER BY display_order ASC, name ASC')
     return rows.map(mapPlan)
   
 }
@@ -116,13 +118,13 @@ export async function markPlanStripe(ctx: StoreContext, planId: string, patch: {
 }
 
 export async function findPlanPriceByStripePriceId(ctx: StoreContext, stripePriceId: string): Promise<PriceRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_plan_prices WHERE stripe_price_id=? LIMIT 1', [stripePriceId])
+    const row = await ctx.db.get<PriceSql>('SELECT * FROM payvora_plan_prices WHERE stripe_price_id=? LIMIT 1', [stripePriceId])
     return row ? mapPrice(row) : null
   
 }
 
 export async function listPrices(ctx: StoreContext, planId: string): Promise<PriceRow[]> {
-    const rows = await ctx.db.all<any>(`SELECT * FROM payvora_plan_prices WHERE plan_id=? ORDER BY ${quoteIdent(ctx.db, 'interval')}`, [planId])
+    const rows = await ctx.db.all<PriceSql>(`SELECT * FROM payvora_plan_prices WHERE plan_id=? ORDER BY ${quoteIdent(ctx.db, 'interval')}`, [planId])
     return rows.map(mapPrice)
   
 }
@@ -133,7 +135,7 @@ export async function markPriceSynced(ctx: StoreContext, priceId: string, stripe
 }
 
 export async function upsertPackage(ctx: StoreContext, input: Omit<PackageRow, 'id' | 'stripeProductId' | 'stripePriceId' | 'syncedAmountCents' | 'taxCode' | 'taxBehavior'> & { taxCode?: string | null; taxBehavior?: string | null }): Promise<PackageRow> {
-    const existing = await ctx.db.get<any>('SELECT * FROM payvora_credit_packages WHERE slug=?', [input.slug])
+    const existing = await ctx.db.get<PackageSql>('SELECT * FROM payvora_credit_packages WHERE slug=?', [input.slug])
     const ts = ctx.iso()
     if (!existing) {
       await ctx.db.run(
@@ -160,19 +162,19 @@ export async function upsertPackage(ctx: StoreContext, input: Omit<PackageRow, '
 }
 
 export async function getPackage(ctx: StoreContext, id: string): Promise<PackageRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_credit_packages WHERE id=?', [id])
+    const row = await ctx.db.get<PackageSql>('SELECT * FROM payvora_credit_packages WHERE id=?', [id])
     return row ? mapPackage(row) : null
   
 }
 
 export async function getPackageBySlug(ctx: StoreContext, slug: string): Promise<PackageRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_credit_packages WHERE slug=?', [slug])
+    const row = await ctx.db.get<PackageSql>('SELECT * FROM payvora_credit_packages WHERE slug=?', [slug])
     return row ? mapPackage(row) : null
   
 }
 
 export async function listPackages(ctx: StoreContext, activeOnly = false): Promise<PackageRow[]> {
-    const rows = await ctx.db.all<any>(activeOnly ? 'SELECT * FROM payvora_credit_packages WHERE is_active=1 ORDER BY display_order' : 'SELECT * FROM payvora_credit_packages ORDER BY display_order')
+    const rows = await ctx.db.all<PackageSql>(activeOnly ? 'SELECT * FROM payvora_credit_packages WHERE is_active=1 ORDER BY display_order' : 'SELECT * FROM payvora_credit_packages ORDER BY display_order')
     return rows.map(mapPackage)
   
 }
@@ -183,7 +185,7 @@ export async function markPackageStripe(ctx: StoreContext, id: string, stripePro
 }
 
 export async function upsertOneTime(ctx: StoreContext, input: Omit<OneTimeRow, 'id' | 'stripeProductId' | 'stripePriceId' | 'syncedAmountCents' | 'taxCode' | 'taxBehavior'> & { taxCode?: string | null; taxBehavior?: string | null }): Promise<OneTimeRow> {
-    const existing = await ctx.db.get<any>('SELECT * FROM payvora_one_time_prices WHERE slug=?', [input.slug])
+    const existing = await ctx.db.get<OneTimeSql>('SELECT * FROM payvora_one_time_prices WHERE slug=?', [input.slug])
     const ts = ctx.iso()
     if (!existing) {
       await ctx.db.run(
@@ -209,19 +211,19 @@ export async function upsertOneTime(ctx: StoreContext, input: Omit<OneTimeRow, '
 }
 
 export async function getOneTime(ctx: StoreContext, id: string): Promise<OneTimeRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_one_time_prices WHERE id=?', [id])
+    const row = await ctx.db.get<OneTimeSql>('SELECT * FROM payvora_one_time_prices WHERE id=?', [id])
     return row ? mapOneTime(row) : null
   
 }
 
 export async function getOneTimeBySlug(ctx: StoreContext, slug: string): Promise<OneTimeRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_one_time_prices WHERE slug=?', [slug])
+    const row = await ctx.db.get<OneTimeSql>('SELECT * FROM payvora_one_time_prices WHERE slug=?', [slug])
     return row ? mapOneTime(row) : null
   
 }
 
 export async function listOneTime(ctx: StoreContext, activeOnly = false): Promise<OneTimeRow[]> {
-    const rows = await ctx.db.all<any>(activeOnly ? 'SELECT * FROM payvora_one_time_prices WHERE is_active=1 AND stripe_price_id IS NOT NULL ORDER BY name' : 'SELECT * FROM payvora_one_time_prices ORDER BY name')
+    const rows = await ctx.db.all<OneTimeSql>(activeOnly ? 'SELECT * FROM payvora_one_time_prices WHERE is_active=1 AND stripe_price_id IS NOT NULL ORDER BY name' : 'SELECT * FROM payvora_one_time_prices ORDER BY name')
     return rows.map(mapOneTime)
   
 }
@@ -283,7 +285,7 @@ export async function markPlanMeter(ctx: StoreContext, planId: string, stripeMet
 
 export async function upsertPlanOveragePrice(ctx: StoreContext, planId: string, currency: string, interval: string, unitAmountMinor: number, taxBehavior?: string | null): Promise<OveragePriceRow> {
     const intervalCol = quoteIdent(ctx.db, 'interval')
-    const existing = await ctx.db.get<any>(`SELECT * FROM payvora_plan_overage_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
+    const existing = await ctx.db.get<OverageSql>(`SELECT * FROM payvora_plan_overage_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
     const ts = ctx.iso()
     if (!existing) {
       const id = createId('ovg')
@@ -295,7 +297,8 @@ export async function upsertPlanOveragePrice(ctx: StoreContext, planId: string, 
       await ctx.db.run(`UPDATE payvora_plan_overage_prices SET unit_amount_minor=?, active=1, updated_at=? WHERE id=?`, [unitAmountMinor, ts, existing.id])
     }
     if (taxBehavior !== undefined) {
-      const row = existing ?? await ctx.db.get<any>(`SELECT id FROM payvora_plan_overage_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
+      const row = existing ?? await ctx.db.get<OverageSql>(`SELECT id FROM payvora_plan_overage_prices WHERE plan_id=? AND currency=? AND ${intervalCol}=?`, [planId, currency, interval])
+      if (!row) throw new Error('Payvora overage price row was not stored')
       await ctx.db.run('UPDATE payvora_plan_overage_prices SET tax_behavior=? WHERE id=?', [taxBehavior, row.id])
     }
     return (await ctx.listPlanOveragePrices(planId)).find((price) => price.currency === currency && price.interval === interval)!
@@ -303,7 +306,7 @@ export async function upsertPlanOveragePrice(ctx: StoreContext, planId: string, 
 }
 
 export async function listPlanOveragePrices(ctx: StoreContext, planId: string): Promise<OveragePriceRow[]> {
-    const rows = await ctx.db.all<any>('SELECT * FROM payvora_plan_overage_prices WHERE plan_id=? ORDER BY currency', [planId])
+    const rows = await ctx.db.all<OverageSql>('SELECT * FROM payvora_plan_overage_prices WHERE plan_id=? ORDER BY currency', [planId])
     return rows.map((row) => ({
       id: row.id,
       planId: row.plan_id,
@@ -339,7 +342,7 @@ export async function setOneTimeActive(ctx: StoreContext, id: string, active: bo
 }
 
 async function upsertCurrencyPrice(ctx: StoreContext, table: string, parentColumn: string, prefix: string, parentId: string, currency: string, amountCents: number, creditsGranted: number, taxBehavior?: string | null): Promise<CurrencyPriceRow> {
-    const existing = await ctx.db.get<any>(`SELECT * FROM ${table} WHERE ${parentColumn}=? AND currency=?`, [parentId, currency])
+    const existing = await ctx.db.get<CurrencyPriceSql>(`SELECT * FROM ${table} WHERE ${parentColumn}=? AND currency=?`, [parentId, currency])
     const ts = ctx.iso()
     const creditColumn = table === 'payvora_plan_topup_prices' ? 'credits' : table === 'payvora_one_time_amounts' ? 'credits_granted' : null
     if (!existing) {
@@ -361,7 +364,8 @@ async function upsertCurrencyPrice(ctx: StoreContext, table: string, parentColum
       await ctx.db.run(`UPDATE ${table} SET amount_cents=?, active=1, updated_at=? WHERE id=?`, [amountCents, ts, existing.id])
     }
     if (taxBehavior !== undefined) {
-      const row = existing ?? await ctx.db.get<any>(`SELECT id FROM ${table} WHERE ${parentColumn}=? AND currency=?`, [parentId, currency])
+      const row = existing ?? await ctx.db.get<CurrencyPriceSql>(`SELECT id FROM ${table} WHERE ${parentColumn}=? AND currency=?`, [parentId, currency])
+      if (!row) throw new Error('Payvora currency price row was not stored')
       await ctx.db.run(`UPDATE ${table} SET tax_behavior=? WHERE id=?`, [taxBehavior, row.id])
     }
     const rows = await listCurrencyPrices(ctx, table, parentColumn, parentId)
@@ -372,7 +376,7 @@ async function upsertCurrencyPrice(ctx: StoreContext, table: string, parentColum
 async function listCurrencyPrices(ctx: StoreContext, table: string, parentColumn: string, parentId: string): Promise<CurrencyPriceRow[]> {
     const creditColumn = table === 'payvora_plan_topup_prices' ? 'credits' : table === 'payvora_one_time_amounts' ? 'credits_granted' : null
     const creditSelect = creditColumn ? `${creditColumn} AS credits_granted` : '0 AS credits_granted'
-    const rows = await ctx.db.all<any>(`SELECT id, ${parentColumn} AS parent_id, currency, amount_cents, ${creditSelect}, stripe_price_id, synced_amount_cents, tax_behavior, active FROM ${table} WHERE ${parentColumn}=? ORDER BY currency`, [parentId])
+    const rows = await ctx.db.all<CurrencyPriceSql>(`SELECT id, ${parentColumn} AS parent_id, currency, amount_cents, ${creditSelect}, stripe_price_id, synced_amount_cents, tax_behavior, active FROM ${table} WHERE ${parentColumn}=? ORDER BY currency`, [parentId])
     return rows.map((row) => ({
       id: row.id,
       parentId: row.parent_id,
@@ -422,25 +426,25 @@ export async function upsertAddon(ctx: StoreContext, input: { id?: string; slug:
 }
 
 export async function getAddon(ctx: StoreContext, id: string): Promise<AddonRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_addons WHERE id=?', [id])
+    const row = await ctx.db.get<AddonSql>('SELECT * FROM payvora_addons WHERE id=?', [id])
     return row ? mapAddon(row) : null
   
 }
 
 export async function getAddonBySlug(ctx: StoreContext, slug: string): Promise<AddonRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_addons WHERE slug=?', [slug])
+    const row = await ctx.db.get<AddonSql>('SELECT * FROM payvora_addons WHERE slug=?', [slug])
     return row ? mapAddon(row) : null
   
 }
 
 export async function findAddonByStripePriceId(ctx: StoreContext, priceId: string): Promise<AddonRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_addons WHERE stripe_price_id=?', [priceId])
+    const row = await ctx.db.get<AddonSql>('SELECT * FROM payvora_addons WHERE stripe_price_id=?', [priceId])
     return row ? mapAddon(row) : null
   
 }
 
 export async function listAddons(ctx: StoreContext, activeOnly = false): Promise<AddonRow[]> {
-    const rows = await ctx.db.all<any>(activeOnly ? 'SELECT * FROM payvora_addons WHERE is_active=1 ORDER BY name, id' : 'SELECT * FROM payvora_addons ORDER BY name, id')
+    const rows = await ctx.db.all<AddonSql>(activeOnly ? 'SELECT * FROM payvora_addons WHERE is_active=1 ORDER BY name, id' : 'SELECT * FROM payvora_addons ORDER BY name, id')
     return rows.map(mapAddon)
   
 }

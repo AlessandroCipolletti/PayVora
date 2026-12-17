@@ -74,6 +74,11 @@ export function createDomainBus(host: ModuleHost) {
       let retried = 0
       let dead = 0
       for (const row of claimed) {
+        if (!isDomainEvent(row.event)) {
+          await store.failOutbox(row.id, 'Invalid outbox payload', now, row.leaseOwner)
+          dead += 1
+          continue
+        }
         const outcome = await deliver(row.event, row.leaseOwner)
         if (outcome === 'published') published += 1
         if (outcome === 'retry') retried += 1
@@ -89,11 +94,17 @@ export function createDomainBus(host: ModuleHost) {
       const reset = await store.resetOutbox(outboxId)
       if (!reset) throw new PayvoraError('INVALID_INPUT', { outboxId }, 'Outbox event was not found')
       const claimed = await store.claimOutboxById(outboxId, 30_000, host.config.now())
-      if (!claimed) throw new PayvoraError('INVALID_INPUT', { outboxId }, 'Outbox event is not pending')
+      if (!claimed || !isDomainEvent(claimed.event)) throw new PayvoraError('INVALID_INPUT', { outboxId }, 'Outbox event is not pending')
       const outcome = await deliver(claimed.event, claimed.leaseOwner)
       return { id: outboxId, outcome }
     },
   }
+}
+
+function isDomainEvent(value: unknown): value is PayvoraDomainEvent {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Record<string, unknown>
+  return typeof row.id === 'string' && typeof row.type === 'string' && typeof row.occurredAt === 'string' && typeof row.correlationId === 'string' && 'data' in row && (row.accountId === null || typeof row.accountId === 'string')
 }
 
 function materialize(input: PayvoraDomainEventInput, now: Date): PayvoraDomainEvent {

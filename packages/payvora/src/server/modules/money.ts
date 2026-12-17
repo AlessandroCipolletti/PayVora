@@ -84,7 +84,7 @@ export async function applyDispute(host: ModuleHost, event: { id: string; type: 
     return
   }
   const order = attempt ? await store.getOrder(attempt.orderId) : null
-  const quote = order ? await store.getQuote(order.quoteId) : null
+  const quote = order?.quoteId ? await store.getQuote(order.quoteId) : null
   const accountId = quote?.accountId ?? purchase?.accountId ?? log?.accountId ?? null
   const domain = event.type.endsWith('.created') ? 'dispute.created' : event.type.endsWith('.closed') ? 'dispute.closed' : 'dispute.updated'
   await host.withEvents(() => store.transaction(async () => {

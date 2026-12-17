@@ -1,3 +1,4 @@
+import type { TrialSql } from '../sql-rows.js'
 import { createId } from '../../ids.js'
 import { mapTrial } from '../mappers.js'
 import type { StoreContext } from '../context.js'
@@ -54,31 +55,31 @@ export async function updateTrial(ctx: StoreContext, id: string, patch: Partial<
 }
 
 export async function getTrial(ctx: StoreContext, id: string): Promise<TrialRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_trials WHERE id=?', [id])
+    const row = await ctx.db.get<TrialSql>('SELECT * FROM payvora_trials WHERE id=?', [id])
     return row ? mapTrial(row) : null
   
 }
 
 export async function getTrialBySetupIntent(ctx: StoreContext, setupIntentId: string): Promise<TrialRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_trials WHERE setup_intent_id=? ORDER BY created_at DESC LIMIT 1', [setupIntentId])
+    const row = await ctx.db.get<TrialSql>('SELECT * FROM payvora_trials WHERE setup_intent_id=? ORDER BY created_at DESC LIMIT 1', [setupIntentId])
     return row ? mapTrial(row) : null
   
 }
 
 export async function findOpenTrial(ctx: StoreContext, accountId: string): Promise<TrialRow | null> {
-    const row = await ctx.db.get<any>("SELECT * FROM payvora_trials WHERE account_id=? AND status IN ('pending_card', 'active', 'converting') ORDER BY created_at DESC LIMIT 1", [accountId])
+    const row = await ctx.db.get<TrialSql>("SELECT * FROM payvora_trials WHERE account_id=? AND status IN ('pending_card', 'active', 'converting') ORDER BY created_at DESC LIMIT 1", [accountId])
     return row ? mapTrial(row) : null
   
 }
 
 export async function listTrialsForAccount(ctx: StoreContext, accountId: string): Promise<TrialRow[]> {
-    const rows = await ctx.db.all<any>('SELECT * FROM payvora_trials WHERE account_id=? ORDER BY created_at DESC, id DESC', [accountId])
+    const rows = await ctx.db.all<TrialSql>('SELECT * FROM payvora_trials WHERE account_id=? ORDER BY created_at DESC, id DESC', [accountId])
     return rows.map(mapTrial)
   
 }
 
 export async function listTrialsNeedingReminder(ctx: StoreContext, reminderBeforeIso: string, nowIsoValue: string): Promise<TrialRow[]> {
-    const rows = await ctx.db.all<any>(
+    const rows = await ctx.db.all<TrialSql>(
       "SELECT * FROM payvora_trials WHERE status='active' AND reminder_sent_at IS NULL AND ends_at IS NOT NULL AND ends_at <= ? AND ends_at > ? ORDER BY ends_at, id",
       [reminderBeforeIso, nowIsoValue],
     )
@@ -87,7 +88,7 @@ export async function listTrialsNeedingReminder(ctx: StoreContext, reminderBefor
 }
 
 export async function listTrialsDueForCharge(ctx: StoreContext, nowIsoValue: string): Promise<TrialRow[]> {
-    const rows = await ctx.db.all<any>(
+    const rows = await ctx.db.all<TrialSql>(
       `SELECT * FROM payvora_trials WHERE (
         (status='active' AND ends_at IS NOT NULL AND ends_at <= ?)
         OR (status='converting' AND next_charge_at IS NOT NULL AND next_charge_at <= ?)

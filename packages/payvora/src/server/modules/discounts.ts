@@ -30,6 +30,7 @@ export function createDiscounts(host: ModuleHost) {
         restrictedPlanIds: input.restrictedPlanIds ?? [],
         appliesToOneTime: input.appliesToOneTime === true,
       })
+      if (!saved) throw new PayvoraError('DISCOUNT_NOT_FOUND')
       if (previous?.stripePromotionCodeId && discountChanged(previous, saved) && host.stripe) {
         await host.stripe.deactivatePromotionCode(previous.stripePromotionCodeId)
         await store.clearDiscountStripe(saved.id)

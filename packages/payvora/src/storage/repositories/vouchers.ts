@@ -1,3 +1,4 @@
+import type { VoucherBatchSql, VoucherRedemptionSql, VoucherSql } from '../sql-rows.js'
 import { createId } from '../../ids.js'
 import { mapVoucherBatch, mapVoucher, mapVoucherRedemption } from '../mappers.js'
 import type { StoreContext } from '../context.js'
@@ -15,7 +16,7 @@ export async function insertVoucherBatch(ctx: StoreContext, input: { name: strin
 }
 
 export async function getVoucherBatch(ctx: StoreContext, id: string): Promise<VoucherBatchRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_voucher_batches WHERE id=?', [id])
+    const row = await ctx.db.get<VoucherBatchSql>('SELECT * FROM payvora_voucher_batches WHERE id=?', [id])
     return row ? mapVoucherBatch(row) : null
   
 }
@@ -51,19 +52,19 @@ export async function insertVoucher(ctx: StoreContext, input: { batchId: string;
 }
 
 export async function getVoucher(ctx: StoreContext, id: string): Promise<VoucherRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_vouchers WHERE id=?', [id])
+    const row = await ctx.db.get<VoucherSql>('SELECT * FROM payvora_vouchers WHERE id=?', [id])
     return row ? mapVoucher(row) : null
   
 }
 
 export async function getVoucherByCode(ctx: StoreContext, code: string): Promise<VoucherRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_vouchers WHERE code=?', [code])
+    const row = await ctx.db.get<VoucherSql>('SELECT * FROM payvora_vouchers WHERE code=?', [code])
     return row ? mapVoucher(row) : null
   
 }
 
 export async function listVouchers(ctx: StoreContext, batchId: string): Promise<VoucherRow[]> {
-    const rows = await ctx.db.all<any>('SELECT * FROM payvora_vouchers WHERE batch_id=? ORDER BY created_at, id', [batchId])
+    const rows = await ctx.db.all<VoucherSql>('SELECT * FROM payvora_vouchers WHERE batch_id=? ORDER BY created_at, id', [batchId])
     return rows.map(mapVoucher)
   
 }
@@ -102,31 +103,31 @@ export async function insertVoucherRedemption(ctx: StoreContext, input: { id: st
 }
 
 export async function getVoucherRedemption(ctx: StoreContext, id: string): Promise<VoucherRedemptionRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_voucher_redemptions WHERE id=?', [id])
+    const row = await ctx.db.get<VoucherRedemptionSql>('SELECT * FROM payvora_voucher_redemptions WHERE id=?', [id])
     return row ? mapVoucherRedemption(row) : null
   
 }
 
 export async function getVoucherRedemptionForAccount(ctx: StoreContext, batchId: string, accountId: string): Promise<VoucherRedemptionRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_voucher_redemptions WHERE batch_id=? AND account_id=?', [batchId, accountId])
+    const row = await ctx.db.get<VoucherRedemptionSql>('SELECT * FROM payvora_voucher_redemptions WHERE batch_id=? AND account_id=?', [batchId, accountId])
     return row ? mapVoucherRedemption(row) : null
   
 }
 
 export async function listVoucherRedemptions(ctx: StoreContext, batchId: string): Promise<VoucherRedemptionRow[]> {
-    const rows = await ctx.db.all<any>('SELECT * FROM payvora_voucher_redemptions WHERE batch_id=? ORDER BY created_at, id', [batchId])
+    const rows = await ctx.db.all<VoucherRedemptionSql>('SELECT * FROM payvora_voucher_redemptions WHERE batch_id=? ORDER BY created_at, id', [batchId])
     return rows.map(mapVoucherRedemption)
   
 }
 
 export async function listVoucherRedemptionsForCode(ctx: StoreContext, voucherId: string): Promise<VoucherRedemptionRow[]> {
-    const rows = await ctx.db.all<any>('SELECT * FROM payvora_voucher_redemptions WHERE voucher_id=? ORDER BY created_at, id', [voucherId])
+    const rows = await ctx.db.all<VoucherRedemptionSql>('SELECT * FROM payvora_voucher_redemptions WHERE voucher_id=? ORDER BY created_at, id', [voucherId])
     return rows.map(mapVoucherRedemption)
   
 }
 
 export async function listDueVoucherRedemptions(ctx: StoreContext, nowIsoValue: string): Promise<VoucherRedemptionRow[]> {
-    const rows = await ctx.db.all<any>(
+    const rows = await ctx.db.all<VoucherRedemptionSql>(
       `SELECT r.* FROM payvora_voucher_redemptions r
        JOIN payvora_voucher_batches b ON b.id = r.batch_id
        WHERE r.ended_at IS NULL AND r.revoked_at IS NULL AND b.revoked_at IS NULL

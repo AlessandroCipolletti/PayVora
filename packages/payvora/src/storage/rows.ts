@@ -385,3 +385,355 @@ export interface LedgerRow {
   metadata: Record<string, unknown> | null
   createdAt: string
 }
+
+export type TaxStatus = 'taxed' | 'untaxed' | 'not_applicable' | 'unknown'
+
+export interface PaymentRow {
+  id: string
+  accountId: string | null
+  orderId: string | null
+  type: string
+  amountCents: number
+  currency: string
+  providerObjectId: string | null
+  planId: string | null
+  packageId: string | null
+  oneTimePriceId: string | null
+  channel: string | null
+  metadata: Record<string, unknown> | null
+  refundedAmountCents: number
+  disputedAmountCents: number
+  disputeStatus: string | null
+  reportingCurrency: string | null
+  reportingAmountCents: number | null
+  reportingRefundedCents: number | null
+  reportingDisputedCents: number | null
+  subtotalMinor: number | null
+  discountMinor: number | null
+  taxMinor: number | null
+  totalMinor: number | null
+  taxBehavior: string | null
+  taxStatus: TaxStatus
+  taxEstimated: boolean
+  reportingTotalCents: number | null
+  reportingTaxCents: number | null
+  createdAt: string
+}
+
+export interface AuditRow {
+  id: string
+  accountId: string | null
+  actorType: string
+  action: string
+  payload: unknown
+  createdAt: string
+}
+
+export interface DiscountRow {
+  id: string
+  code: string
+  kind: string
+  usageMode: string
+  percentOff: number | null
+  amountOffCents: number | null
+  currency: string | null
+  stripeCouponId: string | null
+  stripePromotionCodeId: string | null
+  isActive: boolean
+  expiresAt: string | null
+  maxRedemptions: number | null
+  appliesToSubscription: boolean
+  appliesToCreditPackage: boolean
+  restrictedPlanId: string | null
+  duration: string
+  durationInMonths: number | null
+  restrictedPlanIds: string[]
+  policy: string
+  appliesToOneTime: boolean
+}
+
+export interface DiscountRedemptionRow {
+  id: string
+  discountCodeId: string
+  accountId: string
+  userId: string | null
+  context: string
+  stripeCheckoutSessionId: string | null
+  subtotalCents: number
+  discountAmountCents: number
+  amountPaidCents: number
+  currency: string
+  createdAt: string
+}
+
+export interface PurchaseRow {
+  id: string
+  kind: string
+  orderId: string | null
+  accountId: string | null
+  targetId: string
+  billingInterval: string | null
+  amountMinor: number
+  currency: string
+  state: string
+  channel: string | null
+  paymentIntentId: string | null
+  checkoutSessionId: string | null
+  checkoutUrl: string | null
+  idempotencyKey: string | null
+  promotionCode: string | null
+  metadata: unknown
+  refundedMinor: number
+  disputeStatus: string | null
+  subtotalMinor: number | null
+  discountMinor: number | null
+  taxMinor: number | null
+  totalMinor: number | null
+  taxBehavior: string | null
+  taxStatus: TaxStatus
+  reportingTotalMinor: number | null
+  reportingTaxMinor: number | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface OrderCreateResult {
+  orderId: string
+  paymentStatus: string
+  fulfillmentStatus: string
+  totalMinor: number
+  currency: string
+  accessTokenReturned: boolean
+  accessToken?: string
+}
+
+export interface PublicOrder {
+  orderId: string
+  paymentStatus: string
+  fulfillmentStatus: string
+  orderStatus: string
+  totalMinor: number
+  subtotalMinor: number | null
+  discountMinor: number | null
+  taxMinor: number | null
+  taxBehavior: string | null
+  taxStatus: string
+  currency: string
+  result: unknown
+}
+
+export interface OrderRow {
+  id: string
+  quoteId: string | null
+  accessTokenHash: string
+  idempotencyKey: string | null
+  paymentStatus: string
+  fulfillmentStatus: string
+  orderStatus: string
+  totalMinor: number
+  currency: string
+  result: unknown
+  refundedMinor: number
+  disputeStatus: string | null
+  subtotalMinor: number | null
+  discountMinor: number | null
+  taxMinor: number | null
+  taxBehavior: string | null
+  taxStatus: TaxStatus
+  reportingTotalMinor: number | null
+  reportingTaxMinor: number | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AttemptRow {
+  id: string
+  orderId: string
+  channel: string
+  state: string
+  amount: number
+  currency: string
+  paymentIntentId: string | null
+  checkoutSessionId: string | null
+  checkoutUrl: string | null
+  idempotencyKey: string | null
+  updatedAt: string
+  createdAt: string
+}
+
+export interface ServiceRow {
+  id: string
+  version: string
+  description: string
+  inputSchema: Record<string, unknown>
+  pricing: { taxBehavior?: string | null; taxCode?: string | null }
+  fulfillmentMode: string
+  active: boolean
+}
+
+export interface OutboxRow {
+  id: string
+  aggregateId: string
+  kind: string
+  payload: unknown
+  createdAt: string
+  accountId: string | null
+  status: string
+  attempts: number
+  maxAttempts: number
+  nextAttemptAt: string | null
+  lastError: string | null
+  correlationId: string | null
+  publishedAt: string | null
+}
+
+export interface ClaimedOutboxRow extends OutboxRow {
+  leaseOwner: string
+  event: unknown
+}
+
+export interface QuoteRow {
+  id: string
+  serviceId: string | null
+  serviceVersion: string
+  input: Record<string, unknown>
+  inputDigest: string
+  subtotal: number
+  tax: number
+  total: number
+  currency: string
+  expiresAt: string
+  consumedByOrderId: string | null
+  oneTimePriceId: string | null
+  accountId: string | null
+  quoteKind: string
+}
+
+export interface ChallengeRow {
+  id: string
+  orderId: string
+  attemptId: string
+  purchaseId: string | null
+  bindingDigest: string
+  amount: number
+  currency: string
+  expiresAt: string
+  state: string
+  receipt: unknown
+}
+
+export interface JobRow {
+  id: string
+  orderId: string
+  status: string
+  attempts: number
+  attemptToken: number
+}
+
+export interface IdempotencyRecord {
+  digest: string
+  status: number
+  response: unknown
+}
+
+export interface UpgradeAttemptRow {
+  id: string
+  account_id: string
+  from_plan_id: string | null
+  to_plan_id: string
+  to_interval: string
+  stripe_invoice_id: string | null
+  failure_code: string
+  created_at: string
+  resolved_at: string | null
+}
+
+export interface StaleAttemptRow {
+  id: string
+  order_id: string
+  channel: string
+  state: string
+  updated_at: string
+  checkout_session_id: string | null
+}
+
+export interface DiscountWrite {
+  code: string
+  kind: string
+  usageMode: string
+  percentOff?: number | null
+  amountOffCents?: number | null
+  currency?: string | null
+  isActive?: boolean
+  expiresAt?: string | null
+  maxRedemptions?: number | null
+  appliesToSubscription?: boolean
+  appliesToCreditPackage?: boolean
+  restrictedPlanId?: string | null
+  duration?: string | null
+  durationInMonths?: number | null
+  restrictedPlanIds?: string[] | null
+  policy?: string | null
+  appliesToOneTime?: boolean
+}
+
+export interface RedemptionWrite {
+  discountCodeId: string
+  accountId: string
+  userId?: string | null
+  context: string
+  sessionId: string
+  subtotalCents: number
+  discountAmountCents: number
+  amountPaidCents: number
+  currency: string
+}
+
+export interface QuoteWrite {
+  id: string
+  serviceId: string | null
+  serviceVersion: string
+  input: unknown
+  inputDigest: string
+  subtotal: number
+  tax: number
+  total: number
+  currency: string
+  expiresAt: string
+  oneTimePriceId?: string | null
+  accountId?: string | null
+  quoteKind?: string | null
+}
+
+export interface OrderWrite {
+  id: string
+  quoteId: string | null
+  accessTokenHash: string
+  idempotencyKey?: string | null
+  total: number
+  currency: string
+}
+
+export interface AttemptWrite {
+  id: string
+  orderId: string
+  channel: string
+  state: string
+  amount: number
+  currency: string
+  paymentIntentId?: string | null
+  checkoutSessionId?: string | null
+  idempotencyKey?: string | null
+}
+
+export interface ChallengeWrite {
+  id: string
+  orderId: string
+  attemptId: string
+  purchaseId?: string | null
+  bindingDigest: string
+  amount: number
+  currency: string
+  expiresAt: string
+  state: string
+}

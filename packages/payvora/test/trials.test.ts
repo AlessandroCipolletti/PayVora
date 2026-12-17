@@ -228,7 +228,9 @@ test('trial HTTP routes and the real stripe trial requests', async () => {
 test('failed charge resets trialing account, replacePaymentMethod checks customer ownership, and auto-charge applies discount code', async () => {
   const ctx = await planContext('ws_edge')
   const promo = await ctx.payvora.discounts.upsert({ code: 'TRIAL20', kind: 'percent', percentOff: 20, duration: 'once' })
+  if (!promo) throw new Error('missing discount')
   const syncedPromo = await ctx.payvora.discounts.sync(promo.id)
+  if (!syncedPromo) throw new Error('missing discount')
 
   const opened = await ctx.payvora.trials.createSetupIntent({ accountId: 'ws_edge', targetPlanId: ctx.plan.id, targetInterval: 'month' })
   ctx.stripe.confirmSetupIntent(opened.setupIntentId, { fingerprint: 'fp_edge', funding: 'credit' })

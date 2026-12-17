@@ -1,10 +1,11 @@
+import type { DripSql, LedgerSql, LotSql, ReservationSql } from '../sql-rows.js'
 import { createId } from '../../ids.js'
 import { page, mapLot, mapReservation, clampLimit, decodeCursor, mapCreditDrip } from '../mappers.js'
 import type { StoreContext } from '../context.js'
 import type { CreditBucket, CreditLotRow, CreditDripRow, CreditReservationAllocation, CreditReservationStatus, CreditReservationRow, Page, LedgerRow } from '../rows.js'
 
 export async function listCreditLots(ctx: StoreContext, accountId: string): Promise<CreditLotRow[]> {
-    const rows = await ctx.db.all<any>('SELECT * FROM payvora_credit_lots WHERE account_id=? ORDER BY created_at, id', [accountId])
+    const rows = await ctx.db.all<LotSql>('SELECT * FROM payvora_credit_lots WHERE account_id=? ORDER BY created_at, id', [accountId])
     return rows.map(mapLot)
   
 }
@@ -64,7 +65,7 @@ export async function insertCreditMilestone(ctx: StoreContext, accountId: string
 }
 
 export async function listDueCreditLots(ctx: StoreContext, nowIsoValue: string): Promise<CreditLotRow[]> {
-    const rows = await ctx.db.all<any>(
+    const rows = await ctx.db.all<LotSql>(
       'SELECT * FROM payvora_credit_lots WHERE remaining_amount > 0 AND frozen = 0 AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, id',
       [nowIsoValue],
     )
@@ -102,7 +103,7 @@ export async function listLedger(ctx: StoreContext, query: { accountId: string; 
       params.push(cursor.createdAt, cursor.createdAt, cursor.id)
     }
     params.push(limit + 1)
-    const rows = await ctx.db.all<any>(
+    const rows = await ctx.db.all<LedgerSql>(
       `SELECT * FROM payvora_credit_ledger
        WHERE ${where.join(' AND ')}
        ORDER BY created_at DESC, id DESC
@@ -124,7 +125,7 @@ export async function listLedger(ctx: StoreContext, query: { accountId: string; 
 }
 
 export async function getLedger(ctx: StoreContext, idempotencyKey: string): Promise<LedgerRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_credit_ledger WHERE idempotency_key=?', [idempotencyKey])
+    const row = await ctx.db.get<LedgerSql>('SELECT * FROM payvora_credit_ledger WHERE idempotency_key=?', [idempotencyKey])
     if (!row) return null
     return {
       id: row.id,
@@ -168,19 +169,19 @@ export async function insertCreditReservation(ctx: StoreContext, input: { accoun
 }
 
 export async function getCreditReservation(ctx: StoreContext, id: string): Promise<CreditReservationRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_credit_reservations WHERE id=?', [id])
+    const row = await ctx.db.get<ReservationSql>('SELECT * FROM payvora_credit_reservations WHERE id=?', [id])
     return row ? mapReservation(row) : null
   
 }
 
 export async function getCreditReservationByKey(ctx: StoreContext, idempotencyKey: string): Promise<CreditReservationRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_credit_reservations WHERE idempotency_key=?', [idempotencyKey])
+    const row = await ctx.db.get<ReservationSql>('SELECT * FROM payvora_credit_reservations WHERE idempotency_key=?', [idempotencyKey])
     return row ? mapReservation(row) : null
   
 }
 
 export async function listDueCreditReservations(ctx: StoreContext, nowIsoValue: string): Promise<CreditReservationRow[]> {
-    const rows = await ctx.db.all<any>(
+    const rows = await ctx.db.all<ReservationSql>(
       `SELECT * FROM payvora_credit_reservations WHERE status='held' AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, id`,
       [nowIsoValue],
     )
@@ -240,19 +241,19 @@ export async function insertCreditDrip(ctx: StoreContext, input: Omit<CreditDrip
 }
 
 export async function getCreditDrip(ctx: StoreContext, id: string): Promise<CreditDripRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_credit_drips WHERE id=?', [id])
+    const row = await ctx.db.get<DripSql>('SELECT * FROM payvora_credit_drips WHERE id=?', [id])
     return row ? mapCreditDrip(row) : null
   
 }
 
 export async function getActiveCreditDrip(ctx: StoreContext, accountId: string): Promise<CreditDripRow | null> {
-    const row = await ctx.db.get<any>("SELECT * FROM payvora_credit_drips WHERE account_id=? AND status='active' ORDER BY created_at DESC LIMIT 1", [accountId])
+    const row = await ctx.db.get<DripSql>("SELECT * FROM payvora_credit_drips WHERE account_id=? AND status='active' ORDER BY created_at DESC LIMIT 1", [accountId])
     return row ? mapCreditDrip(row) : null
   
 }
 
 export async function listDueCreditDrips(ctx: StoreContext, nowIsoValue: string): Promise<CreditDripRow[]> {
-    const rows = await ctx.db.all<any>(
+    const rows = await ctx.db.all<DripSql>(
       `SELECT * FROM payvora_credit_drips WHERE status='active' AND drips_issued < total_drips AND next_drip_at <= ? ORDER BY next_drip_at, id`,
       [nowIsoValue],
     )

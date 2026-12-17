@@ -1,3 +1,4 @@
+import type { CatalogEntrySql, CatalogSql } from '../sql-rows.js'
 import { createId } from '../../ids.js'
 import { mapCatalog, mapCatalogEntry } from '../mappers.js'
 import type { StoreContext } from '../context.js'
@@ -22,7 +23,7 @@ export async function insertCatalog(ctx: StoreContext, input: { name: string; pa
 }
 
 export async function getCatalog(ctx: StoreContext, id: string): Promise<CatalogRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_catalogs WHERE id=?', [id])
+    const row = await ctx.db.get<CatalogSql>('SELECT * FROM payvora_catalogs WHERE id=?', [id])
     return row ? mapCatalog(row) : null
   
 }
@@ -54,13 +55,13 @@ export async function archiveOtherDefaults(ctx: StoreContext, exceptId: string):
 }
 
 export async function publishedDefault(ctx: StoreContext): Promise<CatalogRow | null> {
-    const row = await ctx.db.get<any>(`SELECT * FROM payvora_catalogs WHERE status='published' AND is_overlay=0 ORDER BY version DESC LIMIT 1`)
+    const row = await ctx.db.get<CatalogSql>(`SELECT * FROM payvora_catalogs WHERE status='published' AND is_overlay=0 ORDER BY version DESC LIMIT 1`)
     return row ? mapCatalog(row) : null
   
 }
 
 export async function activeOverlay(ctx: StoreContext, nowIsoValue: string): Promise<CatalogRow | null> {
-    const row = await ctx.db.get<any>(
+    const row = await ctx.db.get<CatalogSql>(
       `SELECT * FROM payvora_catalogs WHERE status='published' AND is_overlay=1 AND overlay_starts_at IS NOT NULL AND overlay_ends_at IS NOT NULL AND overlay_starts_at<=? AND overlay_ends_at>=? ORDER BY version DESC LIMIT 1`,
       [nowIsoValue, nowIsoValue],
     )
@@ -89,13 +90,13 @@ export async function updateCatalogEntry(ctx: StoreContext, id: string, input: O
 }
 
 export async function getCatalogEntry(ctx: StoreContext, id: string): Promise<CatalogEntryRow | null> {
-    const row = await ctx.db.get<any>('SELECT * FROM payvora_catalog_entries WHERE id=?', [id])
+    const row = await ctx.db.get<CatalogEntrySql>('SELECT * FROM payvora_catalog_entries WHERE id=?', [id])
     return row ? mapCatalogEntry(row) : null
   
 }
 
 export async function listCatalogEntries(ctx: StoreContext, catalogId: string): Promise<CatalogEntryRow[]> {
-    const rows = await ctx.db.all<any>('SELECT * FROM payvora_catalog_entries WHERE catalog_id=? ORDER BY display_order ASC, plan_id ASC', [catalogId])
+    const rows = await ctx.db.all<CatalogEntrySql>('SELECT * FROM payvora_catalog_entries WHERE catalog_id=? ORDER BY display_order ASC, plan_id ASC', [catalogId])
     return rows.map(mapCatalogEntry)
   
 }

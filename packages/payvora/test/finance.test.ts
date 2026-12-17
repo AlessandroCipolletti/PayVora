@@ -33,6 +33,7 @@ test('refunds invoices and checkout payments, and an external refund claws unspe
   await payvora.webhooks.handleEvent(stripe.emitRenewal(subId))
   const before = (await payvora.accounts.get(accountId))?.creditsBalance
   const renewal = (await payvora.admin.listPayments(accountId)).items.find((item: { type: string }) => item.type === 'renewal')
+  if (!renewal?.providerObjectId) throw new Error('missing renewal')
   const partial = await payvora.admin.refund({ stripeInvoiceId: renewal.providerObjectId, amountMinor: 100, creditClawback: 'unspent_full' })
   assert.equal(partial.amount, 100)
   assert.equal((await payvora.accounts.get(accountId))?.creditsBalance, before)
@@ -42,7 +43,7 @@ test('refunds invoices and checkout payments, and an external refund claws unspe
     type: 'charge.refunded',
     data: { object: { id: 'ch_partial', payment_intent: invoice.paymentIntentId, invoice: invoice.id, amount: renewal.amountCents, amount_refunded: 100, refunded: false, currency: 'usd' } },
   })
-  assert.equal((await payvora.store.getPayment(renewal.id)).refundedAmountCents, 100)
+  assert.equal((await payvora.store.getPayment(renewal.id))?.refundedAmountCents, 100)
   await payvora.admin.refund({ paymentLogId: renewal.id, creditClawback: 'unspent_full' })
   assert.equal((await payvora.accounts.get(accountId))?.creditsBalance, 1000)
 
@@ -50,7 +51,8 @@ test('refunds invoices and checkout payments, and an external refund claws unspe
   await payvora.catalog.syncCreditPackage(pack.id)
   const session = await payvora.checkout.createCreditPackage({ accountId, packageId: pack.id, ...urls })
   await payvora.webhooks.handleEvent(stripe.completeCheckout(session.id))
-  const checkoutLog = (await payvora.admin.listPayments(accountId)).items.find((item: { type: string; channel: string }) => item.type === 'credit_package' && item.channel === 'checkout')
+  const checkoutLog = (await payvora.admin.listPayments(accountId)).items.find((item) => item.type === 'credit_package' && item.channel === 'checkout')
+  if (!checkoutLog?.providerObjectId) throw new Error('missing checkout payment')
   await payvora.admin.refund({ paymentIntentId: checkoutLog.providerObjectId, creditClawback: 'unspent_bonus_only' })
   assert.equal((await payvora.credits.getBalance(accountId)).byBucket.topup, 30)
   const bought = await payvora.purchases.buyCreditPackageOffSession({ accountId, packageId: pack.id, ...urls, idempotencyKey: 'pack-external' })
@@ -70,8 +72,8 @@ test('disputes block refunds across invoices and purchases', async () => {
   const subId = (await payvora.accounts.get(accountId))?.stripeSubscriptionId ?? ''
   await payvora.webhooks.handleEvent(stripe.emitRenewal(subId))
   const renewal = (await payvora.admin.listPayments(accountId)).items.find((item: { type: string }) => item.type === 'renewal')
-  const invoiceId = renewal?.providerObjectId
-  if (!invoiceId) throw new Error('missing invoice')
+  if (!renewal?.providerObjectId) throw new Error('missing invoice')
+  const invoiceId = renewal.providerObjectId
   const invoice = await stripe.retrieveInvoice(invoiceId)
   await payvora.webhooks.handleEvent({
     id: 'evt_dispute_invoice',
@@ -102,6 +104,7 @@ test('reporting currency, automatic tax, and discount rules', async () => {
   const subId = (await fx.payvora.accounts.get(fx.accountId))?.stripeSubscriptionId ?? ''
   await fx.payvora.webhooks.handleEvent(fx.stripe.emitRenewal(subId))
   const renewal = (await fx.payvora.admin.listPayments(fx.accountId)).items.find((item: { type: string }) => item.type === 'renewal')
+  if (!renewal) throw new Error('missing renewal')
   assert.equal(renewal.reportingCurrency, 'eur')
   assert.equal(renewal.reportingAmountCents, renewal.amountCents * 2)
   await fx.payvora.close()
@@ -121,6 +124,7 @@ test('reporting currency, automatic tax, and discount rules', async () => {
   const { payvora, stripe, plan, accountId } = await subscribed({}, 'ws_discount')
   const other = await payvora.catalog.upsertPlan({ slug: 'pro', name: 'Pro', creditsPerPeriod: 2000, displayOrder: 2, fullMonthlyListAmountCents: 7900, discountedMonthlyAmountCents: 5900, annualDisplayMonthlyAmountCents: 3900 })
   const repeating = await payvora.discounts.upsert({ code: 'REPEAT', kind: 'percent', percentOff: 10, duration: 'repeating', durationInMonths: 3, restrictedPlanIds: [plan.id], policy: 'first_subscription_only', usageMode: 'single_global' })
+  if (!repeating) throw new Error('missing discount')
   assert.equal(repeating.duration, 'repeating')
   await assert.rejects(() => payvora.discounts.validate({ code: 'REPEAT', context: 'subscription', planId: plan.id, accountId }), (error: PayvoraError) => error.code === 'DISCOUNT_CODE_NOT_APPLICABLE')
   const open = await payvora.discounts.validate({ code: 'REPEAT', context: 'subscription', planId: plan.id, accountId: 'ws_new' })
@@ -129,6 +133,7 @@ test('reporting currency, automatic tax, and discount rules', async () => {
   await payvora.discounts.sync(repeating.id)
   await payvora.discounts.upsert({ code: 'REPEAT', kind: 'percent', percentOff: 20, duration: 'repeating', durationInMonths: 3, restrictedPlanIds: [plan.id], usageMode: 'single_global' })
   const resynced = await payvora.discounts.sync(repeating.id)
+  if (!resynced) throw new Error('missing discount')
   assert.notEqual(resynced.stripeCouponId, null)
   assert.equal(stripe.coupons.size, 2)
 
@@ -317,6 +322,7 @@ test('a subscription coupon follows once, repeating, and forever on later renewa
       durationInMonths: 'durationInMonths' in item ? item.durationInMonths : null,
       usageMode: 'single_global',
     })
+    if (!discount) throw new Error('missing discount')
     await ctx.payvora.discounts.sync(discount.id)
     const accountId = `coupon_${item.code}`
     const session = await ctx.payvora.checkout.createSubscription({ accountId, planId: plan.id, billingInterval: 'month', promotionCode: item.code, ...urls })

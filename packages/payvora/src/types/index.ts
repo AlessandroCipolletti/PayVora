@@ -137,5 +137,22 @@ export interface ActiveTrialSummary {
   hasPaymentMethod: boolean
 }
 
+export type {
+  AttemptRow,
+  AuditRow,
+  ChallengeRow,
+  DiscountRedemptionRow,
+  DiscountRow,
+  JobRow,
+  OrderCreateResult,
+  OrderRow,
+  OutboxRow,
+  Page,
+  PaymentRow,
+  PublicOrder,
+  PurchaseRow,
+  QuoteRow,
+  ServiceRow,
+} from '../storage/rows.js'
 export type { Infer, Schema } from '../validation/schema.js'
 export { buyerInputs, inputs, publicContracts, purchaseInputs, stripeContracts } from '../validation/contracts.js'

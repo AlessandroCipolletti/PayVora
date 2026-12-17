@@ -26,6 +26,7 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Limitations](docs/limitations.md)
 - [Checkout](docs/guides/checkout.md)
 - [SDK API](docs/reference/sdk-api.md)
+- [Typed results](docs/agents/types.md) — `payvora/types` names for payments, audit, discounts, services, orders, and store reads. Not a capability claim.
 - [REST API](docs/reference/rest-api.md)
 - [CLI](docs/reference/cli.md)
 - [Errors](docs/reference/errors.md)

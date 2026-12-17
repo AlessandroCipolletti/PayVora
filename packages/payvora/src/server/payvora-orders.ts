@@ -6,6 +6,7 @@ import { hasFeature } from '../features/runtime.js'
 import { createId, sha256, safeEqual } from '../ids.js'
 import { checkoutTax, machineChargeTax, storedTax, taxEventData } from './modules/tax-record.js'
 import { PayvoraStore } from '../storage/store.js'
+import type { AttemptRow, OrderRow, PublicOrder } from '../storage/rows.js'
 import type { ActiveTrialSummary } from '../types/index.js'
 import { accountTrialView, activeTrialSummary } from './trial-views.js'
 import type { StripeEvent } from '../stripe/types.js'
@@ -42,7 +43,7 @@ export async function ensureOrderPrice(host: ModuleHost, order: { id: string; to
   return price.id
 }
 
-export async function reserveAttempt(host: ModuleHost, order: { id: string; totalMinor: number; currency: string; paymentStatus: string }, channel: string, idempotencyKey: string): Promise<any> {
+export async function reserveAttempt(host: ModuleHost, order: { id: string; totalMinor: number; currency: string; paymentStatus: string }, channel: string, idempotencyKey: string): Promise<AttemptRow> {
   const store = await host.use()
   return store.transaction(async () => {
     const attempts = await store.listAttempts(order.id)
@@ -53,7 +54,9 @@ export async function reserveAttempt(host: ModuleHost, order: { id: string; tota
     if (open && open.channel === channel) return open
     const id = createId('att')
     await store.insertAttempt({ id, orderId: order.id, channel, state: 'attempting', amount: order.totalMinor, currency: order.currency, idempotencyKey })
-    return (await store.listAttempts(order.id)).find((attempt) => attempt.id === id)
+    const created = (await store.listAttempts(order.id)).find((attempt) => attempt.id === id)
+    if (!created) throw new PayvoraError('INVALID_INPUT', {}, 'Payment attempt was not stored')
+    return created
   })
 }
 
@@ -77,7 +80,7 @@ export async function applyOrderPayment(host: ModuleHost, orderId: string, payme
       attempts.find((item) => item.channel === channel && item.state !== 'expired' && item.state !== 'failed') ??
       attempts[attempts.length - 1]
     if (attempt) await store.updateAttempt(attempt.id, { state: 'paid', paymentIntentId: paymentIntentId ?? undefined })
-    const quote = await store.getQuote(order.quoteId)
+    const quote = order.quoteId ? await store.getQuote(order.quoteId) : null
     const offer = quote?.oneTimePriceId ? await store.getOneTime(quote.oneTimePriceId) : null
     const serviceBehavior = quote && !quote.oneTimePriceId ? host.handlers?.get(quote.serviceId)?.pricing?.taxBehavior : null
     const paidTax = checkoutSession ? checkoutTax(checkoutSession, host.config.stripe.tax, offer?.taxBehavior ?? serviceBehavior ?? null, Boolean(untaxedCode)) : machineChargeTax(order.totalMinor, host.config.stripe.tax)
@@ -117,7 +120,7 @@ export function challengeExpired(host: ModuleHost, challenge: { state: string; e
   return challenge.state === 'expired' || Date.parse(challenge.expiresAt) <= host.config.now().getTime()
 }
 
-export async function paidMpp(host: ModuleHost, order: any, challengeId?: string) {
+export async function paidMpp(host: ModuleHost, order: OrderRow, challengeId?: string) {
   const store = await host.use()
   const challenge = challengeId ? await store.getChallenge(challengeId) : await store.latestChallenge(order.id)
   if (challengeId && (!challenge || challenge.orderId !== order.id)) throw new PayvoraError('CHALLENGE_NOT_FOUND')
@@ -195,13 +198,13 @@ export async function fulfill(host: ModuleHost, orderId: string): Promise<void> 
   const store = await host.use()
   const order = await store.getOrder(orderId)
   if (!order) return
-  const quote = await store.getQuote(order.quoteId)
+  const quote = order.quoteId ? await store.getQuote(order.quoteId) : null
   if (quote?.oneTimePriceId) {
     await host.fulfillCatalogOrder(order, quote)
     return
   }
-  const service = quote ? await store.getService(quote.serviceId) : null
-  const handler = quote ? host.handlers.get(quote.serviceId) : undefined
+  const service = quote?.serviceId ? await store.getService(quote.serviceId) : null
+  const handler = quote?.serviceId ? host.handlers.get(quote.serviceId) : undefined
   if (!quote || !service || !handler) {
     await host.noteOrderFulfillment(orderId, quote?.accountId ?? null, 'failed')
     return
@@ -226,13 +229,13 @@ export async function fulfill(host: ModuleHost, orderId: string): Promise<void> 
   }
 }
 
-export async function authorizedOrder(host: ModuleHost, orderId: string, accessToken: string): Promise<any> {
+export async function authorizedOrder(host: ModuleHost, orderId: string, accessToken: string): Promise<OrderRow> {
   const order = await (await host.use()).getOrder(orderId)
   if (!order || !safeEqual(order.accessTokenHash, sha256(accessToken))) throw new PayvoraError('ORDER_NOT_FOUND')
   return order
 }
 
-export function publicOrder(order: any) {
+export function publicOrder(order: OrderRow): PublicOrder {
   return {
     orderId: order.id,
     paymentStatus: order.paymentStatus,
