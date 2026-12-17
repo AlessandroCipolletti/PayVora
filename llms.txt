@@ -63,6 +63,7 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Capabilities](docs/agents/capabilities.json) — `payvora manifest --json` and `import { readManifest } from 'payvora/manifest'`. `productionUsage` is the production-evidence source. `maintenance` is the maintenance policy.
 - [Production usage evidence](adr/0023-production-usage-evidence.md)
 - [Features](docs/features.md) — choose a set after reading capabilities. Run `payvora features list --json`. Do not enable `all` unless the user asks. Show the tables and routes before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
+- [Example terms by feature](docs/guides/terms-examples/README.md) — illustrative topics only. Not legal advice. Payvora accepts no legal responsibility for them.
 - [Feature map](docs/internal/feature-map.md) — coupling map only. Behavior is unchanged. Machine-readable copy: [feature-map.json](docs/internal/feature-map.json).
 - [Integration manifest](payvora.integration.json)
 - [Releasing](docs/releasing.md)

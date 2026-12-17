@@ -114,6 +114,10 @@ Direct SPT confirms one PaymentIntent under the order lock. A pending outcome st
 
 `payvora buy` calls the merchant guest API. `payvora mcp` serves Checkout-only pay tools on stdio. See [Buyer](buyer.md), [MCP](mcp.md), and [recipes](../recipes/owner-billing.md).
 
-## 8. Another host, including one that also uses Filevora
+## 8. Customer terms
+
+Payvora does not ship terms of service. The host is the seller. Example topics for each enabled feature, including an explicit statement that the examples are not legal advice and that Payvora accepts no legal responsibility for them, are in [Example terms by feature](../guides/terms-examples/README.md). Copy only the files for features the host actually enables. A lawyer must review the host's terms before they go live.
+
+## 9. Another host, including one that also uses Filevora
 
 A future Boostrad or Paddle cutover is a separate project. Follow [cutover checklist](cutover-checklist.md). Payvora does not depend on Filevora. The same process may install both; see [coexistence](coexistence-filevora.md).
