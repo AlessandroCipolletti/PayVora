@@ -348,7 +348,7 @@ export async function reconcileCommand(env: NodeJS.ProcessEnv = process.env, opt
   }
 }
 
-const ENV_EXAMPLE = `PAYVORA_DATABASE_URL=sqlite:./payvora.sqlite
+const ENV_EXAMPLE = `PAYVORA_DATABASE_URL=postgres://payvora:payvora@127.0.0.1:5432/payvora
 PAYVORA_FEATURES=all
 PAYVORA_STRIPE_MODE=fake
 PAYVORA_STRIPE_API_VERSION=2026-11-18.endive
