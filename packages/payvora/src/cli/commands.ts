@@ -3,11 +3,13 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createBuyer } from '../buyer/client.js'
 import { configFromEnv, redactConfig, resolveConfig, validateConfigEnv } from '../config.js'
+import { PayvoraError } from '../errors.js'
 import { resolveInitSelection } from '../features/configured.js'
 import { featureListReport, formatFeatureList } from '../features/list.js'
 import { disableFeature, enableFeatures } from '../features/lifecycle.js'
 import { hasFeature } from '../features/runtime.js'
-import { suggestPreset } from '../features/suggest.js'
+import { FEATURE_PRESETS } from '../features/registry.js'
+import { suggestPreset, type PresetSuggestion } from '../features/suggest.js'
 import { readManifest } from '../manifest/index.js'
 import { Payvora } from '../server/payvora.js'
 import { seedStarterCatalog } from '../server/seed.js'
@@ -31,7 +33,7 @@ const TOPICS: Record<string, string> = {
   buyer: 'payvora buy talks to a merchant HTTP API. Use services, plans, quote, order, status, checkout, spt, mpp, result, refund, cancel, and receipt with --base-url. Pack and plan purchases send the host account bearer with --account-token. The host authenticate callback maps that bearer to accountId. Owner portal and admin routes stay on the host session.',
   catalog: 'payvora catalog upsert-plan, upsert-pack, upsert-one-time, and set-price take --input JSON. payvora catalog sync --all syncs every currency. payvora catalog seed --starter writes a placeholder plan, pack, one-time price, euro amounts, and an example service. Replace those amounts before live charges. The host stores the returned ids on its own products.',
   mcp: 'payvora mcp serves Checkout-only tools over stdio. pay_order returns a Checkout URL. Do not put shared payment tokens or Payment credentials in tool arguments.',
-  install: 'Choose a preset before the first migrate. payvora init with no --preset writes all. Run payvora features list --json, then payvora init --preset <name> --recipe nest|next|node, payvora migrate, and payvora doctor. Do not enable all unless the user asks. payvora worker run --register loads handlers before it claims async jobs. Configure PAYVORA_* only. Payvora does not depend on Filevora. A host may install both.',
+  install: 'Choose a preset before the first migrate. payvora init with no --preset or --features throws FEATURES_NOT_CONFIGURED. Run payvora features list --json, then payvora init --preset <name> --recipe nest|next|node, payvora migrate, and payvora doctor. Do not enable all unless the user asks. payvora worker run --register loads handlers before it claims async jobs. Configure PAYVORA_* only. Payvora does not depend on Filevora. A host may install both.',
   trials: 'Read the open card-required trial with accounts.get(accountId).activeTrial, trials.getForAccount(accountId), or GET /v1/trials/current. Each is null when no trial is pending_card, active, or converting. trials.listForAccount(accountId) returns every trial, newest first, including converted, canceled, and failed rows. During an active SetupIntent trial the account status is trialing and stripeSubscriptionId is null until conversion. The reads omit payment method ids, card fingerprints, and Stripe secrets. hasPaymentMethod is true when a card is saved.',
 }
 
@@ -238,6 +240,20 @@ export async function buyCommand(input: {
   }
 }
 
+function suggestedNext(installPayvora: boolean, suggestion: PresetSuggestion): { warning: string | null; next: string[] } {
+  const prefix = installPayvora ? ['pnpm add payvora'] : []
+  if (suggestion.preset === 'all' && suggestion.signal === 'no feature-specific host files') {
+    return {
+      warning: 'Suggested preset all because host files do not name a product. Pass --preset or --features to payvora init. This suggestion is not a set to install.',
+      next: [...prefix, 'payvora features list --json', 'payvora init --preset <name>'],
+    }
+  }
+  return {
+    warning: null,
+    next: [...prefix, `payvora init --preset ${suggestion.preset}`, 'payvora migrate', 'payvora doctor'],
+  }
+}
+
 export async function inspectCommand(cwd = process.cwd()) {
   const packagePath = path.join(cwd, 'package.json')
   const envFile = existsSync(path.join(cwd, '.env'))
@@ -245,7 +261,7 @@ export async function inspectCommand(cwd = process.cwd()) {
   const databaseUrlSet = Boolean(process.env.PAYVORA_DATABASE_URL) || envFileContains(path.join(cwd, '.env'), 'PAYVORA_DATABASE_URL')
   const suggestion = suggestPreset(cwd)
   if (!existsSync(packagePath)) {
-    return { cwd, packageManager: null, framework: null, hasPayvora: false, hasFilevora: false, envFile, envExample, databaseUrlSet, preset: suggestion.preset, signal: suggestion.signal, next: ['payvora init', 'payvora migrate', 'payvora doctor'] }
+    return { cwd, packageManager: null, framework: null, hasPayvora: false, hasFilevora: false, envFile, envExample, databaseUrlSet, preset: suggestion.preset, signal: suggestion.signal, ...suggestedNext(false, suggestion) }
   }
   const pkg = JSON.parse(readFileSync(packagePath, 'utf8'))
   const deps = { ...pkg.dependencies, ...pkg.devDependencies }
@@ -262,7 +278,7 @@ export async function inspectCommand(cwd = process.cwd()) {
     databaseUrlSet,
     preset: suggestion.preset,
     signal: suggestion.signal,
-    next: [...(hasPayvora ? [] : ['pnpm add payvora']), 'payvora init', 'payvora migrate', 'payvora doctor'],
+    ...suggestedNext(!hasPayvora, suggestion),
   }
 }
 
@@ -273,15 +289,22 @@ function envFileContains(file: string, key: string): boolean {
 
 export async function initCommand(options: { cwd?: string; dryRun?: boolean; apply?: boolean; force?: boolean; seed?: boolean; env?: NodeJS.ProcessEnv; recipe?: 'nest' | 'next' | 'node'; features?: string; preset?: string }) {
   const selected = resolveInitSelection({ features: options.features, preset: options.preset })
+  if (!selected) {
+    throw new PayvoraError(
+      'FEATURES_NOT_CONFIGURED',
+      {},
+      `Pass --preset <name> or --features <ids> to payvora init. Presets: ${Object.keys(FEATURE_PRESETS).join(', ')}.`,
+    )
+  }
   const cwd = options.cwd ?? process.cwd()
   const inspection = await inspectCommand(cwd)
   const framework = options.recipe ?? inspection.framework
   const files = [
     { path: 'payvora.host.example.ts', contents: hostExample(framework, selected) },
-    { path: '.env.payvora.example', contents: envExample(selected ?? 'all') },
+    { path: '.env.payvora.example', contents: envExample(selected) },
     { path: 'README.payvora.md', contents: README_POINTER },
   ]
-  const plan = { dryRun: options.dryRun !== false && !options.apply, recipe: options.recipe ?? null, features: selected ?? 'all', inspection, files: files.map((file) => file.path), manualSteps: ['Create a Stripe account', 'Set webhook endpoint to /internal/webhooks/stripe', 'Run payvora migrate', 'Run payvora catalog seed --starter or payvora init --apply', 'Do not set PAYVORA_LIVE_AUTHORIZED until a human approves live charges'] }
+  const plan = { dryRun: options.dryRun !== false && !options.apply, recipe: options.recipe ?? null, features: selected, inspection, files: files.map((file) => file.path), manualSteps: ['Create a Stripe account', 'Set webhook endpoint to /internal/webhooks/stripe', 'Run payvora migrate', 'Run payvora catalog seed --starter or payvora init --apply', 'Do not set PAYVORA_LIVE_AUTHORIZED until a human approves live charges'] }
   if (!options.apply) return plan
   const wrote: string[] = []
   for (const file of files) {

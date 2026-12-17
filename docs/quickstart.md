@@ -30,7 +30,7 @@ payvora catalog seed --starter
 payvora doctor --json
 ```
 
-`payvora init --apply` writes a host example and seeds the same catalog. The seed creates a placeholder plan, credit package, one-time price, and example service. It does not run on import or on migrate alone.
+`payvora init --preset all --apply` writes a host example and seeds the same catalog. Without `--preset` or `--features`, init throws `FEATURES_NOT_CONFIGURED`. The seed creates a placeholder plan, credit package, one-time price, and example service. It does not run on import or on migrate alone.
 
 ## 3. Mount
 

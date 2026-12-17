@@ -141,7 +141,7 @@ Read [docs/quickstart.md](docs/quickstart.md) for env, migrate, seed, and the th
 
 ## Install with an agent
 
-Choose the preset before the first migrate. `all` installs 42 tables and 119 routes. Do not enable `all` unless the user asks. Monthly plans use `saas`. Prepaid credits use `credits-only` or `saas-credits`. Agent-paid APIs use `paid-api`. `payvora init` with no `--preset` writes `all`. `payvora inspect` can suggest `all` when the host has not chosen yet. That is not the set to install. The registry is [Features](docs/features.md).
+Choose the preset before the first migrate. `all` installs 42 tables and 119 routes. Do not enable `all` unless the user asks. Monthly plans use `saas`. Prepaid credits use `credits-only` or `saas-credits`. Agent-paid APIs use `paid-api`. `payvora init` with no `--preset` or `--features` throws `FEATURES_NOT_CONFIGURED`. `payvora inspect` sets `warning` when it suggests `all` only because the host files do not name a product. That suggestion is not a set to install. The registry is [Features](docs/features.md).
 
 1. Read [llms.txt](llms.txt) (navigation index; not a capability claim). The preset decision is the first section.
 2. Read [capabilities.json](docs/agents/capabilities.json), then set `PAYVORA_FEATURES` or `features` from `payvora features list --json` and [Features](docs/features.md). Do not enable `all` unless the user asks.

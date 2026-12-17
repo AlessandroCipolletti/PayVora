@@ -1,8 +1,8 @@
 # Features
 
-Choose one preset before the first `payvora migrate` and before `payvora init`. `payvora init` with no `--preset` writes `all`. The first migrate creates the tables for core and that preset. Disabling a feature later never drops a table or deletes rows. A later feature is `payvora features enable <id> --plan`, then `--apply`. There is no command that removes tables.
+Choose one preset before the first `payvora migrate` and before `payvora init`. `payvora init` with no `--preset` or `--features` throws `FEATURES_NOT_CONFIGURED`. The first migrate creates the tables for core and that preset. Disabling a feature later never drops a table or deletes rows. A later feature is `payvora features enable <id> --plan`, then `--apply`. There is no command that removes tables.
 
-`all` installs 18 selectable features, 42 tables, and 119 routes. Use it only when the caller asks for every feature. `payvora inspect` can suggest `all` when the host files do not name a product yet. That suggestion means the choice is still open.
+`all` installs 18 selectable features, 42 tables, and 119 routes. Use it only when the caller asks for every feature. `payvora inspect` sets `warning` when it suggests `all` because the host files do not name a product. That suggestion is not a set to install.
 
 Selection is runtime only. The import stays `payvora/server`. Core is always on and is not a selectable feature. Tax stays `stripe.tax` and is not a feature. Shared columns stay on core tables. Disabling a feature never drops a table or deletes rows. The decision is [Runtime feature selection](../adr/0022-runtime-feature-selection.md).
 

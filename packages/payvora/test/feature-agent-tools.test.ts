@@ -68,6 +68,10 @@ test('features list is the registry in human and JSON form', async () => {
 test('init writes the chosen set and rejects an unknown id or preset', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'payvora-init-'))
   writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ dependencies: { payvora: '0.1.0' } }))
+  await assert.rejects(
+    () => initCommand({ cwd, dryRun: true }),
+    (error: PayvoraError) => error.code === 'FEATURES_NOT_CONFIGURED' && /--preset/.test(error.message) && /--features/.test(error.message),
+  )
   const dry = await initCommand({ cwd, dryRun: true, preset: 'saas' })
   assert.equal(dry.features, 'saas')
   assert.equal(existsSync(path.join(cwd, '.env.payvora.example')), false)
@@ -115,11 +119,14 @@ test('inspect suggests one preset from host files and does not change them', asy
   const empty = await inspectCommand(cwd)
   assert.equal(empty.preset, 'all')
   assert.equal(empty.signal, 'no feature-specific host files')
+  assert.match(empty.warning ?? '', /not a set to install/)
+  assert.equal(empty.next.includes('payvora migrate'), false)
   assert.deepEqual(readdirSync(cwd).sort(), before)
   writeFileSync(path.join(cwd, '.env'), 'PAYVORA_FEATURES=saas\nPAYVORA_STRIPE_SECRET_KEY=sk_test_hidden\n')
   const fromEnv = await inspectCommand(cwd)
   assert.equal(fromEnv.preset, 'saas')
   assert.equal(fromEnv.signal, 'PAYVORA_FEATURES=saas in .env')
+  assert.equal(fromEnv.warning, null)
   assert.equal(JSON.stringify(fromEnv).includes('sk_test_hidden'), false)
   writeFileSync(path.join(cwd, 'billing.ts'), 'await payvora.subscriptions.change({})\nawait payvora.credits.tryDebit({})\n')
   writeFileSync(path.join(cwd, '.env'), 'PAYVORA_DATABASE_URL=sqlite:./payvora.sqlite\n')
@@ -142,6 +149,8 @@ test('inspect suggests one preset from host files and does not change them', asy
   const mixed = await inspectCommand(cwd)
   assert.equal(mixed.preset, 'all')
   assert.equal(mixed.signal, 'host files use guest orders and subscriptions')
+  assert.equal(mixed.warning, null)
+  assert.equal(mixed.next.includes('payvora init --preset all'), true)
 })
 
 function endpointResponse(events: string[], url = 'https://example.com/internal/webhooks/stripe'): Response {

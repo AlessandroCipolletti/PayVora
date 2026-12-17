@@ -16,7 +16,7 @@ Match the product the user described:
 | A guest or agent pays for a call | `paid-api` | [Paid API](docs/recipes/paid-api.md) |
 | The user asked for every feature | `all` | [Features](docs/features.md) |
 
-`all` installs 18 selectable features, 42 tables, and 119 routes. Do not enable `all` unless the user asks. `payvora init` with no `--preset` writes `all`. `payvora inspect` can suggest `all` when the host files do not name a product yet. That suggestion means the choice is still open. Set `PAYVORA_FEATURES` or pass `features`, then show the tables and routes from `payvora features list --json` before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
+`all` installs 18 selectable features, 42 tables, and 119 routes. Do not enable `all` unless the user asks. `payvora init` with no `--preset` or `--features` throws `FEATURES_NOT_CONFIGURED`. `payvora inspect` sets `warning` when it suggests `all` only because the host files do not name a product. That suggestion is not a set to install. Set `PAYVORA_FEATURES` or pass `features`, then show the tables and routes from `payvora features list --json` before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
 
 Pages that start with `Feature set: all` use that set so a starter seed can write a plan, a pack, a top-up price, and a service. Do not copy `all` from those pages.
 

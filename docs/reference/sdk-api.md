@@ -9,7 +9,7 @@ import { createPayvoraHandler } from 'payvora/http'
 
 `createPayvora(config)` does not migrate. Call `payvora.migrate()` or `payvora migrate` once per deploy. `seedStarterCatalog(payvora)` writes the placeholder catalog and ignores only a missing Stripe config or a refused live mode.
 
-`inspectProject`, `planIntegration`, `validateIntegration`, and `getDiagnostics` wrap the CLI checks. `planIntegration` is a dry run.
+`inspectProject`, `planIntegration`, `validateIntegration`, and `getDiagnostics` wrap the CLI checks. `planIntegration` is a dry run of `init` and needs `preset` or `features`. `inspectProject` sets `warning` when the suggested preset is `all` only because the host files do not name a product.
 
 ## Catalog
 

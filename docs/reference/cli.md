@@ -20,8 +20,8 @@ payvora info|doctor|migrate|migrate status|migrate plan|features list|features e
 | `features enable <ids> --plan` | List tables to create, routes that will appear, Stripe webhook event types to add, config keys that become valid, and each activation step with a row count. Does not change the database | core |
 | `features enable <ids> --apply` | Migrate those features, run activation, mark them enabled, and print the `PAYVORA_FEATURES` line to add. `--grant-now` grants the current credit period immediately. A second apply does nothing | core |
 | `features disable <id> --plan` | List live state that blocks disabling. Does not change the database | core |
-| `inspect --json` | Package manager, framework, Payvora, Filevora, database URL presence, and one suggested preset with the signal that led to it. Does not change files. No secret values | core |
-| `init` | Dry-run file plan. With no `--preset` or `--features`, the plan uses `all` | core |
+| `inspect --json` | Package manager, framework, Payvora, Filevora, database URL presence, and one suggested preset with the signal that led to it. `warning` is set when `all` comes only from host files that do not name a product. Does not change files. No secret values | core |
+| `init` | Dry-run file plan. With no `--preset` or `--features`, the command throws `FEATURES_NOT_CONFIGURED` | core |
 | `init --features <ids>` | Write the env example and the host example with those ids. An unknown id fails the same way startup does | core |
 | `init --preset <name>` | Write the env example and the host example with that preset. An unknown preset fails the same way startup does | core |
 | `init --recipe nest\|next\|node` | Choose the host example. Nest wins when both Nest and Next are installed | core |

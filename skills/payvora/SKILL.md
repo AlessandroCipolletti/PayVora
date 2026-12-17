@@ -15,7 +15,7 @@ The first decision is the preset. Make it before the rest of this skill, before 
 | A guest or agent pays for a call | `paid-api` | `docs/recipes/paid-api.md` |
 | The user asked for every feature | `all` | `docs/features.md` |
 
-`all` installs 18 selectable features, 42 tables, and 119 routes. Do not enable `all` unless the user asks. `payvora init` with no `--preset` writes `all`. `payvora inspect` can suggest `all` when the host files do not name a product yet. That suggestion means the choice is still open. Show the tables and routes from `payvora features list --json` before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
+`all` installs 18 selectable features, 42 tables, and 119 routes. Do not enable `all` unless the user asks. `payvora init` with no `--preset` or `--features` throws `FEATURES_NOT_CONFIGURED`. `payvora inspect` sets `warning` when it suggests `all` only because the host files do not name a product. That suggestion is not a set to install. Show the tables and routes from `payvora features list --json` before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
 
 Pages that start with `Feature set: all`, including `docs/quickstart.md`, use that set so a starter seed can write every catalog shape. Do not copy `all` from those pages.
 
@@ -62,8 +62,8 @@ Read a row only after the preset includes that feature. This table is not a seco
 Stop and tell the user when the request needs any of these:
 
 - Enabling `all` when the user did not ask for every feature. Do not enable `all` unless the user asks
-- Running `payvora init` without `--preset`. That command writes `all`
-- Treating an `inspect` suggestion of `all` as the set to install when the host files do not name a product yet
+- Running `payvora init` without `--preset` or `--features`. That command throws `FEATURES_NOT_CONFIGURED`
+- Treating an `inspect` suggestion of `all` as the set to install when `warning` is set
 - Reading shared payment tokens, MPP, credit drips, clawback, or catalog cohorts before the chosen preset includes `agent-payments`, `credit-drips`, `credit-debt`, or `catalog-versions`
 - Migrating before the tables and routes for that set have been shown
 - `payvora features enable <id> --apply` on a database that already has data, before `--plan` has been shown
