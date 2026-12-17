@@ -268,6 +268,11 @@ test('agent entry points name a feature set and the stop conditions', () => {
     assert.match(text, /features enable/)
     assert.match(text, /--plan/)
   }
+  const all = presetInstall('all')
+  const cost = new RegExp(`\`all\` installs ${all.features} selectable features, ${all.tables} tables, and ${all.routes} routes`)
+  for (const file of ['llms.txt', 'llms-full.txt', 'skills/payvora/SKILL.md', 'docs/features.md']) {
+    assert.match(read(file), cost, file)
+  }
   for (const file of ['llms.txt', 'llms-full.txt', 'skills/payvora/SKILL.md', 'skills/payvora/references/stop-conditions.md']) {
     const text = read(file)
     assert.match(text, /features list --json/)

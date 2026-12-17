@@ -1,6 +1,8 @@
 # Integration decision tree
 
-Start at [Quickstart](quickstart.md) when the app is new. Start at [Host integration](agents/host-integration.md) when the app already has a database and users.
+Choose the preset in [Features](features.md) before this tree and before the first migrate. Do not enable `all` unless the user asks. `saas`, `credits-only`, and `saas-credits` do not include shared payment tokens, MPP, credit drips, clawback, or catalog cohorts. `paid-api` includes the agent payment channels and does not include drips, clawback, or cohorts. Pages that say `Feature set: all` are full-surface demos. Do not copy that set.
+
+Start at [Quickstart](quickstart.md) when the app is new and the preset is `all`. Start at [Host integration](agents/host-integration.md) when the app already has a database and users. For any smaller preset, follow the recipe named in [Features](features.md) and skip the quickstart.
 
 1. **The app already has users.** Pass the host database URL. `authenticate` returns that app's `accountId`. Store Payvora ids on the host product row. See [Existing application](guides/existing-application.md) and [Cutover](agents/cutover-checklist.md).
 2. **The server is Nest.** Copy [examples/nestjs](../examples/nestjs/README.md). `payvora init --recipe nest` writes the same mount. Payvora does not ship a Nest module.

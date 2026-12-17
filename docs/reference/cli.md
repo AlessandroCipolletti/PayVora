@@ -12,7 +12,7 @@ payvora info|doctor|migrate|migrate status|migrate plan|features list|features e
 | --- | --- | --- |
 | `info --json` | Package name and manifest version | core |
 | `doctor --json` | Schema, Stripe mode, pinned API version, SQLite driver, and channel checks. It checks migration, dormant data, incomplete activation, missing dependencies, and options set for a disabled feature. It lists the Stripe webhook event types the enabled features require. Outside fake mode, with a secret key, it reads webhook endpoints and compares the one whose URL ends with `/internal/webhooks/stripe`. A missing or different event list warns. An unreadable endpoint fails the check. Fake mode does not call Stripe. When `stripe.tax.mode` is `stripe_tax`, it also warns about inactive Stripe Tax, a missing head office, no registration, an unspecified price, a recent untaxed charge, and SPT or MPP. Those warnings stay ok. `node:sqlite` warns. Exit 1 when not ok | core |
-| `migrate` | Apply one baseline per feature. Until feature selection is configured, that is every feature | core |
+| `migrate` | Apply one baseline per configured feature. `PAYVORA_FEATURES` or `features` is required. Without it, startup throws `FEATURES_NOT_CONFIGURED` | core |
 | `migrate status` | Report each feature baseline | core |
 | `migrate plan` | List feature baselines that still need apply | core |
 | `features list` | Short list of every feature and preset | core |
@@ -21,7 +21,7 @@ payvora info|doctor|migrate|migrate status|migrate plan|features list|features e
 | `features enable <ids> --apply` | Migrate those features, run activation, mark them enabled, and print the `PAYVORA_FEATURES` line to add. `--grant-now` grants the current credit period immediately. A second apply does nothing | core |
 | `features disable <id> --plan` | List live state that blocks disabling. Does not change the database | core |
 | `inspect --json` | Package manager, framework, Payvora, Filevora, database URL presence, and one suggested preset with the signal that led to it. Does not change files. No secret values | core |
-| `init` | Dry-run file plan | core |
+| `init` | Dry-run file plan. With no `--preset` or `--features`, the plan uses `all` | core |
 | `init --features <ids>` | Write the env example and the host example with those ids. An unknown id fails the same way startup does | core |
 | `init --preset <name>` | Write the env example and the host example with that preset. An unknown preset fails the same way startup does | core |
 | `init --recipe nest\|next\|node` | Choose the host example. Nest wins when both Nest and Next are installed | core |

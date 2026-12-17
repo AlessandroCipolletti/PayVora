@@ -2,7 +2,7 @@
 
 Payvora is the public payment SDK. Do not add a hosted control plane, Payvora accounts, or a required cloud. `hostedControlPlane` stays `unsupported`.
 
-This file is for changing the SDK. An agent integrating Payvora into another application starts at [llms.txt](llms.txt) and [docs/agents/host-integration.md](docs/agents/host-integration.md).
+This file is for changing the SDK. An agent integrating Payvora into another application starts at [llms.txt](llms.txt), chooses a preset before the first migrate, and then reads [docs/agents/host-integration.md](docs/agents/host-integration.md).
 
 ## Commands
 

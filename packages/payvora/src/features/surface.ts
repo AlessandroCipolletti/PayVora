@@ -73,6 +73,7 @@ function requires(values: readonly string[]): string {
 }
 
 export function renderFeatureGuide(): string {
+  const all = presetInstall('all')
   const presetRows = (Object.keys(FEATURE_PRESETS) as FeaturePresetName[]).map((name) => {
     const counts = presetInstall(name)
     return `| \`${name}\` | ${counts.features} | ${counts.tables} | ${counts.routes} |`
@@ -109,9 +110,13 @@ export function renderFeatureGuide(): string {
   return [
     '# Features',
     '',
+    'Choose one preset before the first `payvora migrate` and before `payvora init`. `payvora init` with no `--preset` writes `all`. The first migrate creates the tables for core and that preset. Disabling a feature later never drops a table or deletes rows. A later feature is `payvora features enable <id> --plan`, then `--apply`. There is no command that removes tables.',
+    '',
+    `\`all\` installs ${all.features} selectable features, ${all.tables} tables, and ${all.routes} routes. Use it only when the caller asks for every feature. \`payvora inspect\` can suggest \`all\` when the host files do not name a product yet. That suggestion means the choice is still open.`,
+    '',
     'Selection is runtime only. The import stays `payvora/server`. Core is always on and is not a selectable feature. Tax stays `stripe.tax` and is not a feature. Shared columns stay on core tables. Disabling a feature never drops a table or deletes rows. The decision is [Runtime feature selection](../adr/0022-runtime-feature-selection.md).',
     '',
-    'Set `PAYVORA_FEATURES` or `features` to ids or one preset name. `payvora features list --json` prints this registry. Read that output before migrating.',
+    'Set `PAYVORA_FEATURES` or `features` to ids or one preset name. `payvora features list --json` prints this registry. Read that output before migrating. After the preset is chosen, read only the sections below that it includes.',
     '',
     '## Which preset',
     '',
@@ -120,6 +125,8 @@ export function renderFeatureGuide(): string {
     ...needRows,
     '',
     'Monthly plans use `saas`. Prepaid credits use `credits-only` or `saas-credits`. Agent-paid APIs use `paid-api`.',
+    '',
+    '`saas`, `credits-only`, and `saas-credits` do not include `agent-payments`, `credit-drips`, `credit-debt`, or `catalog-versions`. `paid-api` includes `agent-payments` and does not include `credit-drips`, `credit-debt`, or `catalog-versions`. Skip shared payment tokens, MPP, credit drips, clawback, and catalog cohorts until the preset includes that feature.',
     '',
     '## What a preset installs',
     '',

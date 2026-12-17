@@ -2,7 +2,7 @@
 
 Feature set: all
 
-This is the shortest path from an empty database to a plan, a credit package, and a one-time price. It uses `all` because the starter seed writes a plan, a pack, a one-time price, a top-up price, and a service. A smaller host should choose from [Features](features.md) first. Use `fake` until a human turns on live mode. Replace the starter amounts before any live charge.
+This is the shortest path from an empty database to a plan, a credit package, and a one-time price. It uses `all` because the starter seed writes a plan, a pack, a one-time price, a top-up price, and a service. An integrating agent chooses a smaller preset from [Features](features.md) before the first migrate and does not copy `PAYVORA_FEATURES=all` from this page. Use `fake` until a human turns on live mode. Replace the starter amounts before any live charge.
 
 ## 1. Environment
 

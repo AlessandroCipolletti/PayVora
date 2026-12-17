@@ -141,10 +141,12 @@ Read [docs/quickstart.md](docs/quickstart.md) for env, migrate, seed, and the th
 
 ## Install with an agent
 
-1. Read [llms.txt](llms.txt) (navigation index; not a capability claim).
-2. Read [capabilities.json](docs/agents/capabilities.json), then choose a feature set with `payvora features list --json` and [Features](docs/features.md). Set `PAYVORA_FEATURES` or `features`. Do not enable `all` unless the user asks.
+Choose the preset before the first migrate. `all` installs 42 tables and 119 routes. Do not enable `all` unless the user asks. Monthly plans use `saas`. Prepaid credits use `credits-only` or `saas-credits`. Agent-paid APIs use `paid-api`. `payvora init` with no `--preset` writes `all`. `payvora inspect` can suggest `all` when the host has not chosen yet. That is not the set to install. The registry is [Features](docs/features.md).
+
+1. Read [llms.txt](llms.txt) (navigation index; not a capability claim). The preset decision is the first section.
+2. Read [capabilities.json](docs/agents/capabilities.json), then set `PAYVORA_FEATURES` or `features` from `payvora features list --json` and [Features](docs/features.md). Do not enable `all` unless the user asks.
 3. Greenfield: [quickstart](docs/quickstart.md). Existing app with users/DB: [host integration](docs/agents/host-integration.md).
-4. `payvora inspect` → `payvora init --recipe nest|next|node`. Show the tables and routes before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`. Then `payvora migrate` and `payvora doctor`.
+4. `payvora inspect` → `payvora init --preset <name> --recipe nest|next|node`. Show the tables and routes before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`. Then `payvora migrate` and `payvora doctor`.
 5. Follow a recipe under `docs/recipes/`. Later cutover: [docs/agents/cutover-checklist.md](docs/agents/cutover-checklist.md).
 
 Payvora does not depend on Filevora; both can be installed in one project. See [docs/agents/coexistence-filevora.md](docs/agents/coexistence-filevora.md).

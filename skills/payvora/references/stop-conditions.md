@@ -3,6 +3,9 @@
 Stop and tell the user when the request needs any of these:
 
 - Enabling `all` when the user did not ask for every feature. Do not enable `all` unless the user asks. Choose with `payvora features list --json`
+- Running `payvora init` without `--preset`. That command writes `all`
+- Treating an `inspect` suggestion of `all` as the set to install when the host files do not name a product yet
+- Reading shared payment tokens, MPP, credit drips, clawback, or catalog cohorts before the chosen preset includes `agent-payments`, `credit-drips`, `credit-debt`, or `catalog-versions`
 - Migrating before the tables and routes for that set have been shown
 - `payvora features enable <id> --apply` on a database that already has data, before `--plan` has been shown
 - A Payvora-hosted account, cloud, or control plane

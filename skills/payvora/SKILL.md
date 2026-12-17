@@ -5,11 +5,27 @@ description: Integrate payvora for Stripe plans, credits, Checkout, or agent-pay
 
 # Payvora integration
 
+The first decision is the preset. Make it before the rest of this skill, before `payvora init`, and before `payvora migrate`. The first migrate creates the tables for core and that preset. Disabling a feature later never drops a table or deletes a row. A later feature is `payvora features enable <id> --plan`, then `--apply`. There is no command that removes tables.
+
+| Need | Preset | Then read |
+| --- | --- | --- |
+| Monthly plans | `saas` | `docs/recipes/owner-billing.md` |
+| Prepaid credits, no subscription | `credits-only` | `docs/guides/credits.md` |
+| Plans and a prepaid balance | `saas-credits` | `docs/recipes/owner-billing.md` |
+| A guest or agent pays for a call | `paid-api` | `docs/recipes/paid-api.md` |
+| The user asked for every feature | `all` | `docs/features.md` |
+
+`all` installs 18 selectable features, 42 tables, and 119 routes. Do not enable `all` unless the user asks. `payvora init` with no `--preset` writes `all`. `payvora inspect` can suggest `all` when the host files do not name a product yet. That suggestion means the choice is still open. Show the tables and routes from `payvora features list --json` before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
+
+Pages that start with `Feature set: all`, including `docs/quickstart.md`, use that set so a starter seed can write every catalog shape. Do not copy `all` from those pages.
+
+`saas`, `credits-only`, and `saas-credits` do not include shared payment tokens, MPP, credit drips, clawback, or catalog cohorts. `paid-api` includes the agent payment channels and does not include drips, clawback, or cohorts. Do not open those guides until the chosen preset includes `agent-payments`, `credit-drips`, `credit-debt`, or `catalog-versions`.
+
 1. Read `llms.txt`, then `docs/agents/capabilities.json`. When the host reads payments, audit, discounts, services, or orders, read `docs/agents/types.md` and import those names from `payvora/types`. Read `tested`, `productionUsage`, `stripeTestMode`, and `maintenance`. `stripeTestModeSuite` covers Stripe test mode. Do not claim live mode or live MPP eligibility unless that file says they are tested. When the user's needs rely on a feature absent from `productionVerified`, say so. That is information, not a stop.
-2. Choose a feature set with `payvora features list --json` and `docs/features.md`. Set `PAYVORA_FEATURES` or `features`. Do not enable `all` unless the user asks. Show the tables and routes before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
-3. Read `docs/quickstart.md` for env, migrate, seed, and mount. Read `docs/integration-decision-tree.md` to choose Nest, Next, Node, guest, or owner billing.
+2. Set `PAYVORA_FEATURES` or `features` to the preset above. Run `payvora init --preset <name>`. Do not run `payvora init` without `--preset`.
+3. Read `docs/quickstart.md` only when the preset is `all`. Otherwise follow the recipe in the table. Read `docs/integration-decision-tree.md` to choose Nest, Next, Node, guest, or owner billing.
 4. Run `payvora inspect --json`. Note `hasFilevora` if present. Do not import Filevora from Payvora code.
-5. Run `payvora init --recipe nest|next|node` and, when the user wants files, `payvora init --apply`. Configure `PAYVORA_*` only. `--apply` seeds the starter catalog.
+5. Run `payvora init --preset <name> --recipe nest|next|node` and, when the user wants files, add `--apply`. Configure `PAYVORA_*` only. `--apply` seeds the starter catalog. Keep the same `--preset` on that command.
 6. Run `payvora migrate`, `payvora migrate plan`, and `payvora doctor --json`.
 7. Call `createPayvora` from server code only. Mount `createPayvoraHandler` and pass `authenticate` that returns the host `accountId`, `isOwner`, and `isAdmin`.
 8. For owner billing, follow `docs/recipes/owner-billing.md`. For a paid API, follow `docs/recipes/paid-api.md`. For Nest or Next, follow `skills/payvora/references/nest-next.md`.
@@ -18,6 +34,8 @@ description: Integrate payvora for Stripe plans, credits, Checkout, or agent-pay
 11. Report human steps that remain: Stripe account, webhook endpoint, replacing starter amounts, and `PAYVORA_LIVE_AUTHORIZED` for production.
 
 ## Which feature for which need
+
+Read a row only after the preset includes that feature. This table is not a second preset list.
 
 | Need | Use | Opt-in |
 | --- | --- | --- |
@@ -44,6 +62,9 @@ description: Integrate payvora for Stripe plans, credits, Checkout, or agent-pay
 Stop and tell the user when the request needs any of these:
 
 - Enabling `all` when the user did not ask for every feature. Do not enable `all` unless the user asks
+- Running `payvora init` without `--preset`. That command writes `all`
+- Treating an `inspect` suggestion of `all` as the set to install when the host files do not name a product yet
+- Reading shared payment tokens, MPP, credit drips, clawback, or catalog cohorts before the chosen preset includes `agent-payments`, `credit-drips`, `credit-debt`, or `catalog-versions`
 - Migrating before the tables and routes for that set have been shown
 - `payvora features enable <id> --apply` on a database that already has data, before `--plan` has been shown
 - A Payvora-hosted account, cloud, or control plane

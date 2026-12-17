@@ -2,6 +2,28 @@
 
 Navigation index for coding agents. This is not a capability claim. Trust `docs/agents/capabilities.json`. Coverage lives in `packages/payvora/test/*.test.ts`.
 
+## Choose the preset first
+
+Do this before `payvora init`, before `payvora migrate`, and before the guides below. The first migrate creates the tables for core and the chosen preset. Disabling a feature later never drops a table or deletes a row. A later feature is `payvora features enable <id> --plan`, then `--apply`. There is no command that removes tables.
+
+Match the product the user described:
+
+| Need | Preset | Read next |
+| --- | --- | --- |
+| Monthly plans | `saas` | [Owner billing](docs/recipes/owner-billing.md) |
+| Prepaid credits, no subscription | `credits-only` | [Credits](docs/guides/credits.md) |
+| Plans and a prepaid balance | `saas-credits` | [Owner billing](docs/recipes/owner-billing.md) |
+| A guest or agent pays for a call | `paid-api` | [Paid API](docs/recipes/paid-api.md) |
+| The user asked for every feature | `all` | [Features](docs/features.md) |
+
+`all` installs 18 selectable features, 42 tables, and 119 routes. Do not enable `all` unless the user asks. `payvora init` with no `--preset` writes `all`. `payvora inspect` can suggest `all` when the host files do not name a product yet. That suggestion means the choice is still open. Set `PAYVORA_FEATURES` or pass `features`, then show the tables and routes from `payvora features list --json` before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
+
+Pages that start with `Feature set: all` use that set so a starter seed can write a plan, a pack, a top-up price, and a service. Do not copy `all` from those pages.
+
+After the preset is set, read only the guides for features it includes. Shared payment tokens (SPT), MPP, credit drips, clawback, and catalog cohorts are outside `saas`, `credits-only`, and `saas-credits`. `paid-api` includes agent payment channels and does not include drips, clawback, or cohorts. Open [Direct SPT](docs/guides/direct-spt.md), [Machine payments](docs/guides/mpp.md), [Credits](docs/guides/credits.md), or [Versioned catalogs](docs/guides/versioned-catalogs.md) only when the chosen preset includes that feature.
+
+Counts and the full registry: [Features](docs/features.md).
+
 - [README](README.md)
 - [Install](docs/agents/install.md)
 - [Host integration](docs/agents/host-integration.md) — start here when adding Payvora to an existing app that already has a database.
@@ -62,7 +84,7 @@ Navigation index for coding agents. This is not a capability claim. Trust `docs/
 - [Recipes](docs/recipes/owner-billing.md)
 - [Capabilities](docs/agents/capabilities.json) — `payvora manifest --json` and `import { readManifest } from 'payvora/manifest'`. `productionUsage` is the production-evidence source. `maintenance` is the maintenance policy.
 - [Production usage evidence](adr/0023-production-usage-evidence.md)
-- [Features](docs/features.md) — choose a set after reading capabilities. Run `payvora features list --json`. Do not enable `all` unless the user asks. Show the tables and routes before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
+- [Features](docs/features.md) — the preset registry. Choose it before the first migrate, as described above. Run `payvora features list --json`. Do not enable `all` unless the user asks. Show the tables and routes before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
 - [Example terms by feature](docs/guides/terms-examples/README.md) — illustrative topics only. Not legal advice. Payvora accepts no legal responsibility for them.
 - [Feature map](docs/internal/feature-map.md) — coupling map only. Behavior is unchanged. Machine-readable copy: [feature-map.json](docs/internal/feature-map.json).
 - [Integration manifest](payvora.integration.json)

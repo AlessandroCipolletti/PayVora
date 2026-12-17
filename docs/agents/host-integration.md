@@ -1,8 +1,8 @@
 # Host integration
 
-Feature set: all
+Choose the preset in [Features](../features.md) before this page and before the first migrate. This page walks the full surface. Its sample must use the preset the user needs. Do not default `features` to `all` unless the user asked for every feature. `all` installs 18 selectable features, 42 tables, and 119 routes. Disabling a feature later never drops a table. Skip sections the chosen preset does not include. Shared payment tokens, MPP, credit drips, clawback, and catalog cohorts are not in `saas`, `credits-only`, or `saas-credits`. `paid-api` includes the agent payment channels and does not include drips, clawback, or cohorts. Show `payvora features enable <id> --plan` before `--apply` when the database already has data.
 
-Payvora runs inside an existing Node application. The host owns accounts, authentication, and product behavior. Payvora owns prices, subscriptions, credits, orders, and Stripe calls. Choose the set in [Features](../features.md) before the first migrate. This guide's example uses `all` so the starter seed can write a plan, a pack, a top-up price, and a service. Show `payvora features enable <id> --plan` before `--apply` when the database already has data.
+Payvora runs inside an existing Node application. The host owns accounts, authentication, and product behavior. Payvora owns prices, subscriptions, credits, orders, and Stripe calls.
 
 ## 1. Database
 
@@ -12,7 +12,7 @@ Set `PAYVORA_DATABASE_URL` to the host database, or pass `storage.databaseUrl` t
 - `postgres://` or `postgresql://` when the optional `pg` package is installed
 - `mysql://` or `mariadb://` when the optional `mysql2` package is installed
 
-Call `payvora.migrate()` or `payvora migrate` once per deploy. Importing the package does not change schema. Tables are prefixed `payvora_`. Keep host tables separate. Store `planId`, `packageId`, and `oneTimePriceId` on the host product row and join them to `payvora_payment_logs`. Payvora does not list host products. `payvora catalog seed --starter` and `POST /v1/admin/catalog/...` manage Payvora prices only. The shortest path is [Quickstart](../quickstart.md). Nest and Next mounts are in [Express and Nest](../guides/express-nest.md) and [Next.js App Router](../guides/next-app-router.md). Join host products to `payvora_payment_logs` as described in [Cutover](cutover-checklist.md).
+Call `payvora.migrate()` or `payvora migrate` once per deploy. Importing the package does not change schema. Tables are prefixed `payvora_`. Keep host tables separate. Store `planId`, `packageId`, and `oneTimePriceId` on the host product row and join them to `payvora_payment_logs`. Payvora does not list host products. `payvora catalog seed --starter` and `POST /v1/admin/catalog/...` manage Payvora prices only. The full-surface demo is [Quickstart](../quickstart.md). Follow it only when the preset is `all`. Nest and Next mounts are in [Express and Nest](../guides/express-nest.md) and [Next.js App Router](../guides/next-app-router.md). Join host products to `payvora_payment_logs` as described in [Cutover](cutover-checklist.md).
 
 ## 2. Stripe
 
@@ -32,7 +32,7 @@ import { createPayvoraHandler } from 'payvora/http'
 
 const payvora = createPayvora({
   storage: { databaseUrl: process.env.PAYVORA_DATABASE_URL! },
-  features: process.env.PAYVORA_FEATURES ?? 'all',
+  features: process.env.PAYVORA_FEATURES!,
   stripe: {
     secretKey: process.env.PAYVORA_STRIPE_SECRET_KEY,
     webhookSecret: process.env.PAYVORA_STRIPE_WEBHOOK_SECRET,
