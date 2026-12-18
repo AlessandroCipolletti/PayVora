@@ -762,7 +762,7 @@ function buildOpenApi(features: readonly FeatureId[], poweredBy: boolean) {
   }
   return {
     openapi: '3.1.0',
-    info: { title: 'Payvora merchant API', version: '1.0.0-rc.7' },
+    info: { title: 'Payvora merchant API', version: '1.0.0-rc.8' },
     paths,
     components: {
       schemas: {
