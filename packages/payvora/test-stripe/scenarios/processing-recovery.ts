@@ -31,10 +31,14 @@ export const processingRecovery: Scenario = {
     const willFail = await openGuestOrder(ctx, 'will-fail', offer.id)
     const failedPi = await ctx.act.attachIntent(willFail.orderId, 'failed')
 
-    ctx.assert.equal((await stripe.retrievePaymentIntent(processingPi)).status, 'processing')
-    ctx.assert.equal((await stripe.retrievePaymentIntent(succeededPi)).status, 'succeeded')
+    const processingStatus = (await stripe.retrievePaymentIntent(processingPi)).status
+    const succeededStatus = (await stripe.retrievePaymentIntent(succeededPi)).status
     const failedStatus = (await stripe.retrievePaymentIntent(failedPi)).status
-    ctx.assert.equal(failedStatus !== 'succeeded' && failedStatus !== 'processing', true)
+    ctx.assert.equal(processingStatus, 'processing')
+    ctx.assert.equal(succeededStatus, 'succeeded')
+    if (failedStatus === 'succeeded' || failedStatus === 'processing') {
+      throw new Error(`Failed intent status was ${failedStatus}`)
+    }
 
     const paidEvent = ctx.events.waitForEvent('order.paid', (event) => event.data?.orderId === willSucceed.orderId, 60000)
     const fulfilledEvent = ctx.events.waitForEvent('order.fulfilled', (event) => event.data?.orderId === willSucceed.orderId, 60000)
@@ -42,6 +46,8 @@ export const processingRecovery: Scenario = {
     await ctx.advanceClock(new Date(ctx.clock.now().getTime() + 16 * 60 * 1000))
     await paidEvent
     await fulfilledEvent
+    // Webhook delivery stamps the attempt at the advanced time, so age it past the 15 minute reconcile window.
+    await ctx.advanceClock(new Date(ctx.clock.now().getTime() + 16 * 60 * 1000))
 
     // Succeeded attempt was settled and fulfilled once.
     const settledOrder = await ctx.payvora.orders.get({ orderId: willSucceed.orderId, accessToken: willSucceed.accessToken })
@@ -64,6 +70,10 @@ export const processingRecovery: Scenario = {
     ctx.assert.ok(retriedCheckout.sessionId)
 
     // Still-processing attempt is reported on reconcile dry-run and apply without double-settling.
+    const laterStatus = (await stripe.retrievePaymentIntent(processingPi)).status
+    if (laterStatus !== 'processing') {
+      throw new Error(`Processing intent status became ${laterStatus}`)
+    }
     const dryRun = await ctx.events.runReconcile({ dryRun: true }) as { findings: Array<{ code: string }> }
     ctx.assert.equal(dryRun.findings.some((finding) => finding.code === 'PAYMENT_STILL_PROCESSING'), true)
     const applied = await ctx.events.runReconcile({ dryRun: false }) as { findings: Array<{ code: string }> }

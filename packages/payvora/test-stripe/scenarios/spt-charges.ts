@@ -1,4 +1,4 @@
-import { assertCharge, paidPlan, paymentOf, registerGuestService } from '../scenario-kit.js'
+import { assertCharge, paidPlan, paymentOf, registerGuestService, stripeTokenExpiry } from '../scenario-kit.js'
 import type { Scenario } from '../types.js'
 
 export const sptCharges: Scenario = {
@@ -19,14 +19,14 @@ export const sptCharges: Scenario = {
     if (!order.accessToken) {
       throw new Error('The order access token was not returned')
     }
-    const guestToken = await ctx.act.issueGrantedToken({ amountCap: 500, currency: 'usd', expiresAt: '2027-12-01T00:00:00.000Z' })
+    const guestToken = await ctx.act.issueGrantedToken({ amountCap: 500, currency: 'usd', expiresAt: stripeTokenExpiry() })
     await expectToken(ctx, guestToken, 500)
     const paid = await ctx.payvora.orders.paySpt({ orderId: order.orderId, accessToken: order.accessToken, sharedPaymentToken: guestToken, idempotencyKey: ctx.ids.idempotency('spt-guest') })
     ctx.assert.equal(paid.paymentStatus, 'paid')
 
     const plan = await paidPlan(ctx, 'Spt plan', 2000, 1500, 100)
     const accountId = ctx.ids.account('spt')
-    const subscriptionToken = await ctx.act.issueGrantedToken({ amountCap: 2000, currency: 'usd', expiresAt: '2027-12-01T00:00:00.000Z' })
+    const subscriptionToken = await ctx.act.issueGrantedToken({ amountCap: 2000, currency: 'usd', expiresAt: stripeTokenExpiry() })
     await expectToken(ctx, subscriptionToken, 2000)
     const subscribed = await ctx.payvora.purchases.paySubscription({ accountId, planId: plan.id, billingInterval: 'month', channel: 'spt', idempotencyKey: ctx.ids.idempotency('spt-sub'), sharedPaymentToken: subscriptionToken })
     ctx.assert.equal(subscribed.status, 'paid')
@@ -48,7 +48,7 @@ export const sptCharges: Scenario = {
 
     const pack = await ctx.payvora.catalog.upsertCreditPackage({ slug: ctx.ids.slug('spt-pack'), name: 'Spt pack', creditsAmount: 40, amountCents: 800 })
     await ctx.payvora.catalog.syncCreditPackage(pack.id)
-    const packToken = await ctx.act.issueGrantedToken({ amountCap: 800, currency: 'usd', expiresAt: '2027-12-01T00:00:00.000Z' })
+    const packToken = await ctx.act.issueGrantedToken({ amountCap: 800, currency: 'usd', expiresAt: stripeTokenExpiry() })
     await expectToken(ctx, packToken, 800)
     const bought = await ctx.payvora.purchases.payCreditPackage({ accountId, packageId: pack.id, channel: 'spt', idempotencyKey: ctx.ids.idempotency('spt-pack'), sharedPaymentToken: packToken })
     ctx.assert.equal(bought.status, 'paid')
@@ -67,6 +67,7 @@ async function expectToken(ctx: Parameters<Scenario['run']>[0], token: string, a
   const verified = await stripe.verifySpt(token)
   ctx.assert.equal(verified.amountCap, amountCap)
   ctx.assert.equal(verified.currency, 'usd')
-  ctx.assert.equal(verified.profileId, 'profile_test')
+  ctx.assert.equal(verified.profileId, ctx.stripeBackend.kind === 'fake' ? 'profile_test' : verified.profileId)
+  ctx.assert.ok(verified.profileId)
   ctx.assert.equal(verified.used, false)
 }

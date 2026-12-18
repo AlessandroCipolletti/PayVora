@@ -17,12 +17,13 @@ export const uiGuestOrder: Scenario = {
     await registerGuestService(ctx, 'ui-job', 500, 'async')
     const quote = await ctx.payvora.quotes.create({ serviceId: 'ui-job', input: { name: 'job' } })
     const order = await ctx.payvora.orders.create({ quoteId: quote.id, idempotencyKey: ctx.ids.idempotency('ui-job') })
-    if (!order.accessToken) {
+    const accessToken = order.accessToken
+    if (!accessToken) {
       throw new Error('The order access token was not returned')
     }
     const session = await ctx.payvora.orders.payCheckout({
       orderId: order.orderId,
-      accessToken: order.accessToken,
+      accessToken,
       ...urls,
       idempotencyKey: ctx.ids.idempotency('ui-job-pay'),
     })
@@ -34,13 +35,13 @@ export const uiGuestOrder: Scenario = {
       sessionId: session.sessionId,
       url: session.url,
       cardNumber: testCardNumber(ctx.cards.success),
-    }, async () => (await ctx.payvora.orders.get({ orderId: order.orderId, accessToken: order.accessToken })).paymentStatus === 'paid')
+    }, async () => (await ctx.payvora.orders.get({ orderId: order.orderId, accessToken })).paymentStatus === 'paid')
     await ctx.events.runWorkerOnce()
     ctx.assert.equal(await rejectionCode(() => ctx.payvora.orders.receipt({ orderId: order.orderId, accessToken: 'wrong-token' })), 'ORDER_NOT_FOUND')
-    const receipt = await ctx.payvora.orders.receipt({ orderId: order.orderId, accessToken: order.accessToken })
+    const receipt = await ctx.payvora.orders.receipt({ orderId: order.orderId, accessToken })
     ctx.assert.equal(receipt.amountMinor, 500)
     ctx.assert.equal(receipt.currency, 'usd')
-    const finished = await ctx.payvora.orders.get({ orderId: order.orderId, accessToken: order.accessToken })
+    const finished = await ctx.payvora.orders.get({ orderId: order.orderId, accessToken })
     ctx.assert.equal(finished.orderStatus, 'fulfilled')
     ctx.assert.equal(finished.fulfillmentStatus, 'succeeded')
   },

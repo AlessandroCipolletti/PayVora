@@ -18,7 +18,7 @@ export const pauseResume: Scenario = {
     if (!ctx.payvora.stripe) {
       throw new Error('Stripe is not configured')
     }
-    const pausedEvent = ctx.events.waitForEvent('subscription.paused', forAccount(accountId), 15000)
+    const pausedEvent = ctx.events.waitForEvent('subscription.paused', forAccount(accountId), 180000)
     const paused = await postJson(ctx, '/v1/subscriptions/pause', accountId, { cycles: 1 })
     await pausedEvent
     const updated = await ctx.act.subscriptionEvent(started.stripeSubscriptionId ?? '', 'customer.subscription.updated')
@@ -32,7 +32,7 @@ export const pauseResume: Scenario = {
     ctx.clock.noteShortestInterval('month')
     await ctx.advanceClock(new Date(start + 1000))
     ctx.assert.equal(await rejectionCode(() => ctx.payvora.credits.tryDebit({ accountId, amount: 1, reason: 'paused', idempotencyKey: ctx.ids.idempotency('paused') })), 'SUBSCRIPTION_PAUSED')
-    const resumedEvent = ctx.events.waitForEvent('subscription.resumed', forAccount(accountId), 15000)
+    const resumedEvent = ctx.events.waitForEvent('subscription.resumed', forAccount(accountId), 180000)
     const resumed = await ctx.payvora.subscriptions.resume({ accountId })
     await resumedEvent
     const account = await ctx.payvora.accounts.get(accountId)

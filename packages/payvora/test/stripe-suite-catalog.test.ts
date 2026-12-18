@@ -78,6 +78,8 @@ test('the stripe suite catalog names real features, capabilities, and Stripe met
   assert.match(guide, /does not create the Stripe account or store the key/)
   assert.match(guide, /checkout-selectors\.ts/)
   assert.match(guide, /checkout\.stripe\.com/)
+  assert.match(guide, /--concurrency/)
+  assert.match(guide, /8 Stripe scenarios/)
   assert.equal(marked(guide, 'features'), featureMatrix(scenarios))
   assert.equal(marked(guide, 'methods'), methodMatrix(scenarios))
   assert.equal(marked(guide, 'skipped'), skippedMatrix(scenarios))

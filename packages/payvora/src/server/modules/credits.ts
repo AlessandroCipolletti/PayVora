@@ -229,7 +229,7 @@ export async function applyCreditMutation(host: ModuleHost, input: { accountId: 
     if (input.kind === 'debit') await recordMilestones(host, store, account, balanceAfter, now)
     return ledgerResult(row, false)
   }))
-  if (result.kind === 'metered_debit') await publishMeteredUsage(host, input.accountId, result.idempotencyKey)
+  if (result.kind === 'metered_debit' && !result.replayed) await publishMeteredUsage(host, input.accountId, result.idempotencyKey)
   return result
 }
 

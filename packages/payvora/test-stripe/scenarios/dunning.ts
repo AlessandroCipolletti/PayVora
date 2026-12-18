@@ -23,7 +23,7 @@ export const dunning: Scenario = {
     ctx.assert.equal((await ctx.payvora.credits.tryDebit({ accountId, amount: 1, reason: 'stale', idempotencyKey: ctx.ids.idempotency('stale') })).amount, 1)
     await ctx.act.armRenewalDecline(subscriptionId)
     ctx.clock.noteShortestInterval('month')
-    const failed = ctx.events.waitForEvent('invoice.payment_failed', (event) => event.type === 'invoice.payment_failed', 15000)
+    const failed = ctx.events.waitForEvent('invoice.payment_failed', (event) => event.type === 'invoice.payment_failed', 180000)
     await ctx.act.renew(subscriptionId)
     await failed
     if (!ctx.payvora.stripe) {
@@ -33,12 +33,12 @@ export const dunning: Scenario = {
     ctx.assert.equal(pastDue.length, 1)
     ctx.assert.equal((await ctx.payvora.accounts.get(accountId))?.status, 'past_due')
     ctx.assert.equal(await rejectionCode(() => ctx.payvora.credits.tryDebit({ accountId, amount: 1, reason: 'past', idempotencyKey: ctx.ids.idempotency('past') })), 'SUBSCRIPTION_PAST_DUE')
-    const recovered = ctx.events.waitForEvent('subscription.recovered', (event) => event.type === 'subscription.recovered', 15000)
+    const recovered = ctx.events.waitForEvent('subscription.recovered', (event) => event.type === 'subscription.recovered', 180000)
     await ctx.act.recoverPastDue(started.stripeCustomerId ?? '', subscriptionId)
     await recovered
     ctx.assert.equal((await ctx.payvora.accounts.get(accountId))?.status, 'active')
     ctx.assert.equal((await ctx.payvora.credits.tryDebit({ accountId, amount: 1, reason: 'back', idempotencyKey: ctx.ids.idempotency('back') })).amount, 1)
-    const uncollectible = ctx.events.waitForEvent('invoice.uncollectible', (event) => event.type === 'invoice.uncollectible', 15000)
+    const uncollectible = ctx.events.waitForEvent('invoice.uncollectible', (event) => event.type === 'invoice.uncollectible', 180000)
     const posted = await ctx.act.postWebhook({
       id: ctx.ids.idempotency('uncollectible'),
       object: 'event',

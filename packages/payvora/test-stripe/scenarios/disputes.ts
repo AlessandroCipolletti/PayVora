@@ -32,11 +32,11 @@ export const disputes: Scenario = {
 async function charge(ctx: ScenarioContext, accountId: string, name: string, credits: number) {
   const offer = await ctx.payvora.catalog.upsertOneTimePrice({ slug: ctx.ids.slug(name), name, amountCents: 2000, creditsGranted: credits })
   await ctx.payvora.catalog.syncOneTimePrice(offer.id)
-  const opened = ctx.events.waitForEvent('dispute.created', (event) => event.type === 'dispute.created', 15000)
   const session = await ctx.payvora.checkout.createOneTime({ accountId, priceId: offer.id, ...urls })
+  const opened = ctx.events.waitForEvent('dispute.created', (event) => event.type === 'dispute.created', 60000)
   await ctx.act.completeCheckout(session.id, { card: 'dispute' })
   await opened
-  const paid = (await ctx.payvora.admin.listPayments({ accountId })).items.find((item: { oneTimePriceId?: string; providerObjectId?: string }) => item.oneTimePriceId === offer.id && item.providerObjectId)
+  const paid = (await ctx.payvora.admin.listPayments({ accountId })).items.find((item) => item.oneTimePriceId === offer.id && item.providerObjectId)
   if (!paid?.providerObjectId) {
     throw new Error('Disputed payment was not recorded')
   }

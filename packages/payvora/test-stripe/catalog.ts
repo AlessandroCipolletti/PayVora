@@ -26,6 +26,7 @@ import { autoTopUpFailure } from './scenarios/auto-top-up-failure.js'
 import { autoTopUpPaid } from './scenarios/auto-top-up-paid.js'
 import { creditDebt } from './scenarios/credit-debt.js'
 import { creditDrips } from './scenarios/credit-drips.js'
+import { dripPastDue } from './scenarios/drip-past-due.js'
 import { creditGrants } from './scenarios/credit-grants.js'
 import { creditReservations } from './scenarios/credit-reservations.js'
 import { discountDurations } from './scenarios/discount-durations.js'
@@ -43,6 +44,7 @@ import { saveOffer } from './scenarios/save-offer.js'
 import { cardTrial } from './scenarios/card-trial.js'
 import { contractBankTransfer } from './scenarios/contract-bank-transfer.js'
 import { contractCardSwitchesCollection } from './scenarios/contract-card-switches-collection.js'
+import { contractInvoiceFields } from './scenarios/contract-invoice-fields.js'
 import { contractIntervalAndEnd } from './scenarios/contract-interval-and-end.js'
 import { contractReplacesSubscription } from './scenarios/contract-replaces-subscription.js'
 import { guestBuyerHttp } from './scenarios/guest-buyer-http.js'
@@ -56,6 +58,7 @@ import { mcpCheckoutUrl } from './scenarios/mcp-checkout-url.js'
 import { mpp } from './scenarios/mpp.js'
 import { nativeTrial } from './scenarios/native-trial.js'
 import { processingRecovery } from './scenarios/processing-recovery.js'
+import { seatAddonInterval } from './scenarios/seat-addon-interval.js'
 import { seats } from './scenarios/seats.js'
 import { spendingLimits } from './scenarios/spending-limits.js'
 import { sptCharges } from './scenarios/spt-charges.js'
@@ -127,6 +130,7 @@ export const scenarios = [
   creditReservations,
   creditDebt,
   creditDrips,
+  dripPastDue,
   spendingLimits,
   autoTopUpPaid,
   autoTopUpFailure,
@@ -142,10 +146,12 @@ export const scenarios = [
   discountDurations,
   discountRestrictions,
   addons,
+  seatAddonInterval,
   seats,
   contractBankTransfer,
   invoiceChargeId,
   contractCardSwitchesCollection,
+  contractInvoiceFields,
   contractIntervalAndEnd,
   contractReplacesSubscription,
   manualPlanExpiry,

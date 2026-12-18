@@ -226,6 +226,7 @@ test('trial HTTP routes and the real stripe trial requests', async () => {
   const dashboardBody = decodeURIComponent(calls.filter((call) => !call.startsWith('RESTRICTED')).join('\n'))
   assert.match(bodyText, /usage=off_session/)
   assert.match(dashboardBody, /automatic_payment_methods\[enabled\]=true/)
+  assert.match(dashboardBody, /automatic_payment_methods\[allow_redirects\]=never/)
   assert.equal(dashboardBody.includes('allowed_payment_method_types'), false)
   assert.match(restrictedBody, /allowed_payment_method_types\[0\]=card/)
   assert.match(restrictedBody, /allowed_payment_method_types\[1\]=sepa_debit/)

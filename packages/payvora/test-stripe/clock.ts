@@ -32,13 +32,13 @@ export function simulatedClock(runId: string): Clock {
   }
 }
 
-export async function stripeClock(fetchImpl: typeof fetch, secretKey: string, runId: string): Promise<Clock> {
+export async function stripeClock(fetchImpl: typeof fetch, secretKey: string, scope: string): Promise<Clock> {
   let current = new Date(CLOCK_EPOCH.getTime())
   let shortest = TWO_YEARS_MS
   const created = await stripeCall(fetchImpl, secretKey, STRIPE_API_VERSION, 'POST', '/v1/test_helpers/test_clocks', {
     frozen_time: Math.floor(current.getTime() / 1000),
-    name: `payvora-${runId}`,
-  }, `clock-${runId}`)
+    name: `payvora-${scope}`,
+  }, `clock-${scope}`)
   if (!created.ok) {
     throw new Error(stripeMessage(created.json, created.status))
   }
@@ -51,7 +51,7 @@ export async function stripeClock(fetchImpl: typeof fetch, secretKey: string, ru
     async advance(to: Date) {
       const moved = await stripeCall(fetchImpl, secretKey, STRIPE_API_VERSION, 'POST', `/v1/test_helpers/test_clocks/${id}/advance`, {
         frozen_time: Math.floor(to.getTime() / 1000),
-      }, `advance-${runId}-${to.getTime()}`)
+      }, `advance-${scope}-${to.getTime()}`)
       if (!moved.ok) {
         throw new Error(stripeMessage(moved.json, moved.status))
       }

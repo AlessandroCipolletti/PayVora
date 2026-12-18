@@ -126,7 +126,7 @@ export class FakeStripe implements StripePort {
   private readonly meters = new Map<string, { eventName: string }>()
   private readonly billedMeterEventIds = new Set<string>()
   private readonly subscriptionCoupons = new Map<string, { percentOff?: number; amountOffCents?: number; duration: 'once' | 'repeating' | 'forever'; renewalsLeft: number }>()
-  readonly contractInvoices = new Map<string, { subscriptionId: string; customFields: Array<{ name: string; value: string }>; sent: boolean }>()
+  readonly contractInvoices = new Map<string, { subscriptionId: string; customFields: Array<{ name: string; value: string }>; daysUntilDue: number; sent: boolean }>()
   readonly offSessionScript: Array<'paid' | 'requires_action' | { declineCode: string }> = []
   lastOffSessionPriceId: string | null = null
   lastOffSessionPromotionCodeId: string | null = null
@@ -273,7 +273,7 @@ export class FakeStripe implements StripePort {
       paymentIntentId: null,
       chargeId: null,
     })
-    this.contractInvoices.set(invoiceId, { subscriptionId: id, customFields: input.customFields ?? [], sent: Boolean(input.sendInvoiceEmail) })
+    this.contractInvoices.set(invoiceId, { subscriptionId: id, customFields: input.customFields ?? [], daysUntilDue: input.daysUntilDue, sent: Boolean(input.sendInvoiceEmail) })
     return { subscriptionId: id, invoiceId, hostedInvoiceUrl, untaxedCode }
   }
 

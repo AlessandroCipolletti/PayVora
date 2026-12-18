@@ -16,6 +16,9 @@ export const uiSubscriptionPromo: Scenario = {
   async run(ctx) {
     const code = `P${ctx.runId.replace(/[^A-Za-z0-9]/g, '').slice(-12).toUpperCase()}`
     const discount = await ctx.payvora.discounts.upsert({ code, kind: 'percent', percentOff: 10, duration: 'once', usageMode: 'single_global' })
+    if (!discount) {
+      throw new Error('The discount was not saved')
+    }
     const synced = await ctx.payvora.discounts.sync(discount.id)
     if (!synced?.stripePromotionCodeId) {
       throw new Error('The promotion code was not synced')

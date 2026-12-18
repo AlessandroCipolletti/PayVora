@@ -142,6 +142,51 @@ function assertTestMode(value: unknown, secretKey: string, requestId: string, se
   }
 }
 
+const STRIPE_REQUESTS_PER_SECOND = 20
+const STRIPE_IN_FLIGHT = 12
+
+export function paceStripeFetch(fetchImpl: typeof fetch, perSecond = STRIPE_REQUESTS_PER_SECOND, inFlight = STRIPE_IN_FLIGHT): typeof fetch {
+  let active = 0
+  let tokens = perSecond
+  let last = Date.now()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const waiters: Array<() => void> = []
+  const pump = () => {
+    const now = Date.now()
+    tokens = Math.min(perSecond, tokens + ((now - last) / 1000) * perSecond)
+    last = now
+    while (waiters.length > 0 && active < inFlight && tokens >= 1) {
+      tokens -= 1
+      active += 1
+      const start = waiters.shift()
+      start?.()
+    }
+    if (timer) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    if (waiters.length > 0 && active < inFlight) {
+      const waitMs = Math.max(5, Math.ceil(((1 - tokens) * 1000) / perSecond))
+      timer = setTimeout(pump, waitMs)
+    }
+  }
+  return (input, init) => new Promise((resolve, reject) => {
+    waiters.push(() => {
+      try {
+        Promise.resolve(fetchImpl(input, init)).then(resolve, reject).finally(() => {
+          active -= 1
+          pump()
+        })
+      } catch (error) {
+        active -= 1
+        reject(error)
+        pump()
+      }
+    })
+    pump()
+  })
+}
+
 export function sleep(ms: number): Promise<void> {
   if (ms <= 0) {
     return Promise.resolve()

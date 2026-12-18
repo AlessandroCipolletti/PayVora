@@ -26,9 +26,8 @@ export const trialFailures: Scenario = {
     await ctx.advanceClock(new Date(ctx.clock.now().getTime() + 25 * hour))
     ctx.assert.equal((await ctx.payvora.accounts.get(softId))?.status, 'trialing')
     if (ctx.stripeBackend.kind === 'stripe') {
-      const visa = await ctx.payvora.trials.createSetupIntent({ accountId: softId, targetPlanId: plan.id, targetInterval: 'month' })
-      await ctx.act.confirmSetup(visa.setupIntentId, { funding: 'credit' })
-      await ctx.payvora.trials.replacePaymentMethod({ accountId: softId, setupIntentId: visa.setupIntentId })
+      const setupIntentId = await ctx.act.confirmCustomerSetup(softId)
+      await ctx.payvora.trials.replacePaymentMethod({ accountId: softId, setupIntentId })
     }
     await ctx.advanceClock(new Date(ctx.clock.now().getTime() + 49 * hour))
     const converted = await ctx.payvora.accounts.get(softId)

@@ -24,7 +24,14 @@ export const meterUsageInvoice: Scenario = {
       billingThresholdMinor: 1000000,
     })
     await ctx.payvora.catalog.upsertPlanOveragePrice({ planId: plan.id, currency: 'usd', interval: 'month', unitAmountMinor: 100 })
-    await ctx.payvora.catalog.syncPlan(plan.id)
+    const synced = await ctx.payvora.catalog.syncPlan(plan.id)
+    const overage = (await ctx.payvora.store.listPlanOveragePrices(plan.id)).find((price) => price.stripePriceId)
+    if (!synced?.stripeMeterId || !synced.stripeMeterEventName || !overage?.stripePriceId) {
+      throw new Error('The metered price was not synced')
+    }
+    const shape = await ctx.act.meteredPrice(overage.stripePriceId)
+    ctx.assert.equal(shape.metered, true)
+    ctx.assert.equal(shape.meterId, synced.stripeMeterId)
     const accountId = ctx.ids.account('usage')
     await ctx.payvora.accounts.ensure(accountId)
     await ctx.payvora.accounts.updateSettings({ accountId, overageEnabled: true })
@@ -35,6 +42,7 @@ export const meterUsageInvoice: Scenario = {
       throw new Error('The metered subscription was not started')
     }
     ctx.clock.noteShortestInterval('month')
+    ctx.assert.equal(await ctx.act.billingThreshold(started.stripeSubscriptionId), 1000000)
     const usageKey = ctx.ids.idempotency('usage')
     const debit = await ctx.payvora.credits.tryDebit({ accountId, amount: 104, reason: 'use', idempotencyKey: usageKey })
     ctx.assert.equal(debit.kind, 'metered_debit')
@@ -45,6 +53,7 @@ export const meterUsageInvoice: Scenario = {
     if (ctx.stripeBackend.kind === 'fake') {
       ctx.assert.equal(events.filter((event) => event.value === 4).length, 1)
     }
+    ctx.assert.equal(await ctx.act.meterSummary(synced.stripeMeterId, started.stripeCustomerId, synced.stripeMeterEventName, ctx.clock.now()), 4)
     await ctx.act.renew(started.stripeSubscriptionId)
     let renewal = await paymentOf(ctx, accountId, 'renewal')
     const deadline = Date.now() + 15000

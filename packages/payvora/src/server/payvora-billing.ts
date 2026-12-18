@@ -320,6 +320,10 @@ export async function activateSubscription(host: ModuleHost, session: Record<str
   }))
   await host.cancelReplacedSubscription(previousSubscriptionId, session.subscription)
   await host.recordRedemption(session, 'subscription_initial')
+  const subscriptionId = typeof session.subscription === 'string' ? session.subscription : session.subscription?.id
+  if (plan.billingThresholdMinor && plan.billingThresholdMinor > 0 && subscriptionId) {
+    await host.requireStripe().updateSubscription({ subscriptionId, billingThresholdMinor: plan.billingThresholdMinor })
+  }
 }
 
 export async function cancelReplacedSubscription(host: ModuleHost, previousSubscriptionId: string | null, currentSubscriptionId: string | null | undefined): Promise<void> {
@@ -601,10 +605,15 @@ export async function onInvoicePaid(host: ModuleHost, invoice: Record<string, an
     }
   }))
   if ((resumePending || subscription.metadata.payvora_early_renewal === '1') && host.stripe) {
-    await host.stripe.updateSubscription({
-      subscriptionId: subscription.id,
-      metadata: { ...subscription.metadata, payvora_resume: '', payvora_early_renewal: '' },
-    })
+    try {
+      await host.stripe.updateSubscription({
+        subscriptionId: subscription.id,
+        metadata: { ...subscription.metadata, payvora_resume: '', payvora_early_renewal: '' },
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (!/incomplete_expired|canceled subscription/i.test(message)) throw error
+    }
   }
 }
 

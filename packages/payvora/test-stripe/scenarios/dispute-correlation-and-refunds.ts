@@ -121,19 +121,22 @@ export const disputeCorrelationAndRefunds: Scenario = {
     ctx.clock.noteShortestInterval('month')
     await ctx.act.renew(account.stripeSubscriptionId!)
     const renewal = await paymentOf(ctx, accountId, 'renewal')
-    ctx.assert.ok(renewal.providerObjectId)
+    const invoiceId = renewal.providerObjectId
+    if (!invoiceId) {
+      throw new Error('Renewal invoice was not recorded')
+    }
     ctx.assert.equal(renewal.planId, plan.id)
     ctx.assert.equal(renewal.channel, 'invoice')
     assertCharge(ctx, renewal, 2000)
 
     const invoiceRefundEvent = ctx.events.waitForEvent('payment.refunded', forAccount(accountId), 15000)
     const invoiceRefund = await ctx.payvora.admin.refund({
-      stripeInvoiceId: renewal.providerObjectId,
+      stripeInvoiceId: invoiceId,
       reason: 'invoice_universal',
     })
     ctx.assert.equal(invoiceRefund.amount, 2000)
     await invoiceRefundEvent
-    ctx.assert.equal(await ctx.act.creditNoteCount(renewal.providerObjectId), 1)
+    ctx.assert.equal(await ctx.act.creditNoteCount(invoiceId), 1)
     const updatedRenewal = (await ctx.payvora.admin.listPayments({ accountId })).items.find(
       (item: { id: string }) => item.id === renewal.id,
     )

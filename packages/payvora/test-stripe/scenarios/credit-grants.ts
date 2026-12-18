@@ -20,7 +20,7 @@ export const creditGrants: Scenario = {
     ctx.assert.equal((await ctx.payvora.credits.getBalance(accountId)).available, 100)
     assertCharge(ctx, await paymentOf(ctx, accountId, 'initial'), 2000)
 
-    const renewed = ctx.events.waitForEvent('subscription.renewed', forAccount(accountId), 15000)
+    const renewed = ctx.events.waitForEvent('subscription.renewed', forAccount(accountId), 180000)
     await ctx.act.renew(started.stripeSubscriptionId ?? '')
     await renewed
     ctx.assert.equal((await ctx.payvora.credits.getBalance(accountId)).available, 200)
@@ -64,6 +64,8 @@ export const creditGrants: Scenario = {
 }
 
 async function grantContract(ctx: ScenarioContext, accountId: string, credits: number, amount: number): Promise<void> {
+  await ctx.payvora.accounts.ensure(accountId)
+  await ctx.payvora.accounts.updateCustomer({ accountId, email: 'payvora-suite@example.com', name: 'Suite' })
   const created = await ctx.payvora.admin.createCustomContract({
     accountId,
     name: 'Grant contract',

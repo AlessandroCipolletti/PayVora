@@ -46,7 +46,7 @@ export const subscriptionDowngrade: Scenario = {
     const periodEnd = Date.parse((await ctx.payvora.accounts.get(accountId))?.currentPeriodEnd ?? '')
     ctx.assert.equal(scheduled.kind, 'scheduled')
     ctx.clock.noteShortestInterval('month')
-    const downgraded = ctx.events.waitForEvent('subscription.downgraded', forAccount(accountId), 15000)
+    const downgraded = ctx.events.waitForEvent('subscription.downgraded', forAccount(accountId), 180000)
     await ctx.advanceClock(new Date(periodEnd + 1000))
     await downgraded
     const finished = await ctx.act.scheduleStatus(scheduleId)

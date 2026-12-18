@@ -24,7 +24,7 @@ A public `RealStripe` method, a registry feature, a registry webhook, and each f
 
 ## Safety
 
-The suite stays within three customers and three subscriptions on one clock. It refuses a fourth customer or subscription create before the request is sent. Reports contain no request bodies and no key. Screenshots are skipped when the page contains the key. Cleanup deletes the objects it created. A missing key prints `skipped: PAYVORA_STRIPE_TEST_KEY is not set` and exits 0.
+The suite stays within three customers and three subscriptions on one clock. It refuses a fourth customer or subscription create before the request is sent. The API tier runs eight scenarios at once. Each scenario has its own clock, database, and webhook server, and the suite paces Stripe requests to 20 per second so the sandbox stays under its limit of 25. Reports contain no request bodies and no key. Screenshots are skipped when the page contains the key. Cleanup deletes the objects it created. A missing key prints `skipped: PAYVORA_STRIPE_TEST_KEY is not set` and exits 0.
 
 ## Unverified
 

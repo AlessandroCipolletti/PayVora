@@ -34,7 +34,7 @@ export interface ScenarioContext {
     kind: ScenarioBackend
     customer(id: string): Promise<StripeCustomerView>
   }
-  clock: { id: string; now(): Date; noteShortestInterval(interval: 'day' | 'week' | 'month' | 'year', count?: number): void }
+  clock: { id: string; now(): Date; advance(to: Date): Promise<void>; noteShortestInterval(interval: 'day' | 'week' | 'month' | 'year', count?: number): void }
   events: {
     waitForEvent(type: string, predicate: (event: ObservedEvent) => boolean, timeoutMs: number): Promise<ObservedEvent>
     deliverPendingEvents(): Promise<void>
@@ -71,6 +71,10 @@ export interface ScenarioActions {
   armOffSessionDecline(customerId: string, on: boolean): Promise<void>
   offSessionVoided(customerId: string): Promise<boolean>
   meterEvents(customerId: string): Promise<Array<{ value: number; identifier: string }>>
+  meterSummary(meterId: string, customerId: string, eventName: string, at: Date): Promise<number>
+  meteredPrice(priceId: string): Promise<{ metered: boolean; meterId: string | null }>
+  billingThreshold(subscriptionId: string): Promise<number | null>
+  contractInvoice(invoiceId: string, subscriptionId: string): Promise<{ customFields: Array<{ name: string; value: string }>; daysUntilDue: number | null; emailed: boolean }>
   couponView(couponId: string, promotionCodeId: string): Promise<{ percentOff: number | null; duration: string | null; durationInMonths: number | null; code: string | null; active: boolean }>
   versions(): string[]
   takeVersionError(): string | null
@@ -81,6 +85,8 @@ export interface ScenarioActions {
   closeDispute(paymentIntentId: string, status: 'won' | 'lost', evidence: string, amount: number): Promise<void>
   checkoutFields(sessionId: string): Promise<CheckoutFieldSnapshot>
   confirmSetup(setupIntentId: string, card?: { funding?: 'credit' | 'prepaid' | 'insufficient' | 'hard'; fingerprint?: string }): Promise<void>
+  confirmCustomerSetup(accountId: string): Promise<string>
+  replaceTrialCard(accountId: string, funding: 'insufficient' | 'hard'): Promise<void>
   payContract(invoiceId: string, kind: 'card' | 'bank_transfer'): Promise<void>
   failSetup(setupIntentId: string): Promise<void>
   noteSetupSucceeded(setupIntentId: string): Promise<void>
@@ -91,6 +97,8 @@ export interface ScenarioActions {
   mcpCheckoutUrl(databaseUrl: string, features: string, serviceId: string): Promise<string>
   armAuthentication(subscriptionId: string, on: boolean): Promise<void>
   armRenewalDecline(subscriptionId: string): Promise<void>
+  collectDeclinedRenewal(subscriptionId: string): Promise<void>
+  enterPastDue(subscriptionId: string): Promise<void>
   recoverPastDue(customerId: string, subscriptionId: string): Promise<void>
   portalFields(configurationId: string): Promise<PortalFieldSnapshot>
   scheduleEvent(scheduleId: string, type: 'subscription_schedule.completed' | 'subscription_schedule.released' | 'subscription_schedule.canceled'): Promise<string>
@@ -161,6 +169,7 @@ export interface SuiteFlags {
   events: EventDelivery
   keep: boolean
   report?: string
+  concurrency?: number
 }
 
 export interface ReportEntry {

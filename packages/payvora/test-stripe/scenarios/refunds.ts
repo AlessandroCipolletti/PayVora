@@ -46,8 +46,16 @@ export const refunds: Scenario = {
     const account = await ctx.payvora.accounts.get(accountId)
     ctx.clock.noteShortestInterval('month')
     await ctx.act.renew(account.stripeSubscriptionId)
-    const renewal = (await ctx.payvora.admin.listPayments({ accountId })).items.find((item: { type?: string }) => item.type === 'renewal')
-    ctx.assert.ok(renewal?.providerObjectId)
+    let renewal = (await ctx.payvora.admin.listPayments({ accountId })).items.find((item) => item.type === 'renewal')
+    const deadline = Date.now() + 45_000
+    while (!renewal?.providerObjectId && Date.now() < deadline) {
+      await ctx.events.deliverPendingEvents()
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      renewal = (await ctx.payvora.admin.listPayments({ accountId })).items.find((item) => item.type === 'renewal')
+    }
+    if (!renewal?.providerObjectId) {
+      throw new Error('Renewal invoice was not recorded')
+    }
     await ctx.payvora.admin.refund({ paymentLogId: renewal.id, reason: 'invoice' })
     ctx.assert.equal(await ctx.act.creditNoteCount(renewal.providerObjectId), 1)
   },
@@ -57,7 +65,7 @@ async function checkoutOneTime(ctx: ScenarioContext, accountId: string, priceId:
   const before = new Set((await ctx.payvora.admin.listPayments({ accountId })).items.map((item: { id: string }) => item.id))
   const session = await ctx.payvora.checkout.createOneTime({ accountId, priceId, ...urls })
   await ctx.act.completeCheckout(session.id)
-  const paid = (await ctx.payvora.admin.listPayments({ accountId })).items.find((item: { id: string; type?: string; providerObjectId?: string }) => item.type === 'one_time' && item.providerObjectId && !before.has(item.id))
+  const paid = (await ctx.payvora.admin.listPayments({ accountId })).items.find((item) => item.type === 'one_time' && item.providerObjectId && !before.has(item.id))
   if (!paid?.id || !paid.providerObjectId) {
     throw new Error('One-time payment was not recorded')
   }

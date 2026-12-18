@@ -281,7 +281,7 @@ test('RealStripe waits for Retry-After and retries a dropped connection', async 
   assert.ok(Date.now() - staleStart < 1000)
 })
 
-test('a test clock is sent only with a test key, and a metadata tag fills a write that had none', async () => {
+test('a test clock is sent only with a test key, and a metadata tag merges into metadata the write already sends', async () => {
   assert.throws(() => new RealStripe({ secretKey: 'sk_live_example', testMode: { customerTestClock: 'clock_1' } }), (error: PayvoraError) => error.code === 'INVALID_INPUT' && error.details.field === 'testMode')
   const bodies: string[] = []
   const fetchImpl: typeof fetch = async (_input, init) => {
@@ -298,7 +298,9 @@ test('a test clock is sent only with a test key, and a metadata tag fills a writ
   assert.match(bodies[1] ?? '', /metadata%5Baccount_id%5D=acct/)
   const tagged = new RealStripe({ secretKey: 'sk_test_example', fetchImpl, requestMetadataTag: { payvora_test_run: 'run_1' } })
   await tagged.updateCustomer({ customerId: 'cus_1', email: 'a@example.com' })
-  assert.match(bodies[2] ?? '', /metadata%5Bpayvora_test_run%5D=run_1/)
+  assert.equal((bodies[2] ?? '').includes('metadata'), false)
+  await tagged.expireCheckoutSession('cs_1')
+  assert.equal(bodies[3] ?? '', '')
   const fake = new FakeStripe({ testMode: { customerTestClock: 'clock_1' } })
   const customer = await fake.createCustomer({ accountId: 'acct' })
   assert.equal(customer.id.startsWith('cus_'), true)

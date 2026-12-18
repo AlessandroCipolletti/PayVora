@@ -24,6 +24,8 @@ export const reconcile: Scenario = {
     await ctx.act.attachIntent(released.orderId, 'failed')
     const later = new Date(ctx.clock.now().getTime() + 16 * 60 * 1000)
     await ctx.advanceClock(later)
+    // Webhook delivery stamps the attempt at the advanced time, so age it past the 15 minute reconcile window.
+    await ctx.advanceClock(new Date(ctx.clock.now().getTime() + 16 * 60 * 1000))
     if (!ctx.payvora.stripe) {
       throw new Error('Stripe is not configured')
     }
@@ -43,6 +45,10 @@ export const reconcile: Scenario = {
 async function openCheckout(ctx: ScenarioContext, name: string, priceId: string, accountId: string) {
   const quote = await ctx.payvora.quotes.create({ oneTimePriceId: priceId, accountId })
   const order = await ctx.payvora.orders.create({ quoteId: quote.id, idempotencyKey: ctx.ids.idempotency(name) })
-  const session = await ctx.payvora.orders.payCheckout({ orderId: order.orderId, accessToken: order.accessToken, idempotencyKey: ctx.ids.idempotency(`${name}-pay`), ...urls })
+  const accessToken = order.accessToken
+  if (!accessToken) {
+    throw new Error('The order access token was not returned')
+  }
+  const session = await ctx.payvora.orders.payCheckout({ orderId: order.orderId, accessToken, idempotencyKey: ctx.ids.idempotency(`${name}-pay`), ...urls })
   return { orderId: order.orderId, sessionId: session.sessionId }
 }

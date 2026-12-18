@@ -33,25 +33,25 @@ export const creditDrips: Scenario = {
     }
     ctx.assert.equal((await ctx.payvora.credits.getBalance(accountId)).available, 100)
 
-    const first = ctx.events.waitForEvent('credit.drip_issued', forAccount(accountId), 15000)
+    const first = ctx.events.waitForEvent('credit.drip_issued', forAccount(accountId), 180000)
     await ctx.advanceClock(monthLater(ctx.clock.now()))
     const issued = await first
     ctx.assert.equal(issued.data?.amount, 100)
     ctx.assert.equal((await ctx.payvora.credits.getBalance(accountId)).available, 200)
-    const second = ctx.events.waitForEvent('credit.drip_issued', forAccount(accountId), 15000)
+    const second = ctx.events.waitForEvent('credit.drip_issued', forAccount(accountId), 180000)
     await ctx.advanceClock(monthLater(ctx.clock.now()))
     await second
     ctx.assert.equal((await ctx.payvora.credits.getBalance(accountId)).available, 300)
     const previous = await ctx.payvora.store.getActiveCreditDrip(accountId)
 
-    const renewed = ctx.events.waitForEvent('subscription.renewed', forAccount(accountId), 15000)
+    const renewed = ctx.events.waitForEvent('subscription.renewed', forAccount(accountId), 180000)
     await ctx.act.renew(started.stripeSubscriptionId)
     await renewed
     assertCharge(ctx, await paymentOf(ctx, accountId, 'renewal'), 18000)
     const next = await ctx.payvora.store.getActiveCreditDrip(accountId)
     ctx.assert.ok(next && next.id !== previous?.id)
     const before = (await ctx.payvora.credits.getBalance(accountId)).available
-    const later = ctx.events.waitForEvent('credit.drip_issued', forAccount(accountId), 15000)
+    const later = ctx.events.waitForEvent('credit.drip_issued', forAccount(accountId), 180000)
     await ctx.advanceClock(monthLater(ctx.clock.now()))
     await later
     ctx.assert.equal((await ctx.payvora.credits.getBalance(accountId)).available, before + 100)

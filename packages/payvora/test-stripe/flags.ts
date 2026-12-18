@@ -9,7 +9,7 @@ export function parseFlags(argv: string[]): SuiteFlags {
       continue
     }
     const value = argv[index + 1]
-    if (arg === '--scenario' || arg === '--feature' || arg === '--tier' || arg === '--backend' || arg === '--events' || arg === '--report') {
+    if (arg === '--scenario' || arg === '--feature' || arg === '--tier' || arg === '--backend' || arg === '--events' || arg === '--report' || arg === '--concurrency') {
       if (!value || value.startsWith('--')) {
         throw new Error(`${arg} needs a value`)
       }
@@ -40,6 +40,13 @@ export function parseFlags(argv: string[]): SuiteFlags {
       }
       if (arg === '--report') {
         flags.report = value
+      }
+      if (arg === '--concurrency') {
+        const count = Number(value)
+        if (!Number.isInteger(count) || count < 1) {
+          throw new Error('--concurrency must be a positive integer')
+        }
+        flags.concurrency = count
       }
       continue
     }

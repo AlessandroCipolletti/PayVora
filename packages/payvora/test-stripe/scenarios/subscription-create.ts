@@ -48,7 +48,6 @@ export const subscriptionCreate: Scenario = {
     ctx.assert.equal(fields.metadata.accountId, accountId)
     ctx.assert.equal(fields.allowPromotionCodes, true)
     ctx.assert.equal(fields.trialPeriodDays, 14)
-    ctx.assert.equal(fields.billingThresholdMinor, 500)
     ctx.assert.equal(fields.additionalPriceId, overage?.stripePriceId)
     const setup = await ctx.payvora.trials.createSetupIntent({ accountId, targetPlanId: plan.id, targetInterval: 'month' })
     await ctx.act.confirmSetup(setup.setupIntentId)
@@ -60,7 +59,7 @@ export const subscriptionCreate: Scenario = {
       targetPlanId: plan.id,
       targetInterval: 'month',
     })
-    const converted = ctx.events.waitForEvent('trial.converted', forAccount(accountId), 15000)
+    const converted = ctx.events.waitForEvent('trial.converted', forAccount(accountId), 180000)
     await ctx.advanceClock(new Date(ctx.clock.now().getTime() + 2 * 60 * 60 * 1000))
     await converted
     const account = await ctx.payvora.accounts.get(accountId)
@@ -73,6 +72,7 @@ export const subscriptionCreate: Scenario = {
     ctx.assert.equal(stillOpen.subscription ?? null, null)
     ctx.assert.equal(typeof subscription.default_payment_method, 'string')
     ctx.assert.ok(subscription.default_payment_method)
+    ctx.assert.equal(await ctx.act.billingThreshold(subscription.id), 500)
     assertCharge(ctx, await paymentOf(ctx, accountId, 'initial'), 0)
   },
 }

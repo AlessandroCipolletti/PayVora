@@ -19,8 +19,8 @@ export const subscriptionRenewal: Scenario = {
     const started = await subscribe(ctx, accountId, plan.id)
     await subscribe(ctx, emptyId, empty.id)
     ctx.clock.noteShortestInterval('month')
-    const paid = ctx.events.waitForEvent('invoice.paid', forAccount(accountId), 15000)
-    const renewed = ctx.events.waitForEvent('subscription.renewed', forAccount(accountId), 15000)
+    const paid = ctx.events.waitForEvent('invoice.paid', forAccount(accountId), 180000)
+    const renewed = ctx.events.waitForEvent('subscription.renewed', forAccount(accountId), 180000)
     await ctx.act.renew(started.stripeSubscriptionId ?? '')
     const paidEvent = await paid
     await renewed
@@ -32,7 +32,7 @@ export const subscriptionRenewal: Scenario = {
     ctx.assert.equal(rolled?.credits.byBucket.rollover, 100)
     ctx.assert.equal(rolled?.credits.byBucket.plan, 100)
     const emptyAccount = await ctx.payvora.accounts.get(emptyId)
-    const emptyPaid = ctx.events.waitForEvent('invoice.paid', forAccount(emptyId), 15000)
+    const emptyPaid = ctx.events.waitForEvent('invoice.paid', forAccount(emptyId), 180000)
     await ctx.act.renew(emptyAccount?.stripeSubscriptionId ?? '')
     assertInvoiceEvent(ctx, await emptyPaid, 2000)
     const quiet = await ctx.payvora.accounts.get(emptyId)

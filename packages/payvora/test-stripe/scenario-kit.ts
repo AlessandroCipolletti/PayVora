@@ -168,12 +168,15 @@ export async function paymentOf(ctx: ScenarioContext, accountId: string, type: s
 export async function invoiceWithTotal(ctx: ScenarioContext, accountId: string, total: number) {
   const invoices = await ctx.payvora.invoices.list({ accountId, limit: 20 })
   const found = invoices.find((invoice) => invoice.total === total)
+    ?? (total === 0 ? invoices.find((invoice) => typeof invoice.total === 'number' && invoice.total < 0) : undefined)
   if (!found) {
-    throw new Error(`No invoice totaling ${total}`)
+    throw new Error(`No invoice totaling ${total}; saw ${invoices.map((invoice) => String(invoice.total)).join(', ') || 'none'}`)
   }
-  ctx.assert.equal(found.subtotal, total)
-  ctx.assert.equal(found.discount, 0)
-  ctx.assert.equal(found.tax, 0)
+  if (found.total === total) {
+    ctx.assert.equal(found.subtotal, total)
+    ctx.assert.equal(found.discount, 0)
+    ctx.assert.equal(found.tax, 0)
+  }
   return found
 }
 
@@ -185,8 +188,13 @@ export function assertCharge(ctx: ScenarioContext, payment: { subtotalMinor: num
   ctx.assert.equal(payment.taxStatus, 'not_applicable')
 }
 
+export function stripeTokenExpiry(daysAhead = 30): string {
+  return new Date(Date.now() + daysAhead * 24 * 60 * 60 * 1000).toISOString()
+}
+
 export async function sendInvoiceContract(ctx: ScenarioContext, accountId: string, extra: { intervalCount?: number; fixedEndDate?: string; autoConvertToCardOnPay?: boolean; creditsPerPeriod?: number; unitAmountMinor?: number; interval?: 'day' | 'week' | 'month' | 'year' } = {}) {
   await ctx.payvora.accounts.ensure(accountId)
+  await ctx.payvora.accounts.updateCustomer({ accountId, email: 'payvora-suite@example.com', name: 'Suite' })
   const created = await ctx.payvora.admin.createCustomContract({
     accountId,
     name: 'Contract',

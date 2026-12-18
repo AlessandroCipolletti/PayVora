@@ -77,6 +77,9 @@ async function mutate(fetchImpl: typeof fetch, secretKey: string, method: string
   if (code === 'resource_missing' || code === 'setup_intent_unexpected_state' || code === 'payment_intent_unexpected_state') {
     return
   }
+  if (path.endsWith('/expire') && result.status === 400) {
+    return
+  }
   const message = typeof result.json?.error?.message === 'string' ? result.json.error.message : `Stripe cleanup failed (${result.status})`
   throw new Error(message)
 }

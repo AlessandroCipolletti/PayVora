@@ -11,12 +11,12 @@ import { suiteTaxRateBps } from './address.js'
 import { scenarios } from './catalog.js'
 import { createActions } from './act.js'
 import { cleanupCreated, runJanitor } from './cleanup.js'
-import { simulatedClock, stripeClock, type Clock } from './clock.js'
+import { CLOCK_EPOCH, simulatedClock, stripeClock, type Clock } from './clock.js'
 import { deliverEvents, startCliListener, type CliListener } from './events.js'
 import { cards } from './cards.js'
 import { runProbes, type ProbeResult } from './probes.js'
 import { createRunId, markdownSummary, writeReport } from './report.js'
-import { createStripeSession, redact, stripeCall, wrapStripeFetch, type StripeSession } from './safety.js'
+import { createStripeSession, paceStripeFetch, redact, stripeCall, wrapStripeFetch, type StripeSession } from './safety.js'
 import { STRIPE_API_VERSION } from '../dist/stripe/version.js'
 import { startServer, type LocalServer } from './server.js'
 import type { ReportEntry, Scenario, ScenarioAssert, ScenarioBackend, ScenarioContext, SuiteFlags } from './types.js'
@@ -26,6 +26,10 @@ const UI_TIMEOUT_MS = 8 * 60 * 1000
 const API_DEADLINE_MS = 150 * 60 * 1000
 const CLI_DEADLINE_MS = 40 * 60 * 1000
 const UI_DEADLINE_MS = 70 * 60 * 1000
+const API_STRIPE_WORKERS = 8
+const CHECKOUT_UI_WORKERS = 2
+const CLI_STRIPE_WORKERS = 4
+const FAKE_WORKERS = 8
 
 export async function runSuite(flags: SuiteFlags, secretKey: string): Promise<number> {
   const runId = createRunId()
@@ -38,44 +42,52 @@ export async function runSuite(flags: SuiteFlags, secretKey: string): Promise<nu
     throw new Error('No scenarios match the filters')
   }
   const wantsStripe = chosen.some((scenario) => backendsFor(scenario, flags).includes('stripe'))
-  const server = await startServer()
   const seenEvents = new Set<string>()
-  let listener: CliListener | undefined
   let probes: ProbeResult[] = []
-  const entries: ReportEntry[] = []
+  const jobs: Array<{ scenario: Scenario; backend: ScenarioBackend; index: number }> = []
+  for (const scenario of chosen) {
+    for (const backend of backendsFor(scenario, flags)) {
+      jobs.push({ scenario, backend, index: jobs.length })
+    }
+  }
+  const entries: Array<ReportEntry | undefined> = new Array(jobs.length)
   const started = Date.now()
-  try {
-    if (wantsStripe) {
-      const session = createStripeSession()
-      const fetchImpl = wrapStripeFetch(fetch, secretKey, session)
-      await runJanitor(fetchImpl, secretKey)
-      probes = await runProbes(fetchImpl, secretKey)
-      if (flags.events === 'cli') {
-        listener = await startCliListener(server.baseUrl, secretKey)
-      }
-    }
-    for (const scenario of chosen) {
-      for (const backend of backendsFor(scenario, flags)) {
-        if (Date.now() - started > deadlineMs(flags)) {
-          entries.push(entry(scenario, backend, 'failed', 'The suite deadline elapsed', 0, []))
-          continue
-        }
-        entries.push(await runOne(scenario, backend, flags, secretKey, runId, server, probes, seenEvents, listener?.secret))
-      }
-    }
-  } finally {
-    await listener?.stop().catch(() => undefined)
-    await server.close()
+  const paced = paceStripeFetch(fetch)
+  if (wantsStripe) {
+    const session = createStripeSession()
+    const fetchImpl = wrapStripeFetch(paced, secretKey, session)
+    await runJanitor(fetchImpl, secretKey)
+    probes = await runProbes(fetchImpl, secretKey)
   }
-  const summary = markdownSummary(entries)
+  const stripeJobs = jobs.filter((job) => job.backend === 'stripe')
+  const fakeJobs = jobs.filter((job) => job.backend === 'fake')
+  const runJob = async (job: { scenario: Scenario; backend: ScenarioBackend; index: number }) => {
+    if (Date.now() - started > deadlineMs(flags)) {
+      entries[job.index] = entry(job.scenario, job.backend, 'failed', 'The suite deadline elapsed', 0, [])
+    } else {
+      entries[job.index] = await runOne(job.scenario, job.backend, flags, secretKey, runId, paced, probes, seenEvents)
+    }
+    const report = entries[job.index]
+    if (report) {
+      const seconds = Math.round(report.durationMs / 1000)
+      const reason = report.reason ? ` — ${report.reason.slice(0, 180)}` : ''
+      console.error(`${report.id} ${report.backend} ${report.status} (${seconds}s)${reason}`)
+    }
+  }
+  await Promise.all([
+    pooled(stripeJobs, Math.min(stripeWorkers(flags), Math.max(stripeJobs.length, 1)), runJob),
+    pooled(fakeJobs, Math.min(FAKE_WORKERS, Math.max(fakeJobs.length, 1)), runJob),
+  ])
+  const summary = markdownSummary(entries.filter((item): item is ReportEntry => item !== undefined))
   console.log(summary)
+  const finished = entries.filter((item): item is ReportEntry => item !== undefined)
   if (flags.report) {
-    writeReport(flags.report, runId, entries)
+    writeReport(flags.report, runId, finished)
   }
-  return entries.some((item) => item.status === 'failed') ? 1 : 0
+  return finished.some((item) => item.status === 'failed') ? 1 : 0
 }
 
-async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: SuiteFlags, secretKey: string, runId: string, server: LocalServer, probes: ProbeResult[], seenEvents: Set<string>, cliSecret?: string): Promise<ReportEntry> {
+async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: SuiteFlags, secretKey: string, runId: string, fetchImpl: typeof fetch, probes: ProbeResult[], seenEvents: Set<string>): Promise<ReportEntry> {
   if (scenario.skipReason) {
     return entry(scenario, backend, 'skipped', scenario.skipReason, 0, [])
   }
@@ -87,7 +99,7 @@ async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: Suite
   const attempts = scenario.tier === 'checkout-ui' ? 2 : 1
   let report: ReportEntry | undefined
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    report = await runAttempt(scenario, backend, flags, secretKey, runId, server, seenEvents, cliSecret)
+    report = await runAttempt(scenario, backend, flags, secretKey, runId, fetchImpl, seenEvents)
     if (report.status !== 'failed') {
       return report
     }
@@ -95,7 +107,7 @@ async function runOne(scenario: Scenario, backend: ScenarioBackend, flags: Suite
   return report ?? entry(scenario, backend, 'failed', 'Scenario failed', 0, [])
 }
 
-async function runAttempt(scenario: Scenario, backend: ScenarioBackend, flags: SuiteFlags, secretKey: string, runId: string, server: LocalServer, seenEvents: Set<string>, cliSecret?: string): Promise<ReportEntry> {
+async function runAttempt(scenario: Scenario, backend: ScenarioBackend, flags: SuiteFlags, secretKey: string, runId: string, fetchImpl: typeof fetch, seenEvents: Set<string>): Promise<ReportEntry> {
   const started = Date.now()
   const session = createStripeSession()
   const directory = mkdtempSync(join(tmpdir(), 'payvora-stripe-'))
@@ -103,11 +115,17 @@ async function runAttempt(scenario: Scenario, backend: ScenarioBackend, flags: S
   let payvora: Payvora | undefined
   let clock: Clock | undefined
   let wrapped: typeof fetch | undefined
+  let server: LocalServer | undefined
+  let listener: CliListener | undefined
   let report: ReportEntry | undefined
   try {
-    const webhookSecret = cliSecret ?? `whsec_${randomBytes(16).toString('hex')}`
-    wrapped = wrapStripeFetch(fetch, secretKey, session)
-    clock = backend === 'stripe' ? await stripeClock(wrapped, secretKey, runId) : simulatedClock(runId)
+    server = await startServer()
+    if (flags.events === 'cli' && backend === 'stripe') {
+      listener = await startCliListener(server.baseUrl, secretKey)
+    }
+    const webhookSecret = listener?.secret ?? `whsec_${randomBytes(16).toString('hex')}`
+    wrapped = wrapStripeFetch(fetchImpl, secretKey, session)
+    clock = backend === 'stripe' ? await stripeClock(wrapped, secretKey, `${runId}-${scenario.id}`) : simulatedClock(runId)
     const activeClock = clock
     const fake = backend === 'fake' ? new FakeStripe({ testMode: { customerTestClock: activeClock.id }, now: () => activeClock.now() }) : undefined
     if (fake && scenario.tax?.mode === 'stripe_tax') {
@@ -153,7 +171,7 @@ async function runAttempt(scenario: Scenario, backend: ScenarioBackend, flags: S
         return { accountId, isOwner: role === 'owner' || role === 'admin', isAdmin: role === 'admin' }
       },
     })
-    const since = Math.floor(Date.now() / 1000) - 30
+    const since = Math.floor(CLOCK_EPOCH.getTime() / 1000)
     const ctx = createContext({ payvora, scenarioBackend: backend, fake, clock, server, secretKey, wrapped, webhookSecret, runId, since, session, seenEvents, flags, databaseUrl })
     await withTimeout(scenario.run(ctx), scenario.tier === 'checkout-ui' ? UI_TIMEOUT_MS : API_TIMEOUT_MS, scenario.id)
     await ctx.events.deliverPendingEvents()
@@ -179,6 +197,8 @@ async function runAttempt(scenario: Scenario, backend: ScenarioBackend, flags: S
     if (!flags.keep) {
       await clock?.close().catch(() => undefined)
     }
+    await listener?.stop().catch(() => undefined)
+    await server?.close().catch(() => undefined)
     await payvora?.close().catch(() => undefined)
     rmSync(directory, { recursive: true, force: true })
   }
@@ -260,6 +280,7 @@ function createContext(input: {
     dryRun: options?.dryRun ?? false,
     enableTaxOnExistingSubscriptions: options?.enableTaxOnExistingSubscriptions,
   })
+  const executionId = randomBytes(3).toString('hex')
   const advanceClock = async (to: Date) => {
     const delta = to.getTime() - input.clock.now().getTime()
     if (delta < 0) {
@@ -287,6 +308,7 @@ function createContext(input: {
     checkoutBodies: () => input.session.checkoutBodies,
     deliverPendingEvents,
     advanceClock,
+    moveClock: (to) => input.clock.advance(to),
     runId: input.runId,
   })
   return {
@@ -299,6 +321,7 @@ function createContext(input: {
     clock: {
       id: input.clock.id,
       now: () => input.clock.now(),
+      advance: (to) => input.clock.advance(to),
       noteShortestInterval: (interval, count) => input.clock.noteShortestInterval(interval, count),
     },
     events: {
@@ -319,7 +342,7 @@ function createContext(input: {
       slug: (name) => scoped(input.runId, name),
       lookupKey: (name) => scoped(input.runId, name),
       meterEvent: (name) => scoped(input.runId, name),
-      idempotency: (name) => `${input.runId}:${name}`,
+      idempotency: (name) => `${input.runId}:${executionId}:${name}`,
     },
   }
 }
@@ -341,7 +364,7 @@ async function readCustomer(backend: ScenarioBackend, fake: FakeStripe | undefin
 }
 
 function waitForEvent(payvora: Payvora, type: string, predicate: (event: { type: string; accountId?: string | null; data?: Record<string, unknown> }) => boolean, timeoutMs: number): Promise<{ type: string; accountId?: string | null; data?: Record<string, unknown> }> {
-  return new Promise((resolve, reject) => {
+  const promise = new Promise<{ type: string; accountId?: string | null; data?: Record<string, unknown> }>((resolve, reject) => {
     const timer = setTimeout(() => {
       payvora.events.off(type as '*', handler)
       reject(new Error(`timed out waiting for ${type}`))
@@ -356,6 +379,8 @@ function waitForEvent(payvora: Payvora, type: string, predicate: (event: { type:
     }
     payvora.events.on(type as '*', handler)
   })
+  void promise.catch(() => undefined)
+  return promise
 }
 
 function withTimeout(work: Promise<void>, timeoutMs: number, id: string): Promise<void> {
@@ -369,6 +394,37 @@ function withTimeout(work: Promise<void>, timeoutMs: number, id: string): Promis
       reject(error)
     })
   })
+}
+
+function stripeWorkers(flags: SuiteFlags): number {
+  if (flags.concurrency) {
+    return flags.concurrency
+  }
+  if (flags.events === 'cli') {
+    return CLI_STRIPE_WORKERS
+  }
+  if (flags.tier === 'checkout-ui') {
+    return CHECKOUT_UI_WORKERS
+  }
+  return API_STRIPE_WORKERS
+}
+
+async function pooled<T>(items: T[], limit: number, run: (item: T) => Promise<void>): Promise<void> {
+  if (items.length === 0 || limit < 1) {
+    return
+  }
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const index = next
+      next += 1
+      if (index >= items.length) {
+        return
+      }
+      await run(items[index]!)
+    }
+  })
+  await Promise.all(workers)
 }
 
 function selected(scenario: Scenario, flags: SuiteFlags): boolean {

@@ -17,7 +17,7 @@ export const creditReservations: Scenario = {
     await subscribe(ctx, accountId, plan.id)
     ctx.clock.noteShortestInterval('month')
 
-    const reserved = ctx.events.waitForEvent('credit.reserved', forAccount(accountId), 15000)
+    const reserved = ctx.events.waitForEvent('credit.reserved', forAccount(accountId), 180000)
     const held = await postJson(ctx, `/v1/accounts/${accountId}/credits/reservations`, accountId, {
       amount: 30,
       reason: 'http-hold',
@@ -28,7 +28,7 @@ export const creditReservations: Scenario = {
     const heldId = typeof held.json?.id === 'string' ? held.json.id : ''
     ctx.assert.ok(heldId)
     await expectBalance(ctx, accountId, 70, 30)
-    const captured = ctx.events.waitForEvent('credit.captured', forAccount(accountId), 15000)
+    const captured = ctx.events.waitForEvent('credit.captured', forAccount(accountId), 180000)
     await ctx.payvora.credits.capture({ reservationId: heldId, accountId, idempotencyKey: ctx.ids.idempotency('http-capture') })
     ctx.assert.equal((await captured).data?.amount, 30)
     await expectBalance(ctx, accountId, 70, 0)
@@ -43,14 +43,14 @@ export const creditReservations: Scenario = {
 
     const released = await ctx.payvora.credits.reserve({ accountId, amount: 10, reason: 'release', idempotencyKey: ctx.ids.idempotency('release') })
     await expectBalance(ctx, accountId, 15, 10)
-    const returned = ctx.events.waitForEvent('credit.released', forAccount(accountId), 15000)
+    const returned = ctx.events.waitForEvent('credit.released', forAccount(accountId), 180000)
     await ctx.payvora.credits.release({ reservationId: released.id, accountId, reason: 'cancel', idempotencyKey: ctx.ids.idempotency('release-do') })
     ctx.assert.equal((await returned).data?.amount, 10)
     await expectBalance(ctx, accountId, 25, 0)
 
     await ctx.payvora.credits.reserve({ accountId, amount: 10, reason: 'expire', idempotencyKey: ctx.ids.idempotency('expire'), ttlSeconds: 60 })
     await expectBalance(ctx, accountId, 15, 10)
-    const expired = ctx.events.waitForEvent('credit.reservation_expired', forAccount(accountId), 15000)
+    const expired = ctx.events.waitForEvent('credit.reservation_expired', forAccount(accountId), 180000)
     await ctx.advanceClock(daysLater(ctx.clock.now(), 1))
     await expired
     await expectBalance(ctx, accountId, 25, 0)

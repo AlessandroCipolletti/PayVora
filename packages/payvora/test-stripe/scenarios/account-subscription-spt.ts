@@ -1,4 +1,4 @@
-import { assertCharge, forAccount, paidPlan, paymentOf, rejectionCode } from '../scenario-kit.js'
+import { assertCharge, forAccount, paidPlan, paymentOf, rejectionCode, stripeTokenExpiry } from '../scenario-kit.js'
 import type { Scenario } from '../types.js'
 
 export const accountSubscriptionSpt: Scenario = {
@@ -17,7 +17,7 @@ export const accountSubscriptionSpt: Scenario = {
     const accountId = ctx.ids.account('spt-sub')
     const beforeUnix = Math.floor(ctx.clock.now().getTime() / 1000)
 
-    const token = await ctx.act.issueGrantedToken({ amountCap: 2000, currency: 'usd', expiresAt: '2027-12-01T00:00:00.000Z' })
+    const token = await ctx.act.issueGrantedToken({ amountCap: 2000, currency: 'usd', expiresAt: stripeTokenExpiry() })
     const stripe = ctx.payvora.stripe
     if (!stripe) {
       throw new Error('Stripe is not configured')
@@ -27,7 +27,7 @@ export const accountSubscriptionSpt: Scenario = {
     ctx.assert.equal(verified.currency, 'usd')
     ctx.assert.equal(verified.used, false)
 
-    const activated = ctx.events.waitForEvent('subscription.created', forAccount(accountId), 15000)
+    const activated = ctx.events.waitForEvent('subscription.created', forAccount(accountId), 180000)
     const subscribed = await ctx.payvora.purchases.paySubscription({
       accountId,
       planId: plan.id,
@@ -56,7 +56,7 @@ export const accountSubscriptionSpt: Scenario = {
     const liveSub = await stripe.retrieveSubscription(subscriptionId)
     ctx.assert.equal(liveSub.id, subscriptionId)
 
-    const duplicateToken = await ctx.act.issueGrantedToken({ amountCap: 2000, currency: 'usd', expiresAt: '2027-12-01T00:00:00.000Z' })
+    const duplicateToken = await ctx.act.issueGrantedToken({ amountCap: 2000, currency: 'usd', expiresAt: stripeTokenExpiry() })
     ctx.assert.equal(await rejectionCode(() => ctx.payvora.purchases.paySubscription({
       accountId,
       planId: plan.id,
@@ -66,7 +66,7 @@ export const accountSubscriptionSpt: Scenario = {
       sharedPaymentToken: duplicateToken,
     })), 'INVALID_SUBSCRIPTION_CHANGE')
 
-    const renewed = ctx.events.waitForEvent('subscription.renewed', forAccount(accountId), 60000)
+    const renewed = ctx.events.waitForEvent('subscription.renewed', forAccount(accountId), 180000)
     await ctx.act.renew(subscriptionId)
     await renewed
 

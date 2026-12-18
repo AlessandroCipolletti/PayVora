@@ -1,4 +1,4 @@
-import { codeOf, registerGuestService } from '../scenario-kit.js'
+import { codeOf, registerGuestService, stripeTokenExpiry } from '../scenario-kit.js'
 import type { Scenario } from '../types.js'
 
 export const guestFulfillment: Scenario = {
@@ -18,7 +18,7 @@ export const guestFulfillment: Scenario = {
     if (!order.accessToken) {
       throw new Error('The order access token was not returned')
     }
-    const token = await ctx.act.issueGrantedToken({ amountCap: 500, currency: 'usd', expiresAt: '2027-12-01T00:00:00.000Z' })
+    const token = await ctx.act.issueGrantedToken({ amountCap: 500, currency: 'usd', expiresAt: stripeTokenExpiry() })
     const paid = await ctx.payvora.orders.paySpt({ orderId: order.orderId, accessToken: order.accessToken, sharedPaymentToken: token, idempotencyKey: ctx.ids.idempotency('job-spt') })
     ctx.assert.equal(paid.paymentStatus, 'paid')
     ctx.assert.equal(paid.fulfillmentStatus, 'queued')

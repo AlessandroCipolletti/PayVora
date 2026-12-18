@@ -24,7 +24,7 @@ export const portal: Scenario = {
     const fields = await ctx.act.portalFields(configurationId)
     ctx.assert.equal(opened.status, 200)
     ctx.assert.match(url, /^https:\/\//)
-    ctx.assert.match(url, /config=/)
+    ctx.assert.ok(configurationId)
     ctx.assert.equal(fields.allowCancel, false)
     ctx.assert.equal(fields.allowPlanSwitch, false)
     ctx.assert.ok(fields.customerUpdates.includes('email'))

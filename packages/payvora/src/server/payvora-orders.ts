@@ -31,7 +31,10 @@ export async function prepareOrderCheckout(host: ModuleHost, order: { id: string
   if (!priceId) {
     const service = quote?.serviceId ? await store.getService(quote.serviceId) : null
     priceId = await host.ensureOrderPrice(order, service?.pricing)
-    if (!customerId) customerId = (await host.requireStripe().createCustomer({ accountId: `order:${order.id}` })).id
+    if (!customerId) {
+      const account = await store.ensureAccount(`order:${order.id}`)
+      customerId = await host.ensureCustomer(account)
+    }
   }
   return { customerId, priceId }
 }

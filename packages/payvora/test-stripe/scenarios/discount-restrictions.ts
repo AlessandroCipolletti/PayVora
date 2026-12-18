@@ -23,6 +23,9 @@ export const discountRestrictions: Scenario = {
       policy: 'first_subscription_only',
       usageMode: 'single_global',
     })
+    if (!limited) {
+      throw new Error('The limited discount was not saved')
+    }
     const fresh = ctx.ids.account('fresh')
     ctx.assert.equal((await ctx.payvora.discounts.validate({ code: 'LIMITED', context: 'subscription', planId: plan.id, accountId: fresh })).code, 'LIMITED')
     ctx.assert.equal(await rejectionCode(() => ctx.payvora.discounts.validate({ code: 'LIMITED', context: 'subscription', planId: other.id, accountId: fresh })), 'DISCOUNT_CODE_NOT_APPLICABLE')
@@ -34,6 +37,9 @@ export const discountRestrictions: Scenario = {
     ctx.assert.equal(await rejectionCode(() => ctx.payvora.discounts.validate({ code: 'LIMITED', context: 'subscription', planId: plan.id, accountId: fresh })), 'DISCOUNT_ALREADY_USED')
 
     const capped = await ctx.payvora.discounts.upsert({ code: 'CAPPED', kind: 'percent', percentOff: 10, duration: 'once', usageMode: 'once_per_user', maxRedemptions: 1 })
+    if (!capped) {
+      throw new Error('The capped discount was not saved')
+    }
     await ctx.payvora.discounts.sync(capped.id)
     const cappedAccount = ctx.ids.account('capped')
     const cappedSession = await ctx.payvora.checkout.createSubscription({ accountId: cappedAccount, planId: plan.id, billingInterval: 'month', promotionCode: 'CAPPED', userId: 'buyer-one', ...urls })
@@ -53,6 +59,9 @@ export const discountRestrictions: Scenario = {
     ctx.assert.equal(await rejectionCode(() => ctx.payvora.checkout.createOneTime({ accountId, priceId: once.id, promotionCode: 'SMALL', ...urls })), 'DISCOUNT_CODE_NOT_APPLICABLE')
 
     const retired = await ctx.payvora.discounts.upsert({ code: 'RETIRED', kind: 'percent', percentOff: 5, duration: 'once', usageMode: 'single_global' })
+    if (!retired) {
+      throw new Error('The retired discount was not saved')
+    }
     const synced = await ctx.payvora.discounts.sync(retired.id)
     await ctx.payvora.discounts.deactivate(retired.id)
     if (synced?.stripeCouponId && synced.stripePromotionCodeId) {

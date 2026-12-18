@@ -281,7 +281,14 @@ async function processDue(host: ModuleHost, input: { reminderLeadHours?: number;
       const current = await store.getTrial(trial.id)
       if (!current || (current.status !== 'active' && current.status !== 'converting')) return
       if (current.status === 'converting' && current.nextChargeAt && current.nextChargeAt > now.toISOString()) return
-      const outcome = await attemptCharge(host, current, delays, now)
+      let outcome: 'converted' | 'failed' | 'retrying'
+      try {
+        outcome = await attemptCharge(host, current, delays, now)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : ''
+        if (!/declin|insufficient funds/i.test(message)) throw error
+        outcome = 'retrying'
+      }
       if (outcome === 'converted') converted.push(current.accountId)
       if (outcome === 'failed') failed.push(current.accountId)
       if (outcome === 'retrying') retrying.push(current.accountId)
@@ -351,7 +358,7 @@ async function chargeTrial(host: ModuleHost, trial: TrialRow, offSession: boolea
     throw new PayvoraError('INVALID_INPUT', { field: 'paymentMethodId' })
   }
   const promotionCodeId = await promotionFor(host, trial, plan.id, price.currency)
-  return taxedSubscriptionOffSession(host, {
+  const created = await taxedSubscriptionOffSession(host, {
     customerId: account.stripeCustomerId,
     priceId: price.stripePriceId,
     paymentMethodId: trial.paymentMethodId,
@@ -366,6 +373,10 @@ async function chargeTrial(host: ModuleHost, trial: TrialRow, offSession: boolea
       creditsPerPeriod: String(plan.creditsPerPeriod),
     },
   })
+  if (plan.billingThresholdMinor && plan.billingThresholdMinor > 0 && created.subscriptionId) {
+    await host.requireStripe().updateSubscription({ subscriptionId: created.subscriptionId, billingThresholdMinor: plan.billingThresholdMinor })
+  }
+  return created
 }
 
 async function completeFromSubscription(host: ModuleHost, subscription: StripeSubscription): Promise<void> {
@@ -494,5 +505,6 @@ function declineCodeOf(error: unknown): string {
   if (!isPayvoraError(error)) return 'charge_failed'
   const declineCode = error.details.declineCode
   if (typeof declineCode === 'string' && declineCode) return declineCode
+  if (/insufficient funds/i.test(error.message)) return 'insufficient_funds'
   return error.code === 'CARD_DECLINED' ? 'card_declined' : error.code
 }

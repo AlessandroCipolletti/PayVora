@@ -19,6 +19,9 @@ export const discountSync: Scenario = {
       durationInMonths: 3,
       usageMode: 'single_global',
     })
+    if (!discount) {
+      throw new Error('The discount was not saved')
+    }
     const synced = await ctx.payvora.discounts.sync(discount.id)
     const again = await ctx.payvora.discounts.sync(discount.id)
     if (!synced?.stripeCouponId || !synced.stripePromotionCodeId || !again?.stripeCouponId) {

@@ -58,6 +58,9 @@ async function start(ctx: ScenarioContext, planId: string, duration: 'once' | 'r
     durationInMonths: duration === 'repeating' ? 2 : null,
     usageMode: 'single_global',
   })
+  if (!discount) {
+    throw new Error('The discount was not saved')
+  }
   await ctx.payvora.discounts.sync(discount.id)
   const accountId = ctx.ids.account(name)
   const session = await ctx.payvora.checkout.createSubscription({ accountId, planId, billingInterval: 'month', promotionCode: code, ...urls })

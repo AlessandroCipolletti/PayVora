@@ -16,6 +16,7 @@ export { STRIPE_API_VERSION } from './version.js'
  */
 export class RealStripe implements StripePort {
   private readonly options: { secretKey: string; fetchImpl?: typeof fetch; requestMetadataTag?: RequestMetadataTag; apiVersion: string; testMode?: { customerTestClock?: string } }
+  private readonly checkoutSessions = new Map<string, { id: string; url: string }>()
 
   constructor(options: { secretKey: string; fetchImpl?: typeof fetch; requestMetadataTag?: RequestMetadataTag; apiVersion?: string; testMode?: { customerTestClock?: string } }) {
     const apiVersion = options.apiVersion ?? STRIPE_API_VERSION
@@ -30,22 +31,27 @@ export class RealStripe implements StripePort {
   }
 
   private tag(body?: Record<string, unknown>): Record<string, unknown> | undefined {
-    if (!this.options.requestMetadataTag) {
+    if (!this.options.requestMetadataTag || !body) {
       return body
     }
-    if (body?.metadata !== undefined && (typeof body.metadata !== 'object' || body.metadata === null || Array.isArray(body.metadata))) {
+    if (typeof body.metadata !== 'object' || body.metadata === null || Array.isArray(body.metadata)) {
       return body
     }
     const extra = typeof this.options.requestMetadataTag === 'function' ? this.options.requestMetadataTag() : this.options.requestMetadataTag
     if (!extra || !Object.keys(extra).length) {
       return body
     }
-    const current = body?.metadata && typeof body.metadata === 'object' && !Array.isArray(body.metadata) ? body.metadata as Record<string, string> : {}
-    const metadata = { ...current, ...extra }
-    if (!body) {
-      return { metadata }
-    }
-    return { ...body, metadata }
+    return { ...body, metadata: { ...(body.metadata as Record<string, string>), ...extra } }
+  }
+
+  private async customerCard(customerId: string): Promise<string | null> {
+    const customer = await this.request('GET', `/customers/${customerId}`)
+    const configured = customer.invoice_settings?.default_payment_method
+    if (typeof configured === 'string' && configured) return configured
+    if (configured && typeof configured === 'object' && typeof configured.id === 'string') return configured.id
+    const listed = await this.request('GET', `/customers/${customerId}/payment_methods?type=card&limit=1`)
+    const id = listed.data?.[0]?.id
+    return typeof id === 'string' ? id : null
   }
 
   private async request(method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<any> {
@@ -165,6 +171,8 @@ export class RealStripe implements StripePort {
       display_name: input.displayName,
       event_name: input.eventName,
       default_aggregation: { formula: 'sum' },
+      customer_mapping: { type: 'by_id', event_payload_key: 'stripe_customer_id' },
+      value_settings: { event_payload_key: 'value' },
     })
     return { id: created.id, eventName: input.eventName }
   }
@@ -205,6 +213,7 @@ export class RealStripe implements StripePort {
         items,
         collection_method: 'send_invoice',
         days_until_due: input.daysUntilDue,
+        payment_behavior: 'allow_incomplete',
         cancel_at: input.cancelAt,
         metadata: metadataWithUntaxed(input.metadata, untaxedCode),
         expand: ['latest_invoice'],
@@ -234,12 +243,17 @@ export class RealStripe implements StripePort {
   }
 
   async recordMeterEvent(input: { eventName: string; customerId: string; value: number; identifier: string; timestamp?: number }): Promise<{ identifier: string }> {
-    await this.request('POST', '/billing/meter_events', {
-      event_name: input.eventName,
-      identifier: input.identifier,
-      timestamp: input.timestamp,
-      payload: { stripe_customer_id: input.customerId, value: String(input.value) },
-    })
+    try {
+      await this.request('POST', '/billing/meter_events', {
+        event_name: input.eventName,
+        identifier: input.identifier,
+        timestamp: input.timestamp,
+        payload: { stripe_customer_id: input.customerId, value: String(input.value) },
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (!/already exists with identifier/i.test(message)) throw error
+    }
     return { identifier: input.identifier }
   }
 
@@ -260,6 +274,18 @@ export class RealStripe implements StripePort {
   async updateCustomer(input: { customerId: string; email?: string; name?: string }): Promise<{ id: string }> {
     const customer = await this.request('POST', `/customers/${input.customerId}`, { email: input.email, name: input.name })
     return { id: customer.id }
+  }
+
+  private async recoverCheckoutSession(customerId: string, metadata: Record<string, string>): Promise<{ id: string; url: string } | null> {
+    const open = await this.listOpenCheckoutSessions(customerId)
+    for (const item of open) {
+      const session = await this.request('GET', `/checkout/sessions/${item.id}`)
+      const orderId = session.metadata?.orderId ?? session.client_reference_id
+      if (metadata.orderId && orderId === metadata.orderId && typeof session.id === 'string' && typeof session.url === 'string') {
+        return { id: session.id, url: session.url }
+      }
+    }
+    return null
   }
 
   async listOpenCheckoutSessions(customerId: string): Promise<Array<{ id: string; mode: string; status: string }>> {
@@ -296,6 +322,8 @@ export class RealStripe implements StripePort {
     idempotencyKey: string
   }): Promise<{ id: string; url: string; untaxedCode?: string }> {
     if (input.promotionCodeId && input.allowPromotionCodes) throw new PayvoraError('INVALID_INPUT', { field: 'allowPromotionCodes' })
+    const cached = this.checkoutSessions.get(input.idempotencyKey)
+    if (cached) return cached
     const attempt = await withUntaxedRetry({ automaticTax: Boolean(input.automaticTax), fallback: Boolean(input.automaticTaxFallback), idempotencyKey: input.idempotencyKey }, async (automaticTax, key, untaxedCode) => {
       const metadata = metadataWithUntaxed(input.metadata, untaxedCode)
       const body: Record<string, unknown> = {
@@ -307,7 +335,7 @@ export class RealStripe implements StripePort {
         metadata,
         line_items: [
           { price: input.priceId, quantity: input.quantity ?? 1 },
-          ...(input.additionalPriceId ? [{ price: input.additionalPriceId, quantity: 1 }] : []),
+          ...(input.additionalPriceId ? [{ price: input.additionalPriceId }] : []),
           ...(input.additionalLineItems ?? []).map((item) => ({ price: item.priceId, quantity: item.quantity ?? 1 })),
         ],
         billing_address_collection: input.billingAddressCollection ?? 'required',
@@ -316,10 +344,11 @@ export class RealStripe implements StripePort {
       if (input.customerId) {
         body.customer_update = { name: 'auto', address: 'auto' }
       }
-      if (input.mode === 'subscription') {
+        if (input.mode === 'subscription') {
         body.payment_method_collection = 'always'
         const subscriptionData: Record<string, unknown> = { metadata: metadataWithUntaxed(input.subscriptionMetadata ?? input.metadata, untaxedCode) }
-        if (input.billingThresholdMinor && input.billingThresholdMinor > 0) subscriptionData.billing_thresholds = { amount_gte: input.billingThresholdMinor }
+        // Checkout subscription_data does not accept billing_thresholds on this API version.
+        // The threshold is applied on the subscription after checkout completes.
         if (input.trialPeriodDays) subscriptionData.trial_period_days = input.trialPeriodDays
         body.subscription_data = subscriptionData
       }
@@ -328,10 +357,22 @@ export class RealStripe implements StripePort {
       if (automaticTax) {
         body.automatic_tax = { enabled: true }
       }
-      const session = await this.request('POST', '/checkout/sessions', body, key)
-      return { id: session.id as string, url: session.url as string }
+            const session = await this.request('POST', '/checkout/sessions', body, key).catch(async (error: unknown) => {
+              const message = error instanceof Error ? error.message : ''
+              if (!input.customerId || !/same parameters they were first used with/i.test(message)) {
+                throw error
+              }
+              const recovered = await this.recoverCheckoutSession(input.customerId, metadata)
+              if (!recovered) {
+                throw error
+              }
+              return recovered
+            })
+            return { id: session.id as string, url: session.url as string }
     })
-    return { ...attempt.value, untaxedCode: attempt.untaxedCode }
+    const session = { ...attempt.value, untaxedCode: attempt.untaxedCode }
+    this.checkoutSessions.set(input.idempotencyKey, { id: session.id, url: session.url })
+    return session
   }
 
   async expireCheckoutSession(sessionId: string): Promise<void> {
@@ -426,7 +467,7 @@ export class RealStripe implements StripePort {
       subscription = await this.request('POST', `/subscriptions/${input.subscriptionId}`, { ...body, expand: ['latest_invoice'] })
     } catch (error) {
       if ((input.priceId || input.billingCycleAnchor === 'now') && input.paymentBehavior !== 'pending_if_incomplete' && isAuthenticationRequired(error)) {
-        subscription = await this.request('POST', `/subscriptions/${input.subscriptionId}`, { ...body, payment_behavior: 'pending_if_incomplete', expand: ['latest_invoice.confirmation_secret', 'latest_invoice.payments'] })
+        subscription = await this.request('POST', `/subscriptions/${input.subscriptionId}`, { ...body, payment_behavior: 'default_incomplete', expand: ['latest_invoice.confirmation_secret', 'latest_invoice.payments'] })
         const invoice = typeof subscription.latest_invoice === 'string' ? await this.request('GET', `/invoices/${subscription.latest_invoice}`) : subscription.latest_invoice
         const intent = paymentIntentFromInvoice(invoice)
         return {
@@ -440,8 +481,27 @@ export class RealStripe implements StripePort {
       }
       throw error
     }
+    if (subscription.status === 'past_due') {
+      const method = mapPaymentMethodId(subscription.default_payment_method) ?? current.default_payment_method
+      if (method) {
+        try {
+          const listed = await this.request('GET', `/invoices?${new URLSearchParams({ subscription: input.subscriptionId, status: 'open', limit: '1' }).toString()}`)
+          const open = listed.data?.[0]
+          if (open?.id) {
+            await this.request('POST', `/invoices/${open.id}/pay`, { payment_method: method })
+            subscription = await this.request('GET', `/subscriptions/${input.subscriptionId}?expand[]=latest_invoice`)
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : ''
+          if (!isAuthenticationRequired(error) && !/declin|insufficient funds/i.test(message)) throw error
+        }
+      }
+    }
     let invoice = subscription.latest_invoice
     if (typeof invoice === 'string') invoice = await this.request('GET', `/invoices/${invoice}`)
+    if (input.metadata?.payvora_early_renewal === '1') {
+      invoice = await this.payFullPeriod(current, input.subscriptionId)
+    }
     const invoiceEvent = invoice && (input.priceId || input.billingCycleAnchor)
       ? {
           id: `evt_local_${invoice.id ?? invoice}`,
@@ -450,6 +510,40 @@ export class RealStripe implements StripePort {
         }
       : undefined
     return { subscription: mapSubscription(subscription, ''), invoiceEvent }
+  }
+
+  private async payFullPeriod(current: StripeSubscription, subscriptionId: string): Promise<Record<string, any>> {
+    const item = current.items.data[0]
+    let unit = Number(item?.price?.unit_amount ?? 0)
+    let currency = item?.price?.currency ?? 'usd'
+    if (item?.price?.id && (!unit || !item.price.currency)) {
+      const price = await this.request('GET', `/prices/${item.price.id}`)
+      unit = Number(price.unit_amount ?? unit)
+      currency = String(price.currency ?? currency)
+    }
+    const amount = unit * Number(item?.quantity ?? 1)
+    if (amount <= 0) {
+      const latest = await this.request('GET', `/subscriptions/${subscriptionId}?expand[]=latest_invoice`)
+      return typeof latest.latest_invoice === 'string' ? await this.request('GET', `/invoices/${latest.latest_invoice}`) : latest.latest_invoice
+    }
+    await this.request('POST', '/invoiceitems', {
+      customer: current.customer,
+      subscription: subscriptionId,
+      amount,
+      currency,
+      description: 'Early renewal',
+    })
+    const created = await this.request('POST', '/invoices', {
+      customer: current.customer,
+      pending_invoice_items_behavior: 'include',
+      auto_advance: true,
+    })
+    const paid = await this.request('POST', `/invoices/${created.id}/pay`, {})
+    return {
+      ...paid,
+      subscription: subscriptionId,
+      parent: { subscription_details: { subscription: subscriptionId, metadata: current.metadata } },
+    }
   }
 
   async addSubscriptionItem(input: { subscriptionId: string; priceId: string; quantity: number; prorationBehavior?: 'none' | 'create_prorations' | 'always_invoice' }): Promise<{ id: string }> {
@@ -503,13 +597,24 @@ export class RealStripe implements StripePort {
     }
   }
 
+  private async discardDraftInvoice(invoiceId: string): Promise<void> {
+    try {
+      await this.request('DELETE', `/invoices/${invoiceId}`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (!/cannot be deleted/i.test(message)) throw error
+      await this.request('POST', `/invoices/${invoiceId}/finalize`, { auto_advance: false })
+      await this.request('POST', `/invoices/${invoiceId}/void`, {})
+    }
+  }
+
   async voidOpenInvoices(subscriptionId: string): Promise<string[]> {
     const voided: string[] = []
     for (const status of ['open', 'draft']) {
       const listed = await this.request('GET', `/invoices?${new URLSearchParams({ subscription: subscriptionId, status, limit: '100' }).toString()}`)
       for (const invoice of listed.data ?? []) {
         if (status === 'open') await this.request('POST', `/invoices/${invoice.id}/void`, {})
-        else await this.request('DELETE', `/invoices/${invoice.id}`)
+        else await this.discardDraftInvoice(invoice.id)
         voided.push(invoice.id)
       }
     }
@@ -535,22 +640,26 @@ export class RealStripe implements StripePort {
     let invoiceItemId: string | null = null
     let invoiceId: string | null = null
     try {
-      const item = await this.request('POST', '/invoiceitems', { customer: input.customerId, price: input.priceId, quantity: input.quantity, metadata: input.metadata }, `${input.idempotencyKey}:item`)
+      const item = await this.request('POST', '/invoiceitems', { customer: input.customerId, pricing: { price: input.priceId }, quantity: input.quantity, metadata: input.metadata }, `${input.idempotencyKey}:item`)
       invoiceItemId = item.id ?? null
       const invoice = await this.request('POST', '/invoices', {
         customer: input.customerId,
         collection_method: 'charge_automatically',
+        pending_invoice_items_behavior: 'include',
         auto_advance: true,
         metadata: input.metadata,
         ...(input.automaticTax ? { automatic_tax: { enabled: true } } : {}),
       }, `${input.idempotencyKey}:invoice`)
       invoiceId = invoice.id
-      const paid = await this.request('POST', `/invoices/${invoice.id}/pay`, {}, `${input.idempotencyKey}:pay`)
+      const paymentMethod = await this.customerCard(input.customerId)
+      const paid = await this.request('POST', `/invoices/${invoice.id}/pay`, paymentMethod ? { payment_method: paymentMethod } : {}, `${input.idempotencyKey}:pay`)
+      const recorded = Number(paid.amount_paid ?? paid.total ?? 0)
+      const amountCents = recorded > 0 ? recorded : Number((await this.request('GET', `/invoices/${paid.id ?? invoice.id}`)).amount_paid ?? 0)
       if (paid.status !== 'paid') {
         await this.cleanupOffSession(invoiceId, invoiceItemId)
-        return { status: 'failed', invoiceId: paid.id, amountCents: paid.amount_paid ?? 0 }
+        return { status: 'failed', invoiceId: paid.id, amountCents }
       }
-      return { status: 'paid' as const, invoiceId: paid.id as string, amountCents: paid.amount_paid ?? 0 }
+      return { status: 'paid' as const, invoiceId: paid.id as string, amountCents }
     } catch (error) {
       await this.cleanupOffSession(invoiceId, invoiceItemId)
       const retry = untaxedRetryCode(error, Boolean(input.automaticTax && input.automaticTaxFallback))
@@ -603,7 +712,7 @@ export class RealStripe implements StripePort {
   }
 
   async createPromotionCode(input: { couponId: string; code: string }): Promise<{ id: string; code: string }> {
-    const promo = await this.request('POST', '/promotion_codes', { coupon: input.couponId, code: input.code })
+    const promo = await this.request('POST', '/promotion_codes', { promotion: { type: 'coupon', coupon: input.couponId }, code: input.code })
     return { id: promo.id, code: promo.code }
   }
 
@@ -695,14 +804,19 @@ export class RealStripe implements StripePort {
   }
 
   async refundPayment(input: { paymentIntentId?: string; chargeId?: string; amount?: number; reason?: string; idempotencyKey: string }): Promise<{ id: string; status: string; amount: number; taxMinor?: number | null }> {
-    const refund = await this.request('POST', '/refunds', { payment_intent: input.paymentIntentId, charge: input.chargeId, amount: input.amount, reason: input.reason }, input.idempotencyKey)
+    const reason = input.reason === 'duplicate' || input.reason === 'fraudulent' || input.reason === 'requested_by_customer' ? input.reason : undefined
+    const refund = await this.request('POST', '/refunds', {
+      ...(input.paymentIntentId ? { payment_intent: input.paymentIntentId } : { charge: input.chargeId }),
+      amount: input.amount,
+      ...(reason ? { reason } : {}),
+    }, input.idempotencyKey)
     return { id: refund.id, status: refund.status, amount: refund.amount, taxMinor: stripeTaxMinor(refund) }
   }
 
   async createCreditNote(input: { invoiceId: string; refundId: string; amount: number }): Promise<{ id: string; taxMinor: number | null }> {
     const note = await this.request('POST', '/credit_notes', {
       invoice: input.invoiceId,
-      refund: input.refundId,
+      refunds: [{ refund: input.refundId }],
       lines: [{ type: 'custom_line_item', description: 'Refund', quantity: 1, unit_amount: input.amount }],
     })
     return { id: note.id, taxMinor: stripeTaxMinor(note) }
@@ -718,7 +832,12 @@ export class RealStripe implements StripePort {
   async retrieveInvoice(invoiceId: string): Promise<StripeInvoice> {
     const query = new URLSearchParams()
     query.append('expand[]', 'payments.data.payment.payment_intent')
-    return mapInvoice(await this.request('GET', `/invoices/${invoiceId}?${query.toString()}`))
+    const invoice = mapInvoice(await this.request('GET', `/invoices/${invoiceId}?${query.toString()}`))
+    if (invoice.paymentMethodId && !invoice.paymentMethodType) {
+      const method = await this.request('GET', `/payment_methods/${invoice.paymentMethodId}`)
+      invoice.paymentMethodType = typeof method.type === 'string' ? method.type : null
+    }
+    return invoice
   }
 
   async listTaxIds(customerId: string): Promise<StripeTaxId[]> {
@@ -747,7 +866,7 @@ export class RealStripe implements StripePort {
     if (allowedPaymentMethodTypes) {
       body.allowed_payment_method_types = allowedPaymentMethodTypes
     } else {
-      body.automatic_payment_methods = { enabled: true }
+      body.automatic_payment_methods = { enabled: true, allow_redirects: 'never' }
     }
     if (!allowedPaymentMethodTypes || allowedPaymentMethodTypes.includes('card')) {
       body.payment_method_options = { card: { request_three_d_secure: input.requestThreeDSecure ?? 'automatic' } }
@@ -811,8 +930,11 @@ export class RealStripe implements StripePort {
       if (isPayvoraError(error) && error.code === 'TAX_CALCULATION_FAILED') {
         throw error
       }
-      if (isPayvoraError(error) && error.details.declineCode) {
-        throw new PayvoraError('CARD_DECLINED', { declineCode: error.details.declineCode })
+      if (isPayvoraError(error) && (error.details.declineCode || /declin|insufficient funds/i.test(error.message))) {
+        const declineCode = typeof error.details.declineCode === 'string' && error.details.declineCode
+          ? error.details.declineCode
+          : /insufficient funds/i.test(error.message) ? 'insufficient_funds' : 'card_declined'
+        throw new PayvoraError('CARD_DECLINED', { declineCode }, error.message)
       }
       throw error
     }
@@ -918,9 +1040,10 @@ function paymentMethodFromInvoice(invoice: Record<string, any>): { id: string; t
     const method = intent.payment_method
     const id = typeof method === 'string' ? method : method?.id
     const type = typeof method === 'object' && method?.type ? String(method.type) : ''
+    const chargeType = intent.latest_charge?.payment_method_details?.type
     const types = Array.isArray(intent.payment_method_types) ? intent.payment_method_types.map(String) : []
-    const resolved = type || (types.length === 1 ? types[0] ?? '' : '')
-    if (id && resolved) {
+    const resolved = type || (typeof chargeType === 'string' ? chargeType : '') || (types.length === 1 ? types[0] ?? '' : '')
+    if (id) {
       return { id: String(id), type: resolved }
     }
   }
@@ -1008,7 +1131,8 @@ function mapPauseCollection(value: unknown): StripeSubscription['pause_collectio
 function isAuthenticationRequired(error: unknown): boolean {
   if (!isPayvoraError(error)) return false
   const code = String(error.details.code ?? '')
-  return code === 'authentication_required' || code === 'invoice_payment_intent_requires_action'
+  const message = error.message
+  return code === 'authentication_required' || code === 'invoice_payment_intent_requires_action' || /requires additional user action/i.test(message)
 }
 
 function mapIntentStatus(status: string): PaymentIntentResult['status'] {

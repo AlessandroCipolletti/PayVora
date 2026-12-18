@@ -85,11 +85,11 @@ export async function deliverEvents(input: {
       body: payload,
     })
     if (!response.ok) {
-      const text = response.status === 500 ? await response.text() : ''
+      const text = await response.text()
       if (text.startsWith('Stripe api_version')) {
         throw new Error(text)
       }
-      throw new Error(`webhook delivery failed (${response.status})`)
+      throw new Error(`webhook delivery failed (${response.status}) ${event.type} ${text.slice(0, 300)}`)
     }
   }
 }
@@ -97,45 +97,56 @@ export async function deliverEvents(input: {
 async function pollEvents(input: { fetchImpl: typeof fetch; secretKey: string; runId: string; since: number; created: CreatedObject[] }): Promise<StripeEvent[]> {
   const ids = new Set(input.created.map((item) => item.id))
   const found: StripeEvent[] = []
-  let startingAfter = ''
-  for (;;) {
-    const query = new URLSearchParams({ limit: '100' })
-    query.set('created[gte]', String(input.since))
-    if (startingAfter) {
-      query.set('starting_after', startingAfter)
-    }
-    const page = await stripeCall(input.fetchImpl, input.secretKey, STRIPE_API_VERSION, 'GET', `/v1/events?${query.toString()}`)
-    if (!page.ok) {
-      const message = typeof page.json?.error?.message === 'string' ? page.json.error.message : `Stripe events failed (${page.status})`
-      throw new Error(message)
-    }
-    const data = Array.isArray(page.json?.data) ? page.json.data as StripeEvent[] : []
-    for (const event of data) {
-      if (belongsToRun(event, input.runId, ids)) {
-        found.push(event)
+  const now = Math.floor(Date.now() / 1000)
+  const windows: Array<[number, number]> = [
+    [input.since, input.since + 150 * 24 * 60 * 60],
+    [now - 60 * 60, now + 60],
+  ]
+  for (const [gte, lte] of windows) {
+    let startingAfter = ''
+    for (let pageNumber = 0; pageNumber < 15; pageNumber += 1) {
+      const query = new URLSearchParams({ limit: '100' })
+      query.set('created[gte]', String(gte))
+      query.set('created[lte]', String(lte))
+      if (startingAfter) query.set('starting_after', startingAfter)
+      const page = await stripeCall(input.fetchImpl, input.secretKey, STRIPE_API_VERSION, 'GET', `/v1/events?${query.toString()}`)
+      if (!page.ok) {
+        const message = typeof page.json?.error?.message === 'string' ? page.json.error.message : `Stripe events failed (${page.status})`
+        throw new Error(message)
       }
-    }
-    if (!page.json?.has_more || data.length === 0) {
-      return found
-    }
-    startingAfter = String(data[data.length - 1]?.id ?? '')
-    if (!startingAfter) {
-      return found
+      const data = Array.isArray(page.json?.data) ? page.json.data as StripeEvent[] : []
+      for (const event of data) {
+        if (belongsToRun(event, ids)) found.push(event)
+      }
+      if (!page.json?.has_more || data.length === 0) break
+      startingAfter = String(data[data.length - 1]?.id ?? '')
+      if (!startingAfter) break
     }
   }
+  return found
 }
 
-function belongsToRun(event: StripeEvent, runId: string, ids: Set<string>): boolean {
+function belongsToRun(event: StripeEvent, ids: Set<string>): boolean {
   const object = event.data?.object ?? {}
-  const metadata = object.metadata as Record<string, string> | undefined
-  if (metadata?.payvora_test_run === runId) {
-    return true
-  }
   if (typeof object.id === 'string' && ids.has(object.id)) {
     return true
   }
-  if (typeof object.customer === 'string' && ids.has(object.customer)) {
+  const nested = object.parent?.subscription_details
+  const nestedSubscription = nested?.subscription
+  if (typeof nestedSubscription === 'string' && ids.has(nestedSubscription)) {
     return true
+  }
+  if (nestedSubscription && typeof nestedSubscription === 'object' && typeof nestedSubscription.id === 'string' && ids.has(nestedSubscription.id)) {
+    return true
+  }
+  for (const key of ['customer', 'payment_intent', 'charge', 'invoice', 'subscription']) {
+    const value = object[key]
+    if (typeof value === 'string' && ids.has(value)) {
+      return true
+    }
+    if (value && typeof value === 'object' && typeof value.id === 'string' && ids.has(value.id)) {
+      return true
+    }
   }
   return false
 }

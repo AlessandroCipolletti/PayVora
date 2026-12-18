@@ -29,16 +29,20 @@ export const idempotency: Scenario = {
     ctx.assert.equal(replay.accessTokenReturned, false)
     const other = await ctx.payvora.quotes.create({ serviceId, input: {} })
     ctx.assert.equal(await rejectionCode(() => ctx.payvora.orders.create({ quoteId: other.id, idempotencyKey: key })), 'IDEMPOTENCY_CONFLICT')
+    const accessToken = created.accessToken
+    if (!accessToken) {
+      throw new Error('The order access token was not returned')
+    }
     const payKey = ctx.ids.idempotency('pay')
-    const first = await ctx.payvora.orders.payCheckout({ orderId: created.orderId, accessToken: created.accessToken, idempotencyKey: payKey, ...urls })
-    const second = await ctx.payvora.orders.payCheckout({ orderId: created.orderId, accessToken: created.accessToken, idempotencyKey: payKey, successUrl: 'https://app.test/other', cancelUrl: urls.cancelUrl })
+    const first = await ctx.payvora.orders.payCheckout({ orderId: created.orderId, accessToken, idempotencyKey: payKey, ...urls })
+    const second = await ctx.payvora.orders.payCheckout({ orderId: created.orderId, accessToken, idempotencyKey: payKey, successUrl: 'https://app.test/other', cancelUrl: urls.cancelUrl })
     ctx.assert.equal(second.sessionId, first.sessionId)
     await ctx.act.completeCheckout(first.sessionId)
-    const paid = await ctx.payvora.orders.get({ orderId: created.orderId, accessToken: created.accessToken })
+    const paid = await ctx.payvora.orders.get({ orderId: created.orderId, accessToken })
     ctx.assert.equal(paid.paymentStatus, 'paid')
-    const again = await ctx.payvora.orders.payCheckout({ orderId: created.orderId, accessToken: created.accessToken, idempotencyKey: ctx.ids.idempotency('pay-again'), ...urls })
+    const again = await ctx.payvora.orders.payCheckout({ orderId: created.orderId, accessToken, idempotencyKey: ctx.ids.idempotency('pay-again'), ...urls })
     ctx.assert.equal(again.alreadyPaid, true)
     const payments = await ctx.payvora.admin.listPayments()
-    ctx.assert.equal(payments.items.filter((item: { orderId?: string; type?: string }) => item.orderId === created.orderId && item.type !== 'refund').length, 1)
+    ctx.assert.equal(payments.items.filter((item) => item.orderId === created.orderId && item.type !== 'refund').length, 1)
   },
 }

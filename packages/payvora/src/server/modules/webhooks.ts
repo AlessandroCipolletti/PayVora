@@ -1,4 +1,4 @@
-import { PayvoraError } from '../../errors.js'
+import { isPayvoraError, PayvoraError } from '../../errors.js'
 import { hasFeature, webhookOwner } from '../../features/runtime.js'
 import type { StripeEvent } from '../../stripe/types.js'
 import { parseStripeEvent, verifyStripeSignature } from '../../stripe/webhook.js'
@@ -61,10 +61,14 @@ export function createWebhooks(host: ModuleHost) {
           if (typeof customerId === 'string' && host.stripe) {
             const pastDue = await host.stripe.listPastDueSubscriptions(customerId)
             for (const subscription of pastDue) {
-              const paid = await host.stripe.payLatestOpenInvoice({ customerId, subscriptionId: subscription.id })
-              if (!paid.paid) continue
-              const current = await host.stripe.retrieveSubscription(subscription.id)
-              await host.onSubscriptionUpdated(current)
+              try {
+                const paid = await host.stripe.payLatestOpenInvoice({ customerId, subscriptionId: subscription.id })
+                if (!paid.paid) continue
+                const current = await host.stripe.retrieveSubscription(subscription.id)
+                await host.onSubscriptionUpdated(current)
+              } catch (error) {
+                if (!isCardDecline(error)) throw error
+              }
             }
           }
         }
@@ -95,4 +99,10 @@ export function createWebhooks(host: ModuleHost) {
       }
     },
   }
+}
+
+function isCardDecline(error: unknown): boolean {
+  if (!isPayvoraError(error)) return false
+  if (error.code === 'CARD_DECLINED') return true
+  return error.code === 'STRIPE_ERROR' && (typeof error.details.declineCode === 'string' || /declin|insufficient funds/i.test(error.message))
 }

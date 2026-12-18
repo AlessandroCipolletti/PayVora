@@ -8,7 +8,7 @@ import type { Payvora } from '../dist/server/index.js'
 import type { FakeStripe } from '../dist/stripe/fake.js'
 import { suiteAddress, suiteTaxRateBps } from './address.js'
 import { cards } from './cards.js'
-import { redact, stripeCall } from './safety.js'
+import { redact, sleep, stripeCall } from './safety.js'
 import type { CheckoutFieldSnapshot, PortalFieldSnapshot, PostedWebhook, ScenarioActions, TaxAmounts } from './types.js'
 
 export function createActions(input: {
@@ -24,6 +24,7 @@ export function createActions(input: {
   checkoutBodies(): string[]
   deliverPendingEvents(): Promise<void>
   advanceClock(to: Date): Promise<void>
+  moveClock(to: Date): Promise<void>
   runId: string
 }): ScenarioActions {
   const declinedRenewals = new Set<string>()
@@ -74,7 +75,7 @@ export function createActions(input: {
       const metadata = session.metadata && typeof session.metadata === 'object' ? session.metadata as Record<string, string> : {}
       if (session.mode === 'payment') {
         const priced = await taxCheckoutSession(input, session, customer, taxedSessions, sessionId)
-        const paymentMethod = options?.card === 'dispute' ? await disputePaymentMethod(input) : 'pm_card_visa'
+        const paymentMethod = options?.card === 'dispute' ? await disputePaymentMethod() : await paymentMethodFromToken(input, cardToken(cards.success), customer ?? undefined, sessionId)
         const intent = await stripeJson(input, 'POST', '/v1/payment_intents', {
           amount: priced.amount_total,
           currency: priced.currency,
@@ -94,24 +95,42 @@ export function createActions(input: {
           throw new Error(posted.text || `Checkout webhook failed (${posted.status})`)
         }
         if (options?.card === 'dispute') {
-          await input.deliverPendingEvents()
+          const deadline = Date.now() + 30_000
+          for (;;) {
+            await input.deliverPendingEvents()
+            const listed = await stripeJson(input, 'GET', `/v1/disputes?payment_intent=${intent.id}&limit=1`)
+            const row = Array.isArray(listed.data) ? listed.data[0] : undefined
+            if (row && typeof row.id === 'string') {
+              await input.deliverPendingEvents()
+              break
+            }
+            if (Date.now() >= deadline) {
+              break
+            }
+            await sleep(1000)
+          }
         }
         return
       }
       const lines = await stripeJson(input, 'GET', `/v1/checkout/sessions/${sessionId}/line_items?limit=10`)
-      const price = priceId(lines)
+      const items = await subscriptionItems(input, lines)
       const method = await stripeJson(input, 'POST', '/v1/payment_methods', {
         type: 'card',
         card: { token: 'tok_visa' },
       }, `${input.runId}:pm:${sessionId}`)
       await stripeJson(input, 'POST', `/v1/payment_methods/${method.id}/attach`, { customer }, `${input.runId}:attach:${sessionId}`)
+      await stripeJson(input, 'POST', `/v1/customers/${customer}`, {
+        invoice_settings: { default_payment_method: method.id },
+      }, `${input.runId}:customer-pm:${sessionId}`)
       const trialDays = trialDaysFor(input.checkoutBodies(), metadata)
       const automaticTax = session.automatic_tax?.enabled === true
+      const discounts = checkoutDiscounts(session)
       const subscription = await stripeJson(input, 'POST', '/v1/subscriptions', {
         customer,
-        items: [{ price }],
+        items,
         default_payment_method: method.id,
         metadata,
+        ...(discounts.length > 0 ? { discounts } : {}),
         ...(trialDays ? { trial_period_days: trialDays } : {}),
         ...(automaticTax ? { automatic_tax: { enabled: true } } : {}),
       }, `${input.runId}:sub:${sessionId}`)
@@ -128,12 +147,19 @@ export function createActions(input: {
       }
     },
     async renew(subscriptionId) {
-      const next = new Date(input.now().getTime() + 32 * 24 * 60 * 60 * 1000)
       const declined = declinedRenewals.delete(subscriptionId)
-      await input.advanceClock(next)
       if (!input.fake) {
+        await advanceStripeRenewal(input, subscriptionId)
+        if (declined) {
+          await finalizeRenewal(input, subscriptionId)
+        } else {
+          await payDraftRenewal(input, subscriptionId)
+        }
+        await input.deliverPendingEvents()
         return
       }
+      const next = new Date(input.now().getTime() + 32 * 24 * 60 * 60 * 1000)
+      await input.advanceClock(next)
       if (declined) {
         await failRenewal(input.fake, postWebhook, subscriptionId)
         return
@@ -153,6 +179,7 @@ export function createActions(input: {
         }
         return
       }
+      await payDraftRenewal(input, subscriptionId)
       await input.deliverPendingEvents()
     },
     async armOffSessionDecline(customerId, on) {
@@ -163,8 +190,9 @@ export function createActions(input: {
       if (!on) {
         return
       }
+      const paymentMethod = await paymentMethodFromToken(input, cardToken(cards.attachThenDecline), customerId)
       await stripeJson(input, 'POST', `/v1/customers/${customerId}`, {
-        invoice_settings: { default_payment_method: 'pm_card_chargeCustomerFail' },
+        invoice_settings: { default_payment_method: paymentMethod },
       }, `${input.runId}:decline:${customerId}`)
     },
     async offSessionVoided(customerId) {
@@ -181,6 +209,70 @@ export function createActions(input: {
       return input.fake.meterEvents
         .filter((event) => event.customerId === customerId)
         .map((event) => ({ value: event.value, identifier: event.identifier }))
+    },
+    async meterSummary(meterId, customerId, eventName, at) {
+      if (!meterId) {
+        throw new Error('Meter id is required')
+      }
+      if (input.fake) {
+        return input.fake.meterEvents
+          .filter((event) => event.customerId === customerId && event.eventName === eventName)
+          .reduce((sum, event) => sum + event.value, 0)
+      }
+      const eventSecond = Math.floor(at.getTime() / 1000)
+      const start = eventSecond - (eventSecond % 3600)
+      const end = start + 3600
+      await sleep(5000)
+      await input.moveClock(new Date((end + 60) * 1000))
+      const deadline = Date.now() + 60_000
+      let total = 0
+      while (Date.now() < deadline) {
+        const listed = await stripeJson(input, 'GET', `/v1/billing/meters/${meterId}/event_summaries?customer=${customerId}&start_time=${start}&end_time=${end}`)
+        const rows = Array.isArray(listed.data) ? listed.data : []
+        total = rows.reduce((sum, row) => sum + Number(row.aggregated_value ?? 0), 0)
+        if (total !== 0) {
+          return total
+        }
+        await sleep(1000)
+      }
+      return total
+    },
+    async meteredPrice(priceId) {
+      if (input.fake) {
+        const price = input.fake.prices.get(priceId)
+        if (!price) {
+          throw new Error('Price was not recorded')
+        }
+        return { metered: price.metered === true, meterId: price.meterId ?? null }
+      }
+      const price = await stripeJson(input, 'GET', `/v1/prices/${priceId}`)
+      const meter = price.recurring?.meter
+      return { metered: price.recurring?.usage_type === 'metered', meterId: typeof meter === 'string' ? meter : meter?.id ?? null }
+    },
+    async billingThreshold(subscriptionId) {
+      if (input.fake) {
+        return input.fake.subscriptions.get(subscriptionId)?.billingThresholdMinor ?? null
+      }
+      const subscription = await stripeJson(input, 'GET', `/v1/subscriptions/${subscriptionId}`)
+      const amount = subscription.billing_thresholds?.amount_gte
+      return amount == null ? null : Number(amount)
+    },
+    async contractInvoice(invoiceId, subscriptionId) {
+      if (input.fake) {
+        const row = input.fake.contractInvoices.get(invoiceId)
+        if (!row) {
+          throw new Error('Contract invoice was not recorded')
+        }
+        return { customFields: row.customFields, daysUntilDue: row.daysUntilDue, emailed: row.sent }
+      }
+      const invoice = await stripeJson(input, 'GET', `/v1/invoices/${invoiceId}`)
+      const subscription = await stripeJson(input, 'GET', `/v1/subscriptions/${subscriptionId}`)
+      const fields = Array.isArray(invoice.custom_fields) ? invoice.custom_fields : []
+      return {
+        customFields: fields.map((field: { name?: string; value?: string }) => ({ name: String(field.name ?? ''), value: String(field.value ?? '') })),
+        daysUntilDue: subscription.days_until_due == null ? null : Number(subscription.days_until_due),
+        emailed: typeof invoice.hosted_invoice_url === 'string' && invoice.hosted_invoice_url.length > 0,
+      }
     },
     async couponView(couponId, promotionCodeId) {
       if (input.fake) {
@@ -304,9 +396,78 @@ export function createActions(input: {
         })
         return
       }
+      const funding = card?.funding ?? 'credit'
+      if (funding === 'hard') {
+        const preset = 'pm_card_chargeCustomerFail'
+        const intent = await stripeJson(input, 'GET', `/v1/setup_intents/${setupIntentId}`)
+        const customerId = stringField(intent.customer)
+        if (customerId) {
+          await stripeJson(input, 'POST', `/v1/payment_methods/${preset}/attach`, { customer: customerId }, `${input.runId}:setup-attach:${setupIntentId}`)
+        }
+        const confirmed = await stripeJson(input, 'POST', `/v1/setup_intents/${setupIntentId}/confirm`, {
+          payment_method: preset,
+        }, `${input.runId}:confirm:${setupIntentId}`)
+        if (confirmed.status !== 'succeeded') {
+          throw new Error(`SetupIntent ended ${confirmed.status}`)
+        }
+        return
+      }
+      if (funding === 'insufficient') {
+        let confirmed = await stripeJson(input, 'POST', `/v1/setup_intents/${setupIntentId}/confirm`, {
+          payment_method: 'pm_card_authenticationRequiredChargeDeclinedInsufficientFunds',
+          return_url: 'https://example.com/payvora-setup',
+        }, `${input.runId}:confirm:${setupIntentId}`)
+        if (confirmed.status === 'requires_action') {
+          const url = confirmed.next_action?.redirect_to_url?.url
+          if (typeof url !== 'string') {
+            throw new Error('SetupIntent needs authentication without a test page')
+          }
+          await completeHostedAuthentication(url)
+          confirmed = await stripeJson(input, 'GET', `/v1/setup_intents/${setupIntentId}`)
+        }
+        if (confirmed.status !== 'succeeded') {
+          throw new Error(`SetupIntent ended ${confirmed.status}`)
+        }
+        return
+      }
       await stripeJson(input, 'POST', `/v1/setup_intents/${setupIntentId}/confirm`, {
-        payment_method: await setupPaymentMethod(input, setupIntentId, card?.funding ?? 'credit'),
+        payment_method: await setupPaymentMethod(input, setupIntentId, funding),
       }, `${input.runId}:confirm:${setupIntentId}`)
+    },
+    async confirmCustomerSetup(accountId) {
+      if (input.fake) {
+        throw new Error('The fake backend scripts trial charges')
+      }
+      const account = await input.payvora.accounts.get(accountId)
+      const customerId = account?.stripeCustomerId
+      if (!customerId) {
+        throw new Error('The trial has no customer')
+      }
+      const intent = await stripeJson(input, 'POST', '/v1/setup_intents', {
+        customer: customerId,
+        usage: 'off_session',
+        automatic_payment_methods: { enabled: true, allow_redirects: 'never' },
+      }, `${input.runId}:replace-setup:${accountId}`)
+      const confirmed = await stripeJson(input, 'POST', `/v1/setup_intents/${intent.id}/confirm`, {
+        payment_method: await setupPaymentMethod(input, String(intent.id), 'credit'),
+      }, `${input.runId}:replace-confirm:${accountId}`)
+      if (confirmed.status !== 'succeeded') {
+        throw new Error(`SetupIntent ended ${confirmed.status}`)
+      }
+      return String(intent.id)
+    },
+    async replaceTrialCard(accountId, funding) {
+      if (input.fake) return
+      const account = await input.payvora.accounts.get(accountId)
+      const customerId = account?.stripeCustomerId
+      if (!customerId) throw new Error('The trial has no customer')
+      const preset = funding === 'hard' ? 'pm_card_chargeCustomerFail' : 'pm_card_authenticationRequiredChargeDeclinedInsufficientFunds'
+      await stripeJson(input, 'POST', `/v1/payment_methods/${preset}/attach`, { customer: customerId }, `${input.runId}:trial-attach:${accountId}:${funding}`)
+      const paymentMethod = preset
+      const trials = await input.payvora.store.listTrialsForAccount(accountId)
+      const open = trials.find((trial) => trial.status === 'active' || trial.status === 'converting')
+      if (!open) throw new Error('The trial was not started')
+      await input.payvora.store.updateTrial(open.id, { paymentMethodId: paymentMethod })
     },
     async payContract(invoiceId, kind) {
       if (input.fake) {
@@ -349,6 +510,30 @@ export function createActions(input: {
       }, `${input.runId}:contract-pm:${invoiceId}`)
       await stripeJson(input, 'POST', `/v1/payment_methods/${method.id}/attach`, { customer }, `${input.runId}:contract-attach:${invoiceId}`)
       await stripeJson(input, 'POST', `/v1/invoices/${invoiceId}/pay`, { payment_method: method.id }, `${input.runId}:contract-pay:${invoiceId}`)
+      const paid = await stripeJson(input, 'GET', `/v1/invoices/${invoiceId}`)
+      const subscriptionId = stringField(paid.subscription) || stringField(paid.parent?.subscription_details?.subscription) || await customerSubscriptionId(input, customer)
+      const posted = await postWebhook({
+        id: `evt_${invoiceId}_paid`,
+        object: 'event',
+        api_version: STRIPE_API_VERSION,
+        type: 'invoice.paid',
+        data: {
+          object: {
+            ...paid,
+            subscription: subscriptionId,
+            parent: {
+              ...(paid.parent && typeof paid.parent === 'object' ? paid.parent : {}),
+              subscription_details: {
+                ...(paid.parent?.subscription_details && typeof paid.parent.subscription_details === 'object' ? paid.parent.subscription_details : {}),
+                subscription: subscriptionId,
+              },
+            },
+          },
+        },
+      })
+      if (posted.status >= 400) {
+        throw new Error(posted.text || `Contract webhook failed (${posted.status})`)
+      }
       await input.deliverPendingEvents()
     },
     async failSetup(setupIntentId) {
@@ -467,23 +652,68 @@ export function createActions(input: {
         input.fake.upgradeOutcome = on ? 'requires_action' : 'paid'
         return
       }
+      const customerId = await subscriptionCustomer(input, subscriptionId)
+      const paymentMethod = await paymentMethodFromToken(input, on ? cardToken(cards.threeDSecure) : cardToken(cards.success), customerId)
       await stripeJson(input, 'POST', `/v1/subscriptions/${subscriptionId}`, {
-        default_payment_method: on ? 'pm_card_authenticationRequired' : 'pm_card_visa',
+        default_payment_method: paymentMethod,
       }, `${input.runId}:card:${subscriptionId}:${on ? '3ds' : 'visa'}`)
+    },
+    async collectDeclinedRenewal(subscriptionId) {
+      if (input.fake) return
+      const invoice = await latestSubscriptionInvoice(input, subscriptionId)
+      if (!invoice) throw new Error('The renewal invoice was not created')
+      let current = invoice
+      if (current.status === 'draft') {
+        try {
+          current = await stripeJson(input, 'POST', `/v1/invoices/${invoice.id}/finalize`, { auto_advance: true })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : ''
+          if (!/declin|insufficient funds/i.test(message)) throw error
+        }
+      }
+      const subscription = await stripeJson(input, 'GET', `/v1/subscriptions/${subscriptionId}`)
+      if (subscription.status !== 'past_due') {
+        throw new Error(`Renewal left the subscription ${subscription.status} and the invoice ${current.status}`)
+      }
+      const posted = await postWebhook({
+        id: `evt_${subscriptionId}_past_due`,
+        object: 'event',
+        api_version: STRIPE_API_VERSION,
+        type: 'customer.subscription.updated',
+        data: { object: subscription },
+      })
+      if (posted.status >= 400) {
+        throw new Error(posted.text || `Past-due webhook failed (${posted.status})`)
+      }
     },
     async armRenewalDecline(subscriptionId) {
       declinedRenewals.add(subscriptionId)
       if (input.fake) {
         return
       }
+      const customerId = await subscriptionCustomer(input, subscriptionId)
+      const paymentMethod = await paymentMethodFromToken(input, cardToken(cards.attachThenDecline), customerId)
+      await stripeJson(input, 'POST', `/v1/customers/${customerId}`, {
+        invoice_settings: { default_payment_method: paymentMethod },
+      }, `${input.runId}:decline-customer:${subscriptionId}`)
       await stripeJson(input, 'POST', `/v1/subscriptions/${subscriptionId}`, {
-        default_payment_method: 'pm_card_chargeCustomerFail',
+        default_payment_method: paymentMethod,
       }, `${input.runId}:decline:${subscriptionId}`)
+    },
+    async enterPastDue(subscriptionId) {
+      if (!input.fake) {
+        throw new Error('Stripe past due comes from a declined renewal on the test clock')
+      }
+      await failRenewal(input.fake, postWebhook, subscriptionId)
     },
     async recoverPastDue(customerId, subscriptionId) {
       if (!input.fake) {
+        const paymentMethod = await paymentMethodFromToken(input, cardToken(cards.success), customerId, `recover:${subscriptionId}`)
+        await stripeJson(input, 'POST', `/v1/customers/${customerId}`, {
+          invoice_settings: { default_payment_method: paymentMethod },
+        }, `${input.runId}:recover-customer:${subscriptionId}`)
         await stripeJson(input, 'POST', `/v1/subscriptions/${subscriptionId}`, {
-          default_payment_method: 'pm_card_visa',
+          default_payment_method: paymentMethod,
         }, `${input.runId}:recover:${subscriptionId}`)
       }
       const posted = await postWebhook({
@@ -855,16 +1085,12 @@ function checkoutObject(session: Record<string, any>, ids: { payment_intent: str
   }
 }
 
-async function disputePaymentMethod(input: { fetchImpl: typeof fetch; secretKey: string; runId: string }): Promise<string> {
-  const number = cards.dispute.number
-  if (!number) {
-    throw new Error('The dispute card has no number')
+async function disputePaymentMethod(): Promise<string> {
+  const method = cards.dispute.paymentMethod
+  if (!method) {
+    throw new Error('The dispute card has no test payment method')
   }
-  const method = await stripeJson(input, 'POST', '/v1/payment_methods', {
-    type: 'card',
-    card: { number, exp_month: 12, exp_year: 2034, cvc: '123' },
-  }, `${input.runId}:dispute-card`)
-  return String(method.id)
+  return method
 }
 
 async function createIntent(input: { fake?: FakeStripe; fetchImpl: typeof fetch; secretKey: string; runId: string }, status: 'processing' | 'succeeded' | 'failed', amount: number, currency: string, orderId: string): Promise<string> {
@@ -874,40 +1100,77 @@ async function createIntent(input: { fake?: FakeStripe; fetchImpl: typeof fetch;
     return id
   }
   if (status === 'failed') {
-    const intent = await stripeJson(input, 'POST', '/v1/payment_intents', {
+    const method = await paymentMethodFromToken(input, cardToken(cards.genericDecline), undefined, orderId)
+    const result = await stripeCall(input.fetchImpl, input.secretKey, STRIPE_API_VERSION, 'POST', '/v1/payment_intents', {
       amount,
       currency,
-      payment_method_types: ['card'],
+      payment_method: method,
+      confirm: true,
+      off_session: true,
+      automatic_payment_methods: { enabled: true, allow_redirects: 'never' },
     }, `${input.runId}:failed:${orderId}`)
+    const intent = result.json?.id ? result.json : result.json?.error?.payment_intent
+    if (!intent?.id) {
+      const message = typeof result.json?.error?.message === 'string' ? result.json.error.message : `Stripe request failed (${result.status})`
+      throw new Error(message)
+    }
     return String(intent.id)
   }
   if (status === 'succeeded') {
+    const method = await paymentMethodFromToken(input, cardToken(cards.success), undefined, orderId)
     const intent = await stripeJson(input, 'POST', '/v1/payment_intents', {
       amount,
       currency,
-      payment_method: 'pm_card_visa',
+      payment_method: method,
       confirm: true,
       off_session: true,
+      automatic_payment_methods: { enabled: true, allow_redirects: 'never' },
     }, `${input.runId}:intent:${orderId}`)
     return String(intent.id)
   }
   const intent = await stripeJson(input, 'POST', '/v1/payment_intents', {
     amount,
     currency,
-    payment_method_types: ['us_bank_account'],
+    allowed_payment_method_types: ['us_bank_account'],
     payment_method_data: {
       type: 'us_bank_account',
-      us_bank_account: { account_number: '000123456789', routing_number: '110000000', account_holder_type: 'individual' },
-      billing_details: { name: 'Buyer Example' },
+      us_bank_account: { account_number: '000000000009', routing_number: '110000000', account_holder_type: 'individual' },
+      billing_details: {
+        name: 'Buyer Example',
+        address: { line1: suiteAddress.line1, city: suiteAddress.city, state: suiteAddress.state, postal_code: suiteAddress.postalCode, country: suiteAddress.country },
+      },
     },
+    payment_method_options: { us_bank_account: { verification_method: 'microdeposits' } },
     confirm: true,
     mandate_data: { customer_acceptance: { type: 'offline' } },
   }, `${input.runId}:processing:${orderId}`)
-  return String(intent.id)
+  if (intent.status !== 'requires_action') {
+    return String(intent.id)
+  }
+  const microdepositType = intent.next_action?.verify_with_microdeposits?.microdeposit_type
+  const verified = await stripeJson(input, 'POST', `/v1/payment_intents/${intent.id}/verify_microdeposits`, microdepositType === 'descriptor_code' ? { descriptor_code: 'SM11AA' } : { amounts: [32, 45] }, `${input.runId}:verify:${orderId}`)
+  return String(verified.id)
 }
 
-function priceId(lines: Record<string, any>): string {
-  const row = Array.isArray(lines.data) ? lines.data[0] : undefined
+async function subscriptionItems(input: { fetchImpl: typeof fetch; secretKey: string }, lines: Record<string, any>): Promise<Array<Record<string, unknown>>> {
+  const rows = Array.isArray(lines.data) ? lines.data : []
+  const items: Array<Record<string, unknown>> = []
+  for (const row of rows) {
+    const id = linePriceId(row)
+    const price = await stripeJson(input, 'GET', `/v1/prices/${id}`)
+    if (price.recurring?.usage_type === 'metered') {
+      items.push({ price: id })
+      continue
+    }
+    items.push({ price: id, quantity: Number(row.quantity ?? 1) })
+  }
+  if (!items.length) {
+    throw new Error('Checkout session has no price')
+  }
+  return items
+}
+
+function linePriceId(row: Record<string, any>): string {
   const price = row?.price
   if (typeof price === 'string') {
     return price
@@ -918,6 +1181,12 @@ function priceId(lines: Record<string, any>): string {
   throw new Error('Checkout session has no price')
 }
 
+async function customerSubscriptionId(input: { fetchImpl: typeof fetch; secretKey: string }, customerId: string): Promise<string | null> {
+  const listed = await stripeJson(input, 'GET', `/v1/subscriptions?customer=${customerId}&status=all&limit=1`)
+  const row = Array.isArray(listed.data) ? listed.data[0] : undefined
+  return typeof row?.id === 'string' ? row.id : null
+}
+
 function stringField(value: unknown): string | null {
   if (typeof value === 'string') {
     return value
@@ -926,6 +1195,95 @@ function stringField(value: unknown): string | null {
     return (value as { id: string }).id
   }
   return null
+}
+
+async function advanceStripeRenewal(input: { fetchImpl: typeof fetch; secretKey: string; now(): Date; advanceClock(to: Date): Promise<void> }, subscriptionId: string): Promise<void> {
+  const current = await stripeJson(input, 'GET', `/v1/subscriptions/${subscriptionId}`)
+  const item = Array.isArray(current.items?.data) ? current.items.data[0] : undefined
+  const periodEnd = Number(current.current_period_end ?? item?.current_period_end ?? 0)
+  const nowSeconds = Math.floor(input.now().getTime() / 1000)
+  const renewalAt = periodEnd > nowSeconds ? new Date((periodEnd + 60) * 1000) : new Date(input.now().getTime() + 32 * 24 * 60 * 60 * 1000)
+  await input.advanceClock(renewalAt)
+  await input.advanceClock(new Date(input.now().getTime() + 60 * 60 * 1000))
+  const invoice = await latestSubscriptionInvoice(input, subscriptionId)
+  const finalizesAt = Number(invoice?.automatically_finalizes_at ?? 0)
+  if (invoice?.status === 'draft' && finalizesAt * 1000 > input.now().getTime()) {
+    await input.advanceClock(new Date((finalizesAt + 60) * 1000))
+  }
+}
+
+function checkoutDiscounts(session: Record<string, any>): Array<Record<string, string>> {
+  const rows = Array.isArray(session.discounts) ? session.discounts : []
+  const discounts: Array<Record<string, string>> = []
+  for (const row of rows) {
+    const promotion = typeof row?.promotion_code === 'string' ? row.promotion_code : row?.promotion_code?.id
+    const coupon = typeof row?.coupon === 'string' ? row.coupon : row?.coupon?.id
+    if (typeof promotion === 'string' && promotion) discounts.push({ promotion_code: promotion })
+    else if (typeof coupon === 'string' && coupon) discounts.push({ coupon })
+  }
+  return discounts
+}
+
+async function finalizeRenewal(input: { fetchImpl: typeof fetch; secretKey: string }, subscriptionId: string): Promise<void> {
+  const invoice = await latestSubscriptionInvoice(input, subscriptionId)
+  if (!invoice || invoice.billing_reason !== 'subscription_cycle' || invoice.status !== 'draft') return
+  try {
+    await stripeJson(input, 'POST', `/v1/invoices/${invoice.id}/finalize`, { auto_advance: true })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ''
+    if (!/declin|insufficient funds/i.test(message)) throw error
+  }
+}
+
+async function payDraftRenewal(input: { fetchImpl: typeof fetch; secretKey: string; runId: string }, subscriptionId: string): Promise<void> {
+  const invoice = await latestSubscriptionInvoice(input, subscriptionId)
+  if (!invoice || invoice.billing_reason !== 'subscription_cycle') return
+  const payable = invoice.status === 'draft'
+    ? await stripeJson(input, 'POST', `/v1/invoices/${invoice.id}/finalize`, { auto_advance: true })
+    : invoice
+  if (payable.status === 'open') {
+    const card = await customerCard(input, stringField(invoice.customer) ?? '')
+    await stripeJson(input, 'POST', `/v1/invoices/${invoice.id}/pay`, card ? { payment_method: card } : {})
+  }
+}
+
+async function customerCard(input: { fetchImpl: typeof fetch; secretKey: string; runId?: string }, customerId: string): Promise<string | null> {
+  if (!customerId) return null
+  const listed = await stripeJson(input, 'GET', `/v1/payment_methods?customer=${customerId}&type=card&limit=1`)
+  const existing = Array.isArray(listed.data) ? listed.data[0] : undefined
+  if (typeof existing?.id === 'string') return existing.id
+  if (!input.runId) return null
+  const created = await paymentMethodFromToken(input as { fetchImpl: typeof fetch; secretKey: string; runId: string }, cardToken(cards.success), customerId, `renew:${customerId}`)
+  return created
+}
+
+async function latestSubscriptionInvoice(input: { fetchImpl: typeof fetch; secretKey: string }, subscriptionId: string): Promise<Record<string, any> | null> {
+  const subscription = await stripeJson(input, 'GET', `/v1/subscriptions/${subscriptionId}`)
+  const latest = subscription.latest_invoice
+  const invoiceId = typeof latest === 'string' ? latest : latest?.id
+  if (!invoiceId) return null
+  return stripeJson(input, 'GET', `/v1/invoices/${invoiceId}`)
+}
+
+async function completeHostedAuthentication(url: string): Promise<void> {
+  const { chromium } = await import('playwright')
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  try {
+    const page = await browser.newPage()
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 })
+    let challenge: Awaited<ReturnType<typeof page.frames>>[number] | undefined
+    for (let attempt = 0; attempt < 20 && !challenge; attempt += 1) {
+      challenge = page.frames().find((frame) => frame.url().includes('testmode-acs.stripe.com'))
+      if (!challenge) await page.waitForTimeout(500)
+    }
+    if (!challenge) {
+      throw new Error('Stripe test authentication did not open')
+    }
+    await challenge.locator('#test-source-authorize-3ds').click({ timeout: 10000 })
+    await page.waitForTimeout(2000)
+  } finally {
+    await browser.close()
+  }
 }
 
 async function stripeJson(input: { fetchImpl: typeof fetch; secretKey: string }, method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<Record<string, any>> {
@@ -956,18 +1314,36 @@ function trialDaysFor(bodies: string[], metadata: Record<string, string>): numbe
 }
 
 async function setupPaymentMethod(input: { fetchImpl: typeof fetch; secretKey: string; runId: string }, setupIntentId: string, funding: 'credit' | 'prepaid' | 'insufficient' | 'hard'): Promise<string> {
-  if (funding === 'credit') {
-    return 'pm_card_visa'
+  const card = funding === 'prepaid' ? cards.prepaid : funding === 'insufficient' ? cards.insufficientFunds : funding === 'hard' ? cards.genericDecline : cards.success
+  return paymentMethodFromToken(input, cardToken(card), undefined, `${setupIntentId}:${funding}`)
+}
+
+function cardToken(card: { token?: string }): string {
+  if (!card.token) {
+    throw new Error('The test card has no token')
   }
-  const number = funding === 'prepaid' ? cards.prepaid.number : funding === 'insufficient' ? cards.insufficientFunds.number : cards.genericDecline.number
-  if (!number) {
-    throw new Error('The trial card has no number')
+  return card.token
+}
+
+async function subscriptionCustomer(input: { fetchImpl: typeof fetch; secretKey: string }, subscriptionId: string): Promise<string> {
+  const subscription = await stripeJson(input, 'GET', `/v1/subscriptions/${subscriptionId}`)
+  const customerId = stringField(subscription.customer)
+  if (!customerId) {
+    throw new Error('The subscription has no customer')
   }
+  return customerId
+}
+
+async function paymentMethodFromToken(input: { fetchImpl: typeof fetch; secretKey: string; runId: string }, token: string, customerId?: string, scope = ''): Promise<string> {
   const method = await stripeJson(input, 'POST', '/v1/payment_methods', {
     type: 'card',
-    card: { number, exp_month: 12, exp_year: 2034, cvc: '123' },
-  }, `${input.runId}:trial-card:${setupIntentId}:${funding}`)
-  return String(method.id)
+    card: { token },
+  }, `${input.runId}:pm:${token}:${customerId ?? 'detached'}:${scope}`)
+  const id = String(method.id)
+  if (customerId) {
+    await stripeJson(input, 'POST', `/v1/payment_methods/${id}/attach`, { customer: customerId }, `${input.runId}:attach:${id}`)
+  }
+  return id
 }
 
 async function mcpCheckoutUrl(input: { payvora: Payvora; fake?: unknown; secretKey: string; webhookSecret: string; runId: string }, databaseUrl: string, features: string, serviceId: string): Promise<string> {
