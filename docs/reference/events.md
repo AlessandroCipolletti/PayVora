@@ -6,12 +6,18 @@ Payvora does not grant credits from the browser return URL. The signed webhook i
 
 ## Stripe events that are handled
 
-The registry patterns are `checkout.session.completed`, `payment_intent.*`, `charge.dispute.*`, `charge.refunded`, `invoice.paid`, `invoice.marked_uncollectible`, `invoice.payment_failed`, `subscription_schedule.completed`, `subscription_schedule.released`, `subscription_schedule.canceled`, `setup_intent.succeeded`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.trial_will_end`, and `setup_intent.setup_failed`. A row below marks each handled event. `payment_intent.*` and `charge.dispute.*` are core.
+The registry patterns are `checkout.session.completed`, `payment_intent.*`, `charge.dispute.*`, `charge.refunded`, `invoice.paid`, `invoice.marked_uncollectible`, `invoice.payment_failed`, `subscription_schedule.completed`, `subscription_schedule.released`, `subscription_schedule.canceled`, `setup_intent.succeeded`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.trial_will_end`, and `setup_intent.setup_failed`. A row below marks each handled event. `payment_intent.*` and `charge.dispute.*` are core. The destination list for each preset is in [Features](../features.md#stripe-events-by-preset).
 
 | Event | Effect | Feature |
 | --- | --- | --- |
 | `checkout.session.completed` | Marks the Checkout paid and grants the plan, package, one-time credits, or guest fulfillment | core |
 | `invoice.paid` | Grants credits on a renewal or a flagged upgrade. `subscription_create` is ignored here because Checkout already granted the first period. A send-invoice custom contract and a trial conversion are the exceptions: those first invoices activate the account | subscriptions |
+| `invoice.marked_uncollectible` | Records `invoice.uncollectible` and ends the subscription when the invoice belongs to one | subscriptions |
+| `invoice.payment_failed` | Writes an audit row for the invoice | subscriptions |
+| `subscription_schedule.completed`, `subscription_schedule.released`, `subscription_schedule.canceled` | Clears a pending downgrade stored against that schedule | subscriptions |
+| `setup_intent.succeeded` | Pays the latest open invoice on past-due subscriptions for that customer | subscriptions |
+| `customer.subscription.updated` | Updates cancel-at-period-end, status, period end, and whether auto top-up stays on | subscriptions |
+| `customer.subscription.deleted` | Clears the plan and expires the remaining credits | subscriptions |
 | `customer.subscription.trial_will_end` | Emits `trial.ending_soon` for a native Stripe trial | trials |
 | `setup_intent.setup_failed` | Records a card-testing signal and cancels the SetupIntent after the failed-card cap | trials |
 | `contract.invoice_created` | A custom contract checkout URL or hosted invoice URL is ready for the host to deliver | custom-contracts |
@@ -22,9 +28,6 @@ The registry patterns are `checkout.session.completed`, `payment_intent.*`, `cha
 | `trial.canceled` | A card-required trial is canceled and its credits expire | trials |
 | `trial.charge_failed` | Automatic conversion gives up after a hard decline or the last retry | trials |
 | `trial.setup_failed` | Saving a trial card failed | trials |
-| `invoice.payment_failed` | Writes an audit row for the invoice | subscriptions |
-| `customer.subscription.updated` | Updates cancel-at-period-end, status, period end, and whether auto top-up stays on | subscriptions |
-| `customer.subscription.deleted` | Clears the plan and expires the remaining credits | subscriptions |
 | `payment_intent.processing` | Leaves the attempt or account purchase blocking | core |
 | `payment_intent.succeeded` | Settles a guest attempt, or an account purchase that is not Checkout, after credits are granted | core |
 | `payment_intent.payment_failed` | Releases the channel | core |

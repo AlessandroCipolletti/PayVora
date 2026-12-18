@@ -33,6 +33,74 @@ Counts include core. `GET /v1/powered-by` is included in the route count and is 
 | `saas-credits` | 5 | 22 | 73 |
 | `paid-api` | 3 | 21 | 52 |
 
+## Stripe events by preset
+
+Subscribe the Stripe destination to every event in the chosen preset. Core events are included. A feature with no Stripe events adds nothing. A feature enabled beside the preset adds the Stripe events from that feature's section below. Events that are not in the list are ignored. `payvora features list --json` prints the same events per feature. `payment_intent.*` means `payment_intent.processing`, `payment_intent.succeeded`, `payment_intent.payment_failed`, and `payment_intent.canceled`. `charge.dispute.*` means `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`, `charge.dispute.funds_reinstated`, and `charge.dispute.funds_withdrawn`.
+
+### `all`
+
+- `checkout.session.completed`
+- `payment_intent.*`
+- `charge.dispute.*`
+- `charge.refunded`
+- `invoice.paid`
+- `invoice.marked_uncollectible`
+- `invoice.payment_failed`
+- `subscription_schedule.completed`
+- `subscription_schedule.released`
+- `subscription_schedule.canceled`
+- `setup_intent.succeeded`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
+- `customer.subscription.trial_will_end`
+- `setup_intent.setup_failed`
+
+### `credits-only`
+
+- `checkout.session.completed`
+- `payment_intent.*`
+- `charge.dispute.*`
+- `charge.refunded`
+
+### `saas`
+
+- `checkout.session.completed`
+- `payment_intent.*`
+- `charge.dispute.*`
+- `charge.refunded`
+- `invoice.paid`
+- `invoice.marked_uncollectible`
+- `invoice.payment_failed`
+- `subscription_schedule.completed`
+- `subscription_schedule.released`
+- `subscription_schedule.canceled`
+- `setup_intent.succeeded`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
+
+### `saas-credits`
+
+- `checkout.session.completed`
+- `payment_intent.*`
+- `charge.dispute.*`
+- `charge.refunded`
+- `invoice.paid`
+- `invoice.marked_uncollectible`
+- `invoice.payment_failed`
+- `subscription_schedule.completed`
+- `subscription_schedule.released`
+- `subscription_schedule.canceled`
+- `setup_intent.succeeded`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
+
+### `paid-api`
+
+- `checkout.session.completed`
+- `payment_intent.*`
+- `charge.dispute.*`
+- `charge.refunded`
+
 ## Enable and disable
 
 `payvora features enable <ids> --plan` lists tables, routes, Stripe events, config keys, and activation counts. It does not change the database. `--apply` migrates, runs activation, and prints the `PAYVORA_FEATURES` line. On a database that already has data, show `--plan` before `--apply`.

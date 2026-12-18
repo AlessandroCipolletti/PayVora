@@ -58,6 +58,19 @@ export function presetInstall(name: FeaturePresetName): InstallCounts {
   return { features: ids.length, tables: tables.size, routes: routes.size }
 }
 
+export function presetWebhookEvents(name: FeaturePresetName): string[] {
+  const events = [...CORE_FEATURE.webhookEvents]
+  const seen = new Set(events)
+  for (const id of FEATURE_PRESETS[name]) {
+    for (const event of FEATURES[id].webhookEvents) {
+      if (seen.has(event)) continue
+      seen.add(event)
+      events.push(event)
+    }
+  }
+  return events
+}
+
 function listed(values: readonly string[]): string {
   if (values.length === 0) {
     return 'none'
@@ -136,6 +149,16 @@ export function renderFeatureGuide(): string {
     '| --- | --- | --- | --- |',
     ...presetRows,
     '',
+    '## Stripe events by preset',
+    '',
+    'Subscribe the Stripe destination to every event in the chosen preset. Core events are included. A feature with no Stripe events adds nothing. A feature enabled beside the preset adds the Stripe events from that feature\'s section below. Events that are not in the list are ignored. `payvora features list --json` prints the same events per feature. `payment_intent.*` means `payment_intent.processing`, `payment_intent.succeeded`, `payment_intent.payment_failed`, and `payment_intent.canceled`. `charge.dispute.*` means `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`, `charge.dispute.funds_reinstated`, and `charge.dispute.funds_withdrawn`.',
+    '',
+    ...(Object.keys(FEATURE_PRESETS) as FeaturePresetName[]).flatMap((name) => [
+      `### \`${name}\``,
+      '',
+      ...presetWebhookEvents(name).map((event) => `- \`${event}\``),
+      '',
+    ]),
     '## Enable and disable',
     '',
     '`payvora features enable <ids> --plan` lists tables, routes, Stripe events, config keys, and activation counts. It does not change the database. `--apply` migrates, runs activation, and prints the `PAYVORA_FEATURES` line. On a database that already has data, show `--plan` before `--apply`.',
