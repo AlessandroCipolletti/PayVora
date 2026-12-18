@@ -55,7 +55,7 @@ jobs:
           PAYVORA_STRIPE_TEST_KEY: ${{ secrets.PAYVORA_STRIPE_TEST_KEY }}
           SUITE_SCENARIO: ${{ inputs.scenario }}
           SUITE_FEATURE: ${{ inputs.feature }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: stripe-test-mode-api
@@ -110,7 +110,7 @@ jobs:
           PAYVORA_STRIPE_TEST_KEY: ${{ secrets.PAYVORA_STRIPE_TEST_KEY }}
           SUITE_SCENARIO: ${{ inputs.scenario }}
           SUITE_FEATURE: ${{ inputs.feature }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: stripe-test-mode-webhooks-cli
@@ -160,7 +160,7 @@ jobs:
       - id: record
         if: always()
         run: echo "outcome=${{ steps.suite.outcome }}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: stripe-test-mode-checkout-ui
@@ -168,7 +168,7 @@ jobs:
             reports/ui.json
             reports/ui.md
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: stripe-test-mode-screenshots
