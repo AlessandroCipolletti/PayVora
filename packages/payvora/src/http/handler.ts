@@ -3,6 +3,7 @@ import { routeOwner } from '../features/runtime.js'
 import { createId } from '../ids.js'
 import { libraryMajorVersion, libraryVersion } from '../library-version.js'
 import { seedStarterCatalog } from '../server/seed.js'
+import type { PayvoraCore } from '../features/client.js'
 import type { Payvora } from '../server/payvora.js'
 import { inputs, purchaseInputs } from '../validation/contracts.js'
 import { checkInput, checkOutput, checkValue, integerQuery, jsonValue, read, type Schema } from '../validation/schema.js'
@@ -19,15 +20,16 @@ export interface PayvoraHandlerOptions {
   basePath?: string
 }
 
-export function createPayvoraHandler(options: PayvoraHandlerOptions): (request: Request) => Promise<Response> {
-  const base = (options.basePath ?? '').replace(/\/$/, '')
+export function createPayvoraHandler(options: Omit<PayvoraHandlerOptions, 'payvora'> & { payvora: PayvoraCore }): (request: Request) => Promise<Response> {
+  const resolved: PayvoraHandlerOptions = { ...options, payvora: options.payvora as Payvora }
+  const base = (resolved.basePath ?? '').replace(/\/$/, '')
   return async (request) => {
     const correlationId = request.headers.get('x-correlation-id') ?? createId('cor')
     try {
       const url = new URL(request.url)
       const path = url.pathname.startsWith(base) ? url.pathname.slice(base.length) || '/' : url.pathname
       const body = await readBody(request)
-      const response = await route(options, request, path, body)
+      const response = await route(resolved, request, path, body)
       response.headers.set('x-correlation-id', correlationId)
       return response
     } catch (error) {

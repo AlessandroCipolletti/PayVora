@@ -24,6 +24,7 @@ import {
   selectionDocument,
   webhookOwner,
 } from '../dist/features/surface.js'
+import { GUIDE_CLASS, renderPresetPage } from '../dist/features/preset-page.js'
 import { repoRoot } from './repo-root.js'
 
 const root = repoRoot(fileURLToPath(new URL('.', import.meta.url)))
@@ -282,6 +283,42 @@ test('agent entry points name a feature set and the stop conditions', () => {
   assert.match(read('AGENTS.md'), /registry/)
   assert.match(read('adr/0022-runtime-feature-selection.md'), /does not require `credits`/)
   assert.match(read('CHANGELOG.md'), /docs\/features\.md/)
+})
+
+test('preset pages match the generator and stay inside the chosen set', () => {
+  for (const name of PRESETS) {
+    assert.equal(read(`docs/agents/presets/${name}.md`), renderPresetPage(name as FeaturePresetName, src), name)
+  }
+  for (const file of ['llms.txt', 'llms-full.txt', 'skills/payvora/SKILL.md']) {
+    const text = read(file)
+    for (const name of PRESETS) {
+      assert.match(text, new RegExp(`docs/agents/presets/${name}\\.md`), `${file} ${name}`)
+    }
+  }
+  const guides = readdirSync(join(root, 'docs/guides')).filter((name) => name.endsWith('.md'))
+  for (const guide of guides) {
+    assert.equal(Object.prototype.hasOwnProperty.call(GUIDE_CLASS, guide), true, guide)
+  }
+  const markers = new Map(methodMarkers(src).map((marker) => [marker.name, marker.feature]))
+  const files = [
+    ...readdirSync(join(root, 'docs/recipes')).filter((name) => name.endsWith('.md')).map((name) => join(root, 'docs/recipes', name)),
+    ...walk(join(root, 'examples')).filter((file) => file.endsWith('.md') || file.endsWith('.ts')),
+  ]
+  const names = [...PRESETS].sort((left, right) => right.length - left.length)
+  const pattern = new RegExp(`Feature set: (${names.join('|')})(?![a-z-])`)
+  for (const file of files) {
+    const text = readFileSync(file, 'utf8')
+    const declared = text.match(pattern)
+    const preset = declared?.[1]
+    if (!preset || preset === 'all') continue
+    const allowed = new Set<string>(['core', ...FEATURE_PRESETS[preset as FeaturePresetName]])
+    for (const match of text.matchAll(/`([A-Za-z0-9_.]+)`/g)) {
+      const name = match[1] ?? ''
+      const feature = markers.get(name)
+      if (!feature) continue
+      assert.equal(allowed.has(feature), true, `${file} names ${name} (${feature})`)
+    }
+  }
 })
 
 function walk(dir: string, out: string[] = []): string[] {

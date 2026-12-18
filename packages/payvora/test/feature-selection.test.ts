@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { initCommand } from '../dist/cli/commands.js'
 import { main as cliMain } from '../dist/cli/main.js'
 import { PayvoraError } from '../dist/errors.js'
-import { createPayvora } from '../dist/server/index.js'
+import type { PayvoraConfigInput } from '../dist/config.js'
+import { createPayvora, seedStarterCatalog } from '../dist/server/index.js'
+import type { Payvora } from '../dist/server/index.js'
 
 const stripe = { mode: 'fake' as const, channels: ['checkout' as const] }
 
-function throwsCode(input: Parameters<typeof createPayvora>[0], code: PayvoraError['code'], pattern: RegExp): void {
-  assert.throws(() => createPayvora(input), (error: PayvoraError) => error.code === code && pattern.test(error.message))
+function throwsCode(input: PayvoraConfigInput, code: PayvoraError['code'], pattern: RegExp): void {
+  const open = createPayvora as (value: PayvoraConfigInput) => unknown
+  assert.throws(() => open(input), (error: PayvoraError) => error.code === code && pattern.test(error.message))
 }
 
 test('feature selection fails closed on configuration', async () => {
@@ -109,8 +113,9 @@ test('options owned by a disabled feature are rejected', async () => {
   await assert.rejects(() => payvora.catalog.upsertPlan({ ...plan, overageMode: 'metered' }), (error: PayvoraError) => error.code === 'INVALID_CONFIG' && /metered-overage/.test(error.message))
   await assert.rejects(() => payvora.catalog.upsertPlan({ ...plan, billingThresholdMinor: 100 }), (error: PayvoraError) => error.code === 'INVALID_CONFIG' && /metered-overage/.test(error.message))
   await assert.rejects(() => payvora.catalog.upsertPlan({ ...plan, topUpPackCredits: 10 }), (error: PayvoraError) => error.code === 'INVALID_CONFIG' && /auto-top-up/.test(error.message))
-  await assert.rejects(async () => payvora.catalog.upsertPlanOveragePrice({ planId: 'plan', currency: 'usd', interval: 'month', unitAmountMinor: 1 }), (error: PayvoraError) => error.code === 'FEATURE_NOT_ENABLED' && /metered-overage/.test(error.message))
-  await assert.rejects(async () => payvora.catalog.upsertPlanTopUp({ planId: 'plan', currency: 'usd', amountCents: 100 }), (error: PayvoraError) => error.code === 'FEATURE_NOT_ENABLED' && /auto-top-up/.test(error.message))
+  const closed = payvora as Payvora
+  await assert.rejects(async () => closed.catalog.upsertPlanOveragePrice({ planId: 'plan', currency: 'usd', interval: 'month', unitAmountMinor: 1 }), (error: PayvoraError) => error.code === 'FEATURE_NOT_ENABLED' && /metered-overage/.test(error.message))
+  await assert.rejects(async () => closed.catalog.upsertPlanTopUp({ planId: 'plan', currency: 'usd', amountCents: 100 }), (error: PayvoraError) => error.code === 'FEATURE_NOT_ENABLED' && /auto-top-up/.test(error.message))
   await assert.rejects(() => payvora.accounts.updateSettings({ accountId: 'acct', autoPurchaseExtraCredits: true }), (error: PayvoraError) => error.code === 'INVALID_CONFIG' && /auto-top-up/.test(error.message))
   await assert.rejects(() => payvora.accounts.updateSettings({ accountId: 'acct', overageEnabled: true }), (error: PayvoraError) => error.code === 'INVALID_CONFIG' && /metered-overage/.test(error.message))
   await assert.rejects(() => payvora.catalog.upsertPlan({ ...plan, overageMode: 'none' }), (error: PayvoraError) => error.code === 'FEATURE_NOT_ENABLED' && /credits/.test(error.message))
@@ -146,4 +151,28 @@ test('the features flag replaces the env var', async () => {
       process.env.PAYVORA_FEATURES = previousFeatures
     }
   }
+})
+
+test('starter catalog skips steps whose features are off', async () => {
+  const saas = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, features: 'saas', featureEnv: null, autoMigrate: true, stripe })
+  const saasSeed = await seedStarterCatalog(saas)
+  assert.equal(saasSeed.packageId, null)
+  assert.equal(saasSeed.serviceId, null)
+  assert.equal((await saas.catalog.getPlan(saasSeed.planId))?.creditsPerPeriod, 0)
+  await saas.close()
+
+  const paid = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, features: 'paid-api', featureEnv: null, autoMigrate: true, stripe })
+  const paidSeed = await seedStarterCatalog(paid)
+  assert.equal(paidSeed.packageId, null)
+  assert.equal(paidSeed.serviceId, 'starter-document')
+  assert.equal((await paid.services.list()).some((service) => service.id === 'starter-document'), true)
+  await paid.close()
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'payvora-init-'))
+  writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ dependencies: { payvora: '1.0.0' } }))
+  writeFileSync(path.join(dir, 'pnpm-lock.yaml'), '')
+  await initCommand({ cwd: dir, apply: true, preset: 'credits-only' })
+  const example = readFileSync(path.join(dir, 'payvora.host.example.ts'), 'utf8')
+  assert.equal(example.includes('seedStarterCatalog'), false)
+  assert.match(example, /features: 'credits-only'/)
 })

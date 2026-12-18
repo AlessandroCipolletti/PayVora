@@ -1,3 +1,4 @@
+import type { BuyerView } from '../features/client.js'
 import { buyerInputs } from '../validation/contracts.js'
 import { checkInput, checkOutput, jsonValue, type Infer } from '../validation/schema.js'
 
@@ -8,9 +9,10 @@ const whole = { kind: 'integer' } as const
 export interface BuyerOptions {
   baseUrl: string
   fetchImpl?: typeof fetch
+  features?: string | readonly string[]
 }
 
-export function createBuyer(options: BuyerOptions) {
+function buildBuyer(options: BuyerOptions) {
   const base = options.baseUrl.replace(/\/$/, '')
   const fetchImpl = options.fetchImpl ?? fetch
   async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -128,4 +130,12 @@ export function createBuyer(options: BuyerOptions) {
       return checked(call('POST', `/v1/orders/${orderId}/pay/mpp`, input.challengeId ? { challengeId: input.challengeId } : {}, headers))
     },
   }
+}
+
+export type BuyerApi = ReturnType<typeof buildBuyer>
+
+export function createBuyer<const F extends string | readonly string[] | undefined = undefined>(
+  options: Omit<BuyerOptions, 'features'> & { features?: F },
+): BuyerView<BuyerApi, F> {
+  return buildBuyer(options) as BuyerView<BuyerApi, F>
 }

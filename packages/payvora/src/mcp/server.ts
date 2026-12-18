@@ -1,6 +1,7 @@
 import { isPayvoraError, PayvoraError } from '../errors.js'
 import type { FeatureId } from '../features/registry.js'
 import { requireFeature } from '../features/runtime.js'
+import type { PayvoraCore } from '../features/client.js'
 import type { Payvora } from '../server/payvora.js'
 import { inputs } from '../validation/contracts.js'
 import { checkJsonSchema, checkOutput, jsonValue } from '../validation/schema.js'
@@ -46,7 +47,12 @@ function enabledTools(payvora: Payvora) {
   })
 }
 
-export function createMcpServer(payvora: Payvora) {
+export function createMcpServer(payvora: PayvoraCore) {
+  const full = payvora as Payvora
+  return createMcpServerFor(full)
+}
+
+function createMcpServerFor(payvora: Payvora) {
   return {
     get tools() {
       return enabledTools(payvora)

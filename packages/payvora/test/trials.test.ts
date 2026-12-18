@@ -10,6 +10,7 @@ import { createPayvoraHandler } from '../dist/http/index.js'
 import { HTTP_ROUTES } from '../dist/server/index.js'
 import { FakeStripe } from '../dist/stripe/fake.js'
 import { RealStripe } from '../dist/stripe/real.js'
+import type { Payvora } from '../dist/server/index.js'
 import { createTestPayvora } from '../dist/testing/index.js'
 import { repoRoot } from './repo-root.js'
 
@@ -440,15 +441,16 @@ test('account trial history breaks ties by id when created_at matches', async ()
 
 test('trial reads stay closed when the trials feature is disabled', async () => {
   const { payvora } = await createTestPayvora({ features: 'saas', channels: ['checkout'] })
+  const closed = payvora as Payvora
   await payvora.accounts.ensure('acct_plain')
   const account = await payvora.accounts.get('acct_plain')
   assert.equal(account?.activeTrial, null)
   await assert.rejects(
-    async () => payvora.trials.getForAccount('acct_plain'),
+    async () => closed.trials.getForAccount('acct_plain'),
     (error: PayvoraError) => error.code === 'FEATURE_NOT_ENABLED',
   )
   await assert.rejects(
-    async () => payvora.trials.listForAccount('acct_plain'),
+    async () => closed.trials.listForAccount('acct_plain'),
     (error: PayvoraError) => error.code === 'FEATURE_NOT_ENABLED',
   )
   const handler = createPayvoraHandler({ payvora, authenticate: async () => ({ accountId: 'acct_plain', isOwner: true }) })

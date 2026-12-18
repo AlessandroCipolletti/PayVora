@@ -4,10 +4,15 @@ This file points at the same agent documents as `llms.txt`. It is a reading list
 
 Choose the preset before any other page and before the first migrate. `all` installs 18 selectable features, 42 tables, and 119 routes. Do not enable `all` unless the user asks. `payvora init` with no `--preset` or `--features` throws `FEATURES_NOT_CONFIGURED`. `payvora inspect` sets `warning` when it suggests `all` only because the host files do not name a product. That suggestion is not a set to install. Show the tables and routes from `payvora features list --json` before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
 
-Monthly plans use `saas`. Prepaid credits use `credits-only` or `saas-credits`. A guest or agent call uses `paid-api`. Shared payment tokens, MPP, credit drips, clawback, and catalog cohorts are outside `saas`, `credits-only`, and `saas-credits`. `paid-api` includes the agent payment channels and does not include drips, clawback, or cohorts. Pages marked `Feature set: all` are full-surface demos. Do not copy that set. The registry is `docs/features.md`.
+Monthly plans use `saas`. Prepaid credits use `credits-only` or `saas-credits`. A guest or agent call uses `paid-api`. The next read is `docs/agents/presets/<name>.md` for that preset. Pass the preset as a literal `features` value. Read only the guides that page lists. Shared payment tokens, MPP, credit drips, clawback, and catalog cohorts are outside `saas`, `credits-only`, and `saas-credits`. `paid-api` includes the agent payment channels and does not include drips, clawback, or cohorts. Pages marked `Feature set: all` are full-surface demos. Do not copy that set. The registry is `docs/features.md`.
 
 ## Choose the preset
 
+- docs/agents/presets/saas.md
+- docs/agents/presets/credits-only.md
+- docs/agents/presets/saas-credits.md
+- docs/agents/presets/paid-api.md
+- docs/agents/presets/all.md
 - docs/features.md
 - docs/recipes/owner-billing.md
 - docs/recipes/paid-api.md

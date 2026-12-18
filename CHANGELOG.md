@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+A literal `features` value passed to `createPayvora` or `createBuyer` narrows the client to core and that selection. A comma list or array widens it when a feature is added later. A plain string stays the full client. Agent preset pages are `docs/agents/presets/<name>.md`. The README badge for `stripe-test-mode` is the run that calls Stripe with a test key. `seedStarterCatalog` writes credit packs, top-ups, and the sample service only when those features are enabled.
+
 ## 0.1.0
 
 ### Express mount

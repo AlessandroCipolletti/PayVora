@@ -2,3 +2,4 @@ export { HTTP_ROUTES, Payvora, REQUIRED_SCHEMA_VERSION, configFromEnv, createPay
 export { seedStarterCatalog } from './seed.js'
 export { getDiagnostics, inspectProject, planIntegration, validateIntegration } from '../adoption/index.js'
 export type { PayvoraDeps, ServiceDefinition } from './payvora.js'
+export type { PayvoraClient, PayvoraCore } from '../features/client.js'

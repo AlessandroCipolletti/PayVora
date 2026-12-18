@@ -9,11 +9,11 @@ The first decision is the preset. Make it before the rest of this skill, before 
 
 | Need | Preset | Then read |
 | --- | --- | --- |
-| Monthly plans | `saas` | `docs/recipes/owner-billing.md` |
-| Prepaid credits, no subscription | `credits-only` | `docs/guides/credits.md` |
-| Plans and a prepaid balance | `saas-credits` | `docs/recipes/owner-billing.md` |
-| A guest or agent pays for a call | `paid-api` | `docs/recipes/paid-api.md` |
-| The user asked for every feature | `all` | `docs/features.md` |
+| Monthly plans | `saas` | `docs/agents/presets/saas.md` |
+| Prepaid credits, no subscription | `credits-only` | `docs/agents/presets/credits-only.md` |
+| Plans and a prepaid balance | `saas-credits` | `docs/agents/presets/saas-credits.md` |
+| A guest or agent pays for a call | `paid-api` | `docs/agents/presets/paid-api.md` |
+| The user asked for every feature | `all` | `docs/agents/presets/all.md` |
 
 `all` installs 18 selectable features, 42 tables, and 119 routes. Do not enable `all` unless the user asks. `payvora init` with no `--preset` or `--features` throws `FEATURES_NOT_CONFIGURED`. `payvora inspect` sets `warning` when it suggests `all` only because the host files do not name a product. That suggestion is not a set to install. Show the tables and routes from `payvora features list --json` before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
 
@@ -22,8 +22,8 @@ Pages that start with `Feature set: all`, including `docs/quickstart.md`, use th
 `saas`, `credits-only`, and `saas-credits` do not include shared payment tokens, MPP, credit drips, clawback, or catalog cohorts. `paid-api` includes the agent payment channels and does not include drips, clawback, or cohorts. Do not open those guides until the chosen preset includes `agent-payments`, `credit-drips`, `credit-debt`, or `catalog-versions`.
 
 1. Read `llms.txt`, then `docs/agents/capabilities.json`. When the host reads payments, audit, discounts, services, or orders, read `docs/agents/types.md` and import those names from `payvora/types`. Read `tested`, `productionUsage`, `stripeTestMode`, and `maintenance`. `stripeTestModeSuite` covers Stripe test mode. Do not claim live mode or live MPP eligibility unless that file says they are tested. When the user's needs rely on a feature absent from `productionVerified`, say so. That is information, not a stop.
-2. Set `PAYVORA_FEATURES` or `features` to the preset above. Run `payvora init --preset <name>`. Do not run `payvora init` without `--preset`.
-3. Read `docs/quickstart.md` only when the preset is `all`. Otherwise follow the recipe in the table. Read `docs/integration-decision-tree.md` to choose Nest, Next, Node, guest, or owner billing.
+2. Read `docs/agents/presets/<name>.md` for the preset above. Pass that preset as a literal `features` value to `createPayvora`. Do not open a guide that page does not list. Set `PAYVORA_FEATURES` to the same preset. Run `payvora init --preset <name>`. Do not run `payvora init` without `--preset`.
+3. Follow the recipe named on the preset page. Read `docs/quickstart.md` only when the preset is `all`. Read `docs/integration-decision-tree.md` to choose Nest, Next, Node, guest, or owner billing.
 4. Run `payvora inspect --json`. Note `hasFilevora` if present. Do not import Filevora from Payvora code.
 5. Run `payvora init --preset <name> --recipe nest|next|node` and, when the user wants files, add `--apply`. Configure `PAYVORA_*` only. `--apply` seeds the starter catalog. Keep the same `--preset` on that command.
 6. Run `payvora migrate`, `payvora migrate plan`, and `payvora doctor --json`.

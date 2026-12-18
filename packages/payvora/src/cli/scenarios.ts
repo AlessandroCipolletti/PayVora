@@ -1,9 +1,10 @@
 import { PayvoraError } from '../errors.js'
+import type { Payvora } from '../server/payvora.js'
 import { createTestPayvora } from '../testing/index.js'
 
 const URLS = { successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel' }
 
-async function guestService(payvora: Awaited<ReturnType<typeof createTestPayvora>>['payvora']) {
+async function guestService(payvora: Payvora) {
   await payvora.registerService({
     id: 'doc',
     version: '1.0',

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { methodOwner } from './owners.js'
 import {
   CORE_FEATURE,
   FEATURE_IDS,
@@ -127,7 +128,7 @@ export function renderFeatureGuide(): string {
     '',
     `\`all\` installs ${all.features} selectable features, ${all.tables} tables, and ${all.routes} routes. Use it only when the caller asks for every feature. \`payvora inspect\` sets \`warning\` when it suggests \`all\` because the host files do not name a product. That suggestion is not a set to install.`,
     '',
-    'Selection is runtime only. The import stays `payvora/server`. Core is always on and is not a selectable feature. Tax stays `stripe.tax` and is not a feature. Shared columns stay on core tables. Disabling a feature never drops a table or deletes rows. The decision is [Runtime feature selection](../adr/0022-runtime-feature-selection.md).',
+    'Selection is runtime, and the import stays `payvora/server`. A literal `features` value passed to `createPayvora` narrows the client type to core and that selection. A string from the environment stays the full client. Core is always on and is not a selectable feature. Tax stays `stripe.tax` and is not a feature. Shared columns stay on core tables. Disabling a feature never drops a table or deletes rows. The decision is [Runtime feature selection](../adr/0022-runtime-feature-selection.md) and [Preset-typed client](../adr/0025-preset-typed-client.md).',
     '',
     'Set `PAYVORA_FEATURES` or `features` to ids or one preset name. `payvora features list --json` prints this registry. Read that output before migrating. After the preset is chosen, read only the sections below that it includes.',
     '',
@@ -230,7 +231,7 @@ export function routeOwner(route: string): string | null {
     return 'core'
   }
   for (const id of FEATURE_IDS) {
-    if (FEATURES[id].routes.includes(route)) {
+    if ((FEATURES[id].routes as readonly string[]).includes(route)) {
       return id
     }
   }
@@ -365,95 +366,8 @@ export function commandFeature(command: string): string {
   return 'core'
 }
 
-const METHOD_OVERRIDE: Record<string, string> = {
-  'catalog.upsertPlanOveragePrice': 'metered-overage',
-  'catalog.upsertPlanTopUp': 'auto-top-up',
-  'catalog.upsertAddon': 'addons',
-  'catalog.listAddons': 'addons',
-  'catalog.syncAddon': 'addons',
-  'credits.tryDebitWithAutoTopUp': 'auto-top-up',
-  'credits.reserve': 'credit-reservations',
-  'credits.capture': 'credit-reservations',
-  'credits.release': 'credit-reservations',
-  'credits.expireDueReservations': 'credit-reservations',
-  'credits.processDueDrips': 'credit-drips',
-  'subscriptions.updateSeats': 'seats',
-  'subscriptions.attachAddon': 'addons',
-  'subscriptions.updateAddonQuantity': 'addons',
-  'subscriptions.detachAddon': 'addons',
-  'checkout.createSubscription': 'subscriptions',
-  'checkout.createCreditPackage': 'account-purchases',
-  'checkout.createOneTime': 'account-purchases',
-  'accounts.updateSettings': 'subscriptions',
-  'accounts.setSpendingLimit': 'credits',
-  'accounts.getSpendingLimitUsage': 'credits',
-  'accounts.expireDueManualPlans': 'custom-contracts',
-  'portal.createSession': 'subscriptions',
-  'admin.grantCredits': 'credits',
-  'admin.adjustCredits': 'credits',
-  'admin.createCustomContract': 'custom-contracts',
-  'admin.assignManualPlan': 'custom-contracts',
-  'admin.updateManualPlanExpiry': 'custom-contracts',
-  'admin.changePlan': 'subscriptions',
-  'admin.clearPastDue': 'subscriptions',
-  'admin.forgiveCreditDebt': 'credit-debt',
-  'orders.paySpt': 'agent-payments',
-  'orders.payMpp': 'agent-payments',
-  'buyer.paySpt': 'agent-payments',
-  'buyer.payMpp': 'agent-payments',
-  'buyer.payCreditPackage': 'account-purchases',
-  'buyer.paySubscription': 'account-purchases',
-  'buyer.listPlans': 'catalog',
-  'buyer.listCreditPackages': 'catalog',
-  'buyer.listOneTimePrices': 'catalog',
-  'buyer.getAccount': 'core',
-  'buyer.paymentCapabilities': 'core',
-  'defineService': 'guest-orders',
-  'seedStarterCatalog': 'catalog',
-  'createBuyer': 'guest-orders',
-  'createMcpServer': 'guest-orders',
-  'serveMcp': 'guest-orders',
-}
-
-const NAMESPACE_FEATURE: Record<string, string> = {
-  catalog: 'catalog',
-  credits: 'credits',
-  subscriptions: 'subscriptions',
-  trials: 'trials',
-  purchases: 'account-purchases',
-  discounts: 'discounts',
-  orders: 'guest-orders',
-  quotes: 'guest-orders',
-  fulfillment: 'guest-orders',
-  portal: 'subscriptions',
-  services: 'guest-orders',
-  events: 'core',
-  outbox: 'core',
-  vouchers: 'vouchers',
-  catalogs: 'catalog-versions',
-  buyer: 'guest-orders',
-  accounts: 'core',
-  admin: 'core',
-  webhooks: 'core',
-  discovery: 'core',
-  maintenance: 'core',
-  invoices: 'core',
-  payvora: 'core',
-  server: 'core',
-  http: 'core',
-  mcp: 'guest-orders',
-  testing: 'core',
-  manifest: 'core',
-  stripe: 'core',
-}
-
 export function methodFeature(qualified: string): string {
-  const override = METHOD_OVERRIDE[qualified]
-  if (override) {
-    return override
-  }
-  const namespace = qualified.includes('.') ? qualified.slice(0, qualified.indexOf('.')) : qualified
-  return NAMESPACE_FEATURE[namespace] ?? 'core'
+  return methodOwner(qualified)
 }
 
 export interface MethodMarker {

@@ -8,7 +8,7 @@ import { resolveInitSelection } from '../features/configured.js'
 import { featureListReport, formatFeatureList } from '../features/list.js'
 import { disableFeature, enableFeatures } from '../features/lifecycle.js'
 import { hasFeature } from '../features/runtime.js'
-import { FEATURE_PRESETS } from '../features/registry.js'
+import { FEATURE_PRESETS, resolveFeatureSelection, type FeatureId } from '../features/registry.js'
 import { suggestPreset, type PresetSuggestion } from '../features/suggest.js'
 import { readManifest } from '../manifest/index.js'
 import { Payvora } from '../server/payvora.js'
@@ -414,6 +414,11 @@ function envExample(features: string): string {
   return ENV_EXAMPLE.replace('PAYVORA_FEATURES=all', `PAYVORA_FEATURES=${features}`)
 }
 
+function selectionHas(features: string | null, id: FeatureId): boolean {
+  if (!features) return true
+  return resolveFeatureSelection(features).includes(id)
+}
+
 function hostExample(framework: string | null, features: string | null): string {
   const mount = framework === 'next'
     ? 'Next.js App Router: export GET, POST, and PATCH from app/payvora/[[...path]]/route.ts and return handler(request). Do not parse the webhook body before the handler.'
@@ -431,7 +436,12 @@ function hostExample(framework: string | null, features: string | null): string 
     ? "import { createPayvoraHandler, expressMiddleware } from 'payvora/http'"
     : "import { createPayvoraHandler } from 'payvora/http'"
   const expressExport = usesMiddleware ? '\nexport const middleware = expressMiddleware(handler)\n' : '\n'
-  return `import { createPayvora, seedStarterCatalog } from 'payvora/server'
+  const seed = selectionHas(features, 'catalog')
+  const serverImport = seed
+    ? "import { createPayvora, seedStarterCatalog } from 'payvora/server'"
+    : "import { createPayvora } from 'payvora/server'"
+  const seedCall = seed ? 'await seedStarterCatalog(payvora)\n' : ''
+  return `${serverImport}
 ${httpImport}
 
 // ${mount}
@@ -453,7 +463,7 @@ const payvora = createPayvora({
 })
 
 await payvora.migrate()
-await seedStarterCatalog(payvora)
+${seedCall}
 
 export const handler = createPayvoraHandler({
   payvora,

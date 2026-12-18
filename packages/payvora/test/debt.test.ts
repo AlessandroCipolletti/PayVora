@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PayvoraError } from '../dist/errors.js'
 import { createPayvoraHandler } from '../dist/http/index.js'
+import type { Payvora } from '../dist/server/index.js'
+import type { FakeStripe } from '../dist/stripe/fake.js'
 import type { PayvoraDomainEvent } from '../dist/types/index.js'
 import { createTestPayvora } from '../dist/testing/index.js'
 
@@ -25,7 +27,7 @@ async function subscribed(options: Parameters<typeof createTestPayvora>[0], acco
   return { ...ctx, accountId }
 }
 
-async function spendRenewal(payvora: Awaited<ReturnType<typeof createTestPayvora>>['payvora'], stripe: Awaited<ReturnType<typeof createTestPayvora>>['stripe'], accountId: string) {
+async function spendRenewal(payvora: Payvora, stripe: FakeStripe, accountId: string) {
   const subId = (await payvora.accounts.get(accountId))?.stripeSubscriptionId ?? ''
   await payvora.webhooks.handleEvent(stripe.emitRenewal(subId))
   await payvora.credits.tryDebit({ accountId, amount: 140, reason: 'use', idempotencyKey: `spend-${accountId}` })

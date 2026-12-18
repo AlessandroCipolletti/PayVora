@@ -4,7 +4,7 @@ Choose one preset before the first `payvora migrate` and before `payvora init`. 
 
 `all` installs 18 selectable features, 42 tables, and 119 routes. Use it only when the caller asks for every feature. `payvora inspect` sets `warning` when it suggests `all` because the host files do not name a product. That suggestion is not a set to install.
 
-Selection is runtime only. The import stays `payvora/server`. Core is always on and is not a selectable feature. Tax stays `stripe.tax` and is not a feature. Shared columns stay on core tables. Disabling a feature never drops a table or deletes rows. The decision is [Runtime feature selection](../adr/0022-runtime-feature-selection.md).
+Selection is runtime, and the import stays `payvora/server`. A literal `features` value passed to `createPayvora` narrows the client type to core and that selection. A string from the environment stays the full client. Core is always on and is not a selectable feature. Tax stays `stripe.tax` and is not a feature. Shared columns stay on core tables. Disabling a feature never drops a table or deletes rows. The decision is [Runtime feature selection](../adr/0022-runtime-feature-selection.md) and [Preset-typed client](../adr/0025-preset-typed-client.md).
 
 Set `PAYVORA_FEATURES` or `features` to ids or one preset name. `payvora features list --json` prints this registry. Read that output before migrating. After the preset is chosen, read only the sections below that it includes.
 

@@ -1,4 +1,5 @@
 import type { TaxConfigInput } from '../config.js'
+import type { PayvoraClient } from '../features/client.js'
 import { createPayvora, type Payvora } from '../server/payvora.js'
 import { FakeStripe } from '../stripe/fake.js'
 import { signStripeHeader } from '../stripe/webhook.js'
@@ -27,12 +28,14 @@ export interface TestPayvoraOptions {
   }
 }
 
-export async function createTestPayvora(options: TestPayvoraOptions = {}): Promise<{ payvora: Payvora; stripe: FakeStripe }> {
+export async function createTestPayvora<const F extends string | readonly string[] | undefined = undefined>(
+  options: Omit<TestPayvoraOptions, 'features'> & { features?: F } = {},
+): Promise<{ payvora: PayvoraClient<F extends undefined ? 'all' : F>; stripe: FakeStripe }> {
   const stripe = new FakeStripe()
   const payvora = createPayvora(
     {
       storage: { databaseUrl: options.databaseUrl ?? 'sqlite::memory:' },
-      features: options.features ?? 'all',
+      features: (options.features ?? 'all') as string,
       featureEnv: null,
       autoMigrate: true,
       now: options.now,
@@ -56,8 +59,9 @@ export async function createTestPayvora(options: TestPayvoraOptions = {}): Promi
     },
     { stripe },
   )
-  await payvora.migrate()
-  return { payvora, stripe }
+  const opened = payvora as Payvora
+  await opened.migrate()
+  return { payvora: opened as PayvoraClient<F extends undefined ? 'all' : F>, stripe }
 }
 
 export { signStripeHeader, FakeStripe }

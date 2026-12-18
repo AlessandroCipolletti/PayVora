@@ -2,9 +2,11 @@
 
 Checked on 10 December 2026.
 
+A literal `features` value narrows the client type. That decision is [0025](0025-preset-typed-client.md). The import stays `payvora/server`.
+
 ## Decision
 
-Selection is runtime only. The import stays `payvora/server`. A disabled method throws `FEATURE_NOT_ENABLED`. There is no second package and no compile-time narrowing.
+Selection is runtime for a plain string. The import stays `payvora/server`. A disabled method throws `FEATURE_NOT_ENABLED`. There is no second package. A literal `features` value narrows the client; that rule is [0025](0025-preset-typed-client.md).
 
 Shared columns stay on the core tables. Disabling a feature never drops a table or deletes a row. Tax stays `stripe.tax` and is not a selectable feature. Refunds, disputes, invoice listing, customer tax IDs, and account blocks stay in core because they record money when credits are off.
 

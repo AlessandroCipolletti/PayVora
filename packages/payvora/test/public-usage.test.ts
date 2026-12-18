@@ -4,11 +4,10 @@ import { configFromEnv, resolveConfig, validateConfigEnv } from '../dist/config.
 import { libraryMajorVersion, libraryVersion } from '../dist/library-version.js'
 import { createPayvoraHandler } from '../dist/http/index.js'
 import { createPayvora } from '../dist/server/index.js'
-import type { Payvora } from '../dist/server/index.js'
 
 const stripe = { mode: 'fake' as const, secretKey: 'sk_test_fake', webhookSecret: 'whsec_test', channels: ['checkout' as const] }
 
-async function host(publicUsageEndpoint?: { enabled?: boolean; version?: 'major' | 'exact' | 'none' }): Promise<Payvora> {
+async function host(publicUsageEndpoint?: { enabled?: boolean; version?: 'major' | 'exact' | 'none' }) {
   const payvora = createPayvora({
     storage: { databaseUrl: 'sqlite::memory:' },
     features: 'credits-only',

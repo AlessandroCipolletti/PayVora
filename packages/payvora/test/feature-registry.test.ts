@@ -58,8 +58,8 @@ test('the feature graph has no cycle', () => {
     }
     visiting.add(id)
     const feature = FEATURES[id]
-    assert.equal(feature.requires.all.includes(id), false)
-    assert.equal(feature.requires.any.includes(id), false)
+    assert.equal((feature.requires.all as readonly FeatureId[]).includes(id), false)
+    assert.equal((feature.requires.any as readonly FeatureId[]).includes(id), false)
     for (const required of [...feature.requires.all, ...feature.requires.any]) {
       visit(required)
     }

@@ -232,7 +232,7 @@ export const CORE_FEATURE: CoreDefinition = {
   docs: 'docs/concepts.md',
 }
 
-export const FEATURES: Record<FeatureId, FeatureDefinition> = {
+export const FEATURES = {
   'catalog': {
     id: 'catalog',
     summary: 'Plans, plan prices, credit packages, package prices, one-time prices, and one-time amounts.',
@@ -920,7 +920,7 @@ export const FEATURES: Record<FeatureId, FeatureDefinition> = {
     liveState: 'A seat quantity above 1 blocks disable.',
     docs: 'docs/guides/subscription-lifecycle.md',
   },
-}
+} as const satisfies Record<FeatureId, FeatureDefinition>
 
 export const FEATURE_PRESETS = {
   all: FEATURE_IDS,

@@ -43,7 +43,7 @@ function allowedTables(features: readonly FeatureId[]): Set<string> {
   return tables
 }
 
-function watchSql(payvora: Payvora): Set<string> {
+function watchSql(payvora: { store: Payvora['store'] }): Set<string> {
   const seen = new Set<string>()
   const db = payvora.store.db as unknown as Record<string, (...args: unknown[]) => unknown>
   for (const method of ['exec', 'get', 'all', 'run']) {
@@ -265,8 +265,9 @@ test('tax reconcile reads price tables only for enabled features', async () => {
 test('a disabled feature rejects SDK calls and ignores its webhooks', async () => {
   const payvora = createPayvora({ storage: { databaseUrl: 'sqlite::memory:' }, features: ['catalog'], featureEnv: null, autoMigrate: true, stripe })
   try {
+    const closed = payvora as Payvora
     await assert.rejects(
-      async () => payvora.credits.grant({ accountId: 'acct', amount: 1, reason: 'seed', idempotencyKey: 'no-credits' }),
+      async () => closed.credits.grant({ accountId: 'acct', amount: 1, reason: 'seed', idempotencyKey: 'no-credits' }),
       (error: PayvoraError) => error.code === 'FEATURE_NOT_ENABLED' && error.message.includes('"credits"') && error.message.includes('PAYVORA_FEATURES=catalog,credits'),
     )
     const ignored = await payvora.webhooks.handleEvent({ id: 'evt_invoice', type: 'invoice.paid', data: { object: {} } })

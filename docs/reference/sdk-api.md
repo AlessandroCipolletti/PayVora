@@ -7,9 +7,11 @@ import { createPayvora, defineService, seedStarterCatalog, inspectProject, planI
 import { createPayvoraHandler, expressMiddleware } from 'payvora/http'
 ```
 
+A literal `features` value narrows `createPayvora` to that preset. Read `docs/agents/presets/<name>.md` and call only the methods it lists. This page is the full surface, for `features: 'all'` and for a string taken from the environment.
+
 `expressMiddleware(handler)` is the Express and `node:http` mount. Call it before `express.json()`. It forwards the raw body, including `POST /internal/webhooks/stripe`.
 
-`createPayvora(config)` does not migrate. Call `payvora.migrate()` or `payvora migrate` once per deploy. `seedStarterCatalog(payvora)` writes the placeholder catalog and ignores only a missing Stripe config or a refused live mode.
+`createPayvora(config)` does not migrate. Call `payvora.migrate()` or `payvora migrate` once per deploy. `seedStarterCatalog(payvora)` writes the placeholder catalog. Credit packs, top-ups, and the sample service are written only when those features are on. It ignores only a missing Stripe config or a refused live mode.
 
 `inspectProject`, `planIntegration`, `validateIntegration`, and `getDiagnostics` wrap the CLI checks. `planIntegration` is a dry run of `init` and needs `preset` or `features`. `inspectProject` sets `warning` when the suggested preset is `all` only because the host files do not name a product.
 
@@ -150,11 +152,11 @@ The feature is the registry owner. `core` is always on.
 | `catalog.upsertPlanTopUp` | auto-top-up |
 | `catalogs.createDraft` | catalog-versions |
 | `catalogs.deleteDraft` | catalog-versions |
-| `catalogs.metadataFor` | catalog-versions |
-| `catalogs.perPeriodCredits` | catalog-versions |
+| `catalogs.metadataFor` | core |
+| `catalogs.perPeriodCredits` | core |
 | `catalogs.publish` | catalog-versions |
 | `catalogs.resolveForAccount` | catalog-versions |
-| `catalogs.termsFor` | catalog-versions |
+| `catalogs.termsFor` | core |
 | `catalogs.upsertEntry` | catalog-versions |
 | `checkout.createCreditPackage` | account-purchases |
 | `checkout.createOneTime` | account-purchases |
@@ -212,7 +214,7 @@ The feature is the registry owner. `core` is always on.
 | `payvora.reconcile` | core |
 | `payvora.recordEvent` | core |
 | `payvora.redactedConfig` | core |
-| `payvora.registerService` | core |
+| `payvora.registerService` | guest-orders |
 | `payvora.withEvents` | core |
 | `portal.createSession` | subscriptions |
 | `purchases.buyCreditPackageOffSession` | account-purchases |
@@ -221,14 +223,14 @@ The feature is the registry owner. `core` is always on.
 | `quotes.create` | guest-orders |
 | `server.configFromEnv` | core |
 | `server.createPayvora` | core |
-| `server.defineService` | core |
+| `server.defineService` | guest-orders |
 | `server.getDiagnostics` | core |
 | `server.HTTP_ROUTES` | core |
 | `server.inspectProject` | core |
 | `server.Payvora` | core |
 | `server.planIntegration` | core |
 | `server.REQUIRED_SCHEMA_VERSION` | core |
-| `server.seedStarterCatalog` | core |
+| `server.seedStarterCatalog` | catalog |
 | `server.validateIntegration` | core |
 | `services.get` | guest-orders |
 | `services.list` | guest-orders |

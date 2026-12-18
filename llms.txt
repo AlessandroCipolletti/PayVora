@@ -10,17 +10,17 @@ Match the product the user described:
 
 | Need | Preset | Read next |
 | --- | --- | --- |
-| Monthly plans | `saas` | [Owner billing](docs/recipes/owner-billing.md) |
-| Prepaid credits, no subscription | `credits-only` | [Credits](docs/guides/credits.md) |
-| Plans and a prepaid balance | `saas-credits` | [Owner billing](docs/recipes/owner-billing.md) |
-| A guest or agent pays for a call | `paid-api` | [Paid API](docs/recipes/paid-api.md) |
-| The user asked for every feature | `all` | [Features](docs/features.md) |
+| Monthly plans | `saas` | [Preset saas](docs/agents/presets/saas.md) |
+| Prepaid credits, no subscription | `credits-only` | [Preset credits-only](docs/agents/presets/credits-only.md) |
+| Plans and a prepaid balance | `saas-credits` | [Preset saas-credits](docs/agents/presets/saas-credits.md) |
+| A guest or agent pays for a call | `paid-api` | [Preset paid-api](docs/agents/presets/paid-api.md) |
+| The user asked for every feature | `all` | [Preset all](docs/agents/presets/all.md) |
 
 `all` installs 18 selectable features, 42 tables, and 119 routes. Do not enable `all` unless the user asks. `payvora init` with no `--preset` or `--features` throws `FEATURES_NOT_CONFIGURED`. `payvora inspect` sets `warning` when it suggests `all` only because the host files do not name a product. That suggestion is not a set to install. Set `PAYVORA_FEATURES` or pass `features`, then show the tables and routes from `payvora features list --json` before migrating. On a database that already has data, show `payvora features enable <id> --plan` before `--apply`.
 
 Pages that start with `Feature set: all` use that set so a starter seed can write a plan, a pack, a top-up price, and a service. Do not copy `all` from those pages.
 
-After the preset is set, read only the guides for features it includes. Shared payment tokens (SPT), MPP, credit drips, clawback, and catalog cohorts are outside `saas`, `credits-only`, and `saas-credits`. `paid-api` includes agent payment channels and does not include drips, clawback, or cohorts. Open [Direct SPT](docs/guides/direct-spt.md), [Machine payments](docs/guides/mpp.md), [Credits](docs/guides/credits.md), or [Versioned catalogs](docs/guides/versioned-catalogs.md) only when the chosen preset includes that feature.
+After the preset is set, read the preset page in the table and pass that preset as a literal `features` value. Read only the guides that page lists. Shared payment tokens (SPT), MPP, credit drips, clawback, and catalog cohorts are outside `saas`, `credits-only`, and `saas-credits`. `paid-api` includes agent payment channels and does not include drips, clawback, or cohorts.
 
 Counts and the full registry: [Features](docs/features.md).
 
