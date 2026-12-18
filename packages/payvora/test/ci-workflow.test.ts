@@ -9,6 +9,7 @@ import { repoRoot } from './repo-root.js'
 
 const root = repoRoot(fileURLToPath(new URL('.', import.meta.url)))
 const badge = 'https://github.com/AlessandroCipolletti/Payvora/actions/workflows/ci.yml/badge.svg'
+const stripeBadge = 'https://github.com/AlessandroCipolletti/Payvora/actions/workflows/stripe-test-mode.yml/badge.svg'
 
 function jobBlock(text: string, id: string): string {
   const marker = `  ${id}:\n`
@@ -71,10 +72,14 @@ test('monthly CI stays on Node 22 and Node 26', () => {
   for (const file of ['README.md', 'packages/payvora/README.md']) {
     const text = readFileSync(join(root, file), 'utf8')
     const badgeAt = text.indexOf(badge)
+    const stripeAt = text.indexOf(stripeBadge)
     const regionAt = text.indexOf('<!-- production-usage:start -->')
     assert.ok(badgeAt !== -1, file)
+    assert.ok(stripeAt !== -1, file)
     assert.ok(regionAt !== -1, file)
     assert.ok(badgeAt < regionAt, file)
+    assert.ok(stripeAt < regionAt, file)
+    assert.ok(badgeAt < stripeAt, file)
   }
 })
 

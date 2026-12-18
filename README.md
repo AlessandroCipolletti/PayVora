@@ -1,6 +1,7 @@
 # Payvora
 
 [![CI](https://github.com/AlessandroCipolletti/Payvora/actions/workflows/ci.yml/badge.svg)](https://github.com/AlessandroCipolletti/Payvora/actions/workflows/ci.yml)
+[![Stripe test mode](https://github.com/AlessandroCipolletti/Payvora/actions/workflows/stripe-test-mode.yml/badge.svg)](https://github.com/AlessandroCipolletti/Payvora/actions/workflows/stripe-test-mode.yml)
 
 Open-source TypeScript SDK for plans, credits, Stripe Checkout, and agent-payable one-time purchases. The host app keeps its database, users, and product logic. Payvora creates its own tables, syncs prices to the merchant's Stripe account, and exposes the same rules over a typed API and HTTP.
 
@@ -74,7 +75,7 @@ The pinned Stripe API version is `2026-11-18.endive`. Node support is `>=22.13`.
 | Channels | `checkout` by default. `spt` and `mpp` are opt-in. MPP needs a Stripe business profile id |
 | Filevora | Not a dependency. A host may install both; table prefixes differ |
 | Hosted control plane | Unsupported |
-| Stripe test-mode suite | `stripeTestModeSuite` is `tested`. Live mode and live MPP eligibility are not claimed. Read `stripeTestMode` with `tested` and `productionUsage` in [capabilities.json](docs/agents/capabilities.json) |
+| Stripe test-mode suite | `stripeTestModeSuite` is `tested`. The [Stripe test-mode badge](https://github.com/AlessandroCipolletti/Payvora/actions/workflows/stripe-test-mode.yml) is the run that calls Stripe with a test key on every push to `main`: the API tier, the webhook CLI job, and the Checkout UI tier. Live mode and live MPP eligibility are not claimed. The MPP scenario stays skipped because Stripe does not document a test-mode challenge and receipt. Read `stripeTestMode` with `tested` and `productionUsage` in [capabilities.json](docs/agents/capabilities.json). Details: [Stripe test mode](docs/agents/stripe-test-mode.md) |
 | Tax | Payvora never computes tax. Stripe Tax runs only when `stripe.tax.mode` is `stripe_tax`. Quotes keep the catalog amount and return `taxTreatment`. SPT and MPP charges are not taxed. Managed Payments is unsupported. See [Tax](docs/guides/tax.md) |
 
 Required env names are listed in the capability manifest (`PAYVORA_DATABASE_URL`, Stripe keys/mode/channels, optional business profile, `PAYVORA_LIVE_AUTHORIZED`). Details: [docs/compatibility.md](docs/compatibility.md), [docs/configuration.md](docs/configuration.md).

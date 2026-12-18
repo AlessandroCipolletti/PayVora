@@ -1,6 +1,7 @@
 # payvora
 
 [![CI](https://github.com/AlessandroCipolletti/Payvora/actions/workflows/ci.yml/badge.svg)](https://github.com/AlessandroCipolletti/Payvora/actions/workflows/ci.yml)
+[![Stripe test mode](https://github.com/AlessandroCipolletti/Payvora/actions/workflows/stripe-test-mode.yml/badge.svg)](https://github.com/AlessandroCipolletti/Payvora/actions/workflows/stripe-test-mode.yml)
 
 Payment SDK for plans, credits, Stripe Checkout, and agent-payable orders. No Payvora account.
 
@@ -28,4 +29,4 @@ See the repository [README](https://github.com/AlessandroCipolletti/Payvora#read
 
 Express hosts call `expressMiddleware` from `payvora/http` before `express.json()`. Payvora does not publish Nest or Next packages.
 
-The published package includes `capabilities.json`, `payvora.integration.json`, and `schemas/`. Agents start at `llms.txt` and `skills/payvora/SKILL.md`, choose a preset before the first migrate, then `payvora init --preset <name> --recipe nest|next|node`, `payvora migrate`, and `payvora doctor`, then the recipe for that preset under `docs/recipes/`. `payvora init` with no `--preset` or `--features` throws `FEATURES_NOT_CONFIGURED`. `stripeTestModeSuite` is `tested` for Stripe test mode. Live mode and live MPP eligibility are not claimed. Read `stripeTestMode` with `tested` and `productionUsage`. Publishing is a maintainer action (`pnpm release` from the repository).
+The published package includes `capabilities.json`, `payvora.integration.json`, and `schemas/`. Agents start at `llms.txt` and `skills/payvora/SKILL.md`, choose a preset before the first migrate, then `payvora init --preset <name> --recipe nest|next|node`, `payvora migrate`, and `payvora doctor`, then the recipe for that preset under `docs/recipes/`. `payvora init` with no `--preset` or `--features` throws `FEATURES_NOT_CONFIGURED`. `stripeTestModeSuite` is `tested` for Stripe test mode. The Stripe test-mode badge is the run that calls Stripe with a test key on every push to `main`. Live mode and live MPP eligibility are not claimed. The MPP scenario stays skipped because Stripe does not document a test-mode challenge and receipt. Read `stripeTestMode` with `tested` and `productionUsage`. Details are in `docs/agents/stripe-test-mode.md`. Publishing is a maintainer action (`pnpm release` from the repository).
