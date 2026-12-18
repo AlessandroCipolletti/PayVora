@@ -13,6 +13,7 @@ const root = repoRoot(fileURLToPath(new URL('.', import.meta.url)))
 
 const featureFiles: Record<string, string> = {
   sqliteMetadata: 'schema-ddl.test.ts',
+  mysqlMetadata: 'dialects.test.ts',
   planCatalog: 'payvora.test.ts',
   oneTimePrices: 'payvora.test.ts',
   creditPackages: 'payvora.test.ts',

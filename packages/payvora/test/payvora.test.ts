@@ -19,6 +19,7 @@ import { isMysqlUrl, mysqlConnectionUrl, toPg } from '../dist/storage/driver.js'
 import { FEATURE_IDS } from '../dist/features/registry.js'
 import { schemaSql } from '../dist/storage/schema.js'
 import { PayvoraError } from '../dist/errors.js'
+import { withIsolatedDatabase } from './external-db.js'
 import { repoRoot } from './repo-root.js'
 
 const urls = { successUrl: 'https://app.test/success', cancelUrl: 'https://app.test/cancel' }
@@ -857,19 +858,21 @@ test('http owner routes, bad webhook, live gate, manifest, cli, mcp', async () =
   assert.match(mysqlSchema, /DEFAULT \('usd'\)/)
   assert.match(schemaSql('postgres'), /"interval" TEXT NOT NULL/)
   if (process.env.PAYVORA_MYSQL_URL) {
-    const mysql = createPayvora({ storage: { databaseUrl: process.env.PAYVORA_MYSQL_URL }, features: 'all', featureEnv: null, stripe: { mode: 'fake', channels: ['checkout'] } })
-    await mysql.migrate()
-    const plan = await mysql.catalog.upsertPlan({
-      slug: `mysql-${Date.now()}`,
-      name: 'MySQL',
-      creditsPerPeriod: 100,
-      displayOrder: 1,
-      fullMonthlyListAmountCents: 1000,
-      discountedMonthlyAmountCents: 900,
-      annualDisplayMonthlyAmountCents: 800,
+    await withIsolatedDatabase(process.env.PAYVORA_MYSQL_URL, async (databaseUrl) => {
+      const mysql = createPayvora({ storage: { databaseUrl }, features: 'all', featureEnv: null, stripe: { mode: 'fake', channels: ['checkout'] } })
+      await mysql.migrate()
+      const plan = await mysql.catalog.upsertPlan({
+        slug: `mysql-${Date.now()}`,
+        name: 'MySQL',
+        creditsPerPeriod: 100,
+        displayOrder: 1,
+        fullMonthlyListAmountCents: 1000,
+        discountedMonthlyAmountCents: 900,
+        annualDisplayMonthlyAmountCents: 800,
+      })
+      assert.ok(plan.id)
+      await mysql.close()
     })
-    assert.ok(plan.id)
-    await mysql.close()
   }
   const defined = defineService({
     id: 'defined',

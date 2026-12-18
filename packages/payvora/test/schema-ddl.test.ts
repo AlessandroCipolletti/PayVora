@@ -11,7 +11,7 @@ import { PayvoraStore } from '../dist/storage/store.js'
 const SCHEMA_SQL_SHA256 = {
   sqlite: '3ad3980d84b49e075fb90e30635c14a0670866a4969015686a40a1f3fec220c7',
   postgres: 'c57e790f358168aba6084b0f3fc5ff28a7e050f460562c3536f98b199da0e7ae',
-  mysql: '0d546f712b420188e2a6a293248a77d430b35bbea1e3af95f287aadc459be972',
+  mysql: '6f1f89d7f698bb9ce451ac1d3af4a65f09f01fa84ae865c819b0d2f9a4ed4d4c',
 }
 
 const SQLITE_MASTER_SHA256 = 'ec9a53a52da2608ef15d67461814a72512e4374ff8bcbb5c4a2fc54707b2db14'

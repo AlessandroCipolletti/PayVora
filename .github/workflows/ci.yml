@@ -7,6 +7,7 @@ on:
     branches: [main]
   schedule:
     - cron: "0 9 1 * *"
+  workflow_dispatch:
 
 jobs:
   ci:
@@ -37,3 +38,44 @@ jobs:
         run: node --experimental-strip-types scripts/assert-ci-node.ts
       - run: pnpm run verify
       - run: pnpm run recipes
+
+  databases:
+    name: postgres and mysql
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: payvora
+          POSTGRES_PASSWORD: payvora
+          POSTGRES_DB: payvora
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U payvora -d payvora"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: payvora
+          MYSQL_DATABASE: payvora
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ppayvora --silent"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Run package tests on Postgres and MySQL
+        run: pnpm test
+        env:
+          PAYVORA_POSTGRES_URL: postgres://payvora:payvora@localhost:5432/payvora
+          PAYVORA_MYSQL_URL: mysql://root:payvora@127.0.0.1:3306/payvora
+          PAYVORA_REQUIRE_EXTERNAL_DB: "1"

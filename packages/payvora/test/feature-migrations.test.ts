@@ -6,6 +6,7 @@ import { openDriver } from '../dist/storage/driver.js'
 import { schemaSql } from '../dist/storage/schema.js'
 import { PayvoraStore } from '../dist/storage/store.js'
 import type { SqlDriver } from '../dist/storage/driver.js'
+import { adoptVersion3, externalDatabaseUrls, withIsolatedDatabase } from './external-db.js'
 
 function expectedTables(id: FeatureId): string[] {
   const tables = new Set<string>(CORE_FEATURE.tables)
@@ -75,46 +76,8 @@ test('a version 3 sqlite database is adopted without rewriting rows', async () =
   await store.close()
 })
 
-async function schemaVersion(driver: SqlDriver): Promise<number> {
-  try {
-    const row = await driver.get<{ version: number }>('SELECT version FROM payvora_schema_migrations ORDER BY version DESC LIMIT 1')
-    return row ? Number(row.version) : 0
-  } catch {
-    return 0
-  }
-}
-
-async function adoptLive(url: string): Promise<void> {
-  const driver = await openDriver(url)
-  const store = new PayvoraStore(driver)
-  const id = `adopt-${Date.now()}-${Math.random().toString(16).slice(2)}`
-  try {
-    await driver.exec(schemaSql(driver.dialect))
-    if (await schemaVersion(driver) < 3) {
-      await driver.run('INSERT INTO payvora_schema_migrations (version, applied_at) VALUES (?, ?)', [3, '2026-01-01T00:00:00.000Z'])
-    }
-    const before = await schemaVersion(driver)
-    await driver.run(
-      'INSERT INTO payvora_audit_logs (id, account_id, actor_type, action, payload_json, created_at) VALUES (?, NULL, NULL, ?, ?, ?)',
-      [id, 'adopt', '{"keep":true}', '2026-01-01T00:00:00.000Z'],
-    )
-    await store.migrate()
-    const kept = await driver.get<{ payload_json: string }>('SELECT payload_json FROM payvora_audit_logs WHERE id = ?', [id])
-    assert.equal(kept?.payload_json, '{"keep":true}')
-    assert.equal(await schemaVersion(driver), before)
-    const report = await store.migrationReport()
-    assert.equal(report.migrated, true)
-  } finally {
-    await driver.run('DELETE FROM payvora_audit_logs WHERE id = ?', [id]).catch(() => undefined)
-    await store.close()
-  }
-}
-
 test('postgres and mysql adopt a version 3 database when those urls are set', async () => {
-  if (process.env.PAYVORA_POSTGRES_URL) {
-    await adoptLive(process.env.PAYVORA_POSTGRES_URL)
-  }
-  if (process.env.PAYVORA_MYSQL_URL) {
-    await adoptLive(process.env.PAYVORA_MYSQL_URL)
+  for (const url of externalDatabaseUrls()) {
+    await withIsolatedDatabase(url, adoptVersion3)
   }
 })

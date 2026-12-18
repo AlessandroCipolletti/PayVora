@@ -677,7 +677,7 @@ export function dialectSql(sql: string, dialect: SchemaDialect = 'sqlite'): stri
       .replace(/\binterval TEXT NOT NULL\b/g, '"interval" TEXT NOT NULL')
       .replace(/UNIQUE\(plan_id, currency, interval\)/g, 'UNIQUE(plan_id, currency, "interval")')
   }
-  return sql
+  return mysqlIndexedText(sql
     .replace(/CREATE INDEX IF NOT EXISTS/g, 'CREATE INDEX')
     .replace(/DEFAULT '([^']*)'/g, "DEFAULT ('$1')")
     .replace(/\bid TEXT PRIMARY KEY\b/g, 'id VARCHAR(64) PRIMARY KEY')
@@ -690,13 +690,31 @@ export function dialectSql(sql: string, dialect: SchemaDialect = 'sqlite'): stri
     .replace(/\bquote_id TEXT NOT NULL UNIQUE\b/g, 'quote_id VARCHAR(64) NOT NULL UNIQUE')
     .replace(/\border_id TEXT NOT NULL UNIQUE\b/g, 'order_id VARCHAR(64) NOT NULL UNIQUE')
     .replace(/\bscope TEXT NOT NULL\b/g, 'scope VARCHAR(64) NOT NULL')
-    .replace(/\bkey TEXT NOT NULL\b/g, 'key VARCHAR(191) NOT NULL')
+    .replace(/\bkey TEXT NOT NULL\b/g, '`key` VARCHAR(191) NOT NULL')
+    .replace(/PRIMARY KEY \(scope, key\)/g, 'PRIMARY KEY (scope, `key`)')
     .replace(/\bplan_id TEXT NOT NULL\b/g, 'plan_id VARCHAR(64) NOT NULL')
     .replace(/\bcurrency TEXT NOT NULL\b/g, 'currency VARCHAR(16) NOT NULL')
     .replace(/\binterval TEXT NOT NULL\b/g, '`interval` VARCHAR(16) NOT NULL')
     .replace(/UNIQUE\(plan_id, currency, interval\)/g, 'UNIQUE(plan_id, currency, `interval`)')
     .replace(/\baccount_id TEXT NOT NULL\b/g, 'account_id VARCHAR(128) NOT NULL')
-    .replace(/\bdiscount_code_id TEXT NOT NULL\b/g, 'discount_code_id VARCHAR(64) NOT NULL')
+    .replace(/\bdiscount_code_id TEXT NOT NULL\b/g, 'discount_code_id VARCHAR(64) NOT NULL'))
+}
+
+function mysqlIndexedText(sql: string): string {
+  const indexed = new Set<string>()
+  for (const match of sql.matchAll(/(?:UNIQUE|INDEX)[^\n(]*\(([^)]+)\)/g)) {
+    for (const column of match[1].split(',')) {
+      const name = column.trim().replace(/`/g, '').split(/\s+/)[0]
+      if (name) {
+        indexed.add(name)
+      }
+    }
+  }
+  let output = sql
+  for (const column of indexed) {
+    output = output.replace(new RegExp(`\\b${column.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} TEXT\\b`, 'g'), `${column} VARCHAR(191)`)
+  }
+  return output
 }
 
 export function schemaSql(dialect: SchemaDialect = 'sqlite'): string {
