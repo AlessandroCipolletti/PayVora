@@ -60,7 +60,7 @@ function createMcpServerFor(payvora: Payvora) {
     async handle(message: { id?: unknown; method?: string; params?: any }) {
       try {
         if (message.method === 'initialize') {
-          return { jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'payvora', version: '1.0.0-rc.8' } } }
+          return { jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'payvora', version: '1.0.0-rc.9' } } }
         }
         if (message.method === 'tools/list') return { jsonrpc: '2.0', id: message.id, result: { tools: enabledTools(payvora) } }
         if (message.method === 'tools/call') {
