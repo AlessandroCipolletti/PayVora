@@ -15,4 +15,4 @@ Handled events:
 
 Replay of the same Stripe event id is ignored. Treat the browser return URL as untrusted. Credits and fulfillment come from the verified event.
 
-Nest and Next must not parse that route as JSON before Payvora sees the bytes. See [Express and Nest](express-nest.md) and [Next.js App Router](next-app-router.md).
+Express mounts `expressMiddleware` from `payvora/http` before `express.json()`. Nest and Next must not parse that route as JSON before Payvora sees the bytes. See [Express and Nest](express-nest.md) and [Next.js App Router](next-app-router.md).

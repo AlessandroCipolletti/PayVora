@@ -16,5 +16,6 @@
     "packages/payvora/src/**/*.ts",
     "packages/payvora/test/**/*.ts",
     "examples/**/*.ts"
-  ]
+  ],
+  "exclude": ["examples/**/host.snippet.ts"]
 }

@@ -2,7 +2,7 @@
 
 Feature set: all
 
-Payvora does not publish a Next package. Copy `route.ts` to `app/payvora/[[...path]]/route.ts` and keep the webhook body raw. `server.ts` is the local stand-in: it serves a catalog page and forwards every other path to that route.
+Payvora does not publish a Next package. Copy [host.snippet.ts](host.snippet.ts) to `app/payvora/[[...path]]/route.ts` and return the Web `Response` unchanged. Do not parse the webhook body first. `server.ts` is only the in-repo runner: it serves a catalog page and forwards every other path to the route.
 
 ```bash
 PAYVORA_STRIPE_MODE=fake node --experimental-strip-types examples/next-app-router/server.ts --check

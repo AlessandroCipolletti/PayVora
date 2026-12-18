@@ -61,7 +61,7 @@ const handler = createPayvoraHandler({
 })
 ```
 
-Keep `POST /internal/webhooks/stripe` on the raw body. Point Stripe at that path before test or live mode.
+Keep `POST /internal/webhooks/stripe` on the raw body. On Express, mount `expressMiddleware` from `payvora/http` before `express.json()`. Point Stripe at that path before test or live mode.
 
 ## 4. Three buyer paths
 

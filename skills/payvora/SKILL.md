@@ -27,7 +27,7 @@ Pages that start with `Feature set: all`, including `docs/quickstart.md`, use th
 4. Run `payvora inspect --json`. Note `hasFilevora` if present. Do not import Filevora from Payvora code.
 5. Run `payvora init --preset <name> --recipe nest|next|node` and, when the user wants files, add `--apply`. Configure `PAYVORA_*` only. `--apply` seeds the starter catalog. Keep the same `--preset` on that command.
 6. Run `payvora migrate`, `payvora migrate plan`, and `payvora doctor --json`.
-7. Call `createPayvora` from server code only. Mount `createPayvoraHandler` and pass `authenticate` that returns the host `accountId`, `isOwner`, and `isAdmin`.
+7. Call `createPayvora` from server code only. Mount `createPayvoraHandler` and pass `authenticate` that returns the host `accountId`, `isOwner`, and `isAdmin`. On Express or `node:http`, mount `expressMiddleware` from `payvora/http` before any JSON parser. Copy `host.snippet.ts` from the matching example. Do not copy the in-repo runner.
 8. For owner billing, follow `docs/recipes/owner-billing.md`. For a paid API, follow `docs/recipes/paid-api.md`. For Nest or Next, follow `skills/payvora/references/nest-next.md`.
 9. Use `payvora/buyer` or `payvora buy` for the guest HTTP API. Plans and credit packages need the host account bearer. Use `payvora mcp` only for Checkout pay. Never put shared payment tokens in MCP arguments.
 10. Run `payvora worker run --register <module>` for async fulfillment. Without `--register` the worker does not claim jobs.

@@ -1,7 +1,8 @@
+// In-repo runner. Copy host.snippet.ts into the host.
 // Feature set: all
 import { createServer } from 'node:http'
+import { createPayvoraHandler, expressMiddleware } from '../../packages/payvora/dist/http/index.js'
 import { createPayvora } from '../../packages/payvora/dist/server/index.js'
-import { createPayvoraHandler } from '../../packages/payvora/dist/http/index.js'
 
 const databaseUrl = process.env.PAYVORA_DATABASE_URL ?? 'sqlite:./payvora.sqlite'
 const payvora = createPayvora({
@@ -24,21 +25,7 @@ export async function start(port = Number(process.env.PORT ?? 8787)) {
     payvora,
     authenticate: async () => ({ accountId: 'acct_demo', isOwner: true }),
   })
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    const chunks: Buffer[] = []
-    for await (const chunk of req) chunks.push(Buffer.from(chunk))
-    const body = Buffer.concat(chunks)
-    const request = new Request(url, {
-      method: req.method,
-      headers: req.headers as HeadersInit,
-      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
-    })
-    const response = await handler(request)
-    res.statusCode = response.status
-    response.headers.forEach((value, key) => res.setHeader(key, value))
-    res.end(Buffer.from(await response.arrayBuffer()))
-  })
+  const server = createServer(expressMiddleware(handler))
   await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve))
   return server
 }

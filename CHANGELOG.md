@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+### Express mount
+
+`payvora/http` exports `expressMiddleware`. It forwards the raw Node request, including `POST /internal/webhooks/stripe`, to `createPayvoraHandler`. Mount it before `express.json()`. Hosts copy `host.snippet.ts` from the matching example. The in-repo runners stay on the build output.
+
 ### npm release
 
 Maintainers publish from `main` with `pnpm release`. `patch`, `minor`, and `major` publish the stable version. `prerelease` publishes a beta, and `rc` publishes a release candidate, both on the npm dist-tag `next` so `npm install payvora` stays on the latest stable version. `pnpm release:dry` runs the checks and a publish dry run. The version bump updates package.json, the CLI, OpenAPI, MCP, both capability manifests, and both integration manifests together. The npm token stays in `NPM_TOKEN` or `.env.release.local`.

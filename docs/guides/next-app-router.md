@@ -6,6 +6,6 @@ Use the Node.js runtime. In the route segment config, keep the webhook body raw.
 
 `authenticate` maps the host session to `accountId`. A demo header is only for local fake mode.
 
-[examples/next-app-router](../../examples/next-app-router) seeds the starter catalog and serves a page that lists plans, credit packages, and one-time prices. Copy `route.ts` into `app/payvora/[[...path]]/route.ts`. `payvora init --recipe next --apply` writes the same seed and handler setup.
+[examples/next-app-router](../../examples/next-app-router) seeds the starter catalog and serves a page that lists plans, credit packages, and one-time prices. Copy [host.snippet.ts](../../examples/next-app-router/host.snippet.ts) into `app/payvora/[[...path]]/route.ts` and return the Web `Response` unchanged. `server.ts` is only the in-repo runner. `payvora init --recipe next --apply` writes the same seed and handler setup.
 
 Replace starter amounts before live charges. The page is a catalog list, not a full paywall.

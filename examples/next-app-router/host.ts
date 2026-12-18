@@ -1,3 +1,4 @@
+// In-repo runner. Copy host.snippet.ts into the host.
 // Feature set: all
 import { createPayvoraHandler } from '../../packages/payvora/dist/http/index.js'
 import { createPayvora, seedStarterCatalog } from '../../packages/payvora/dist/server/index.js'

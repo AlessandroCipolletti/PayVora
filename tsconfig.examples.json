@@ -12,5 +12,6 @@
     "rewriteRelativeImportExtensions": true,
     "types": ["node"]
   },
-  "include": ["examples/**/*.ts"]
+  "include": ["examples/**/*.ts"],
+  "exclude": ["examples/**/host.snippet.ts"]
 }

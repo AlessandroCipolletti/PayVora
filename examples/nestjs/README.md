@@ -2,7 +2,7 @@
 
 Feature set: all
 
-Payvora does not publish a Nest package. This example is the mount a Nest controller should call: raw body in, Web `Request` out, host `authenticate` returning `accountId`.
+Payvora does not publish a Nest package. Copy [host.snippet.ts](host.snippet.ts) into the host. It imports `payvora/server` and `payvora/http`. `main.ts` is only the in-repo runner. A Nest controller copies the raw body into a Web `Request` and calls `handle(request)`. Do not use `expressMiddleware` here.
 
 Build the package, then:
 

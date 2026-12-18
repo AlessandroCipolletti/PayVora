@@ -19,4 +19,4 @@
 
 Public imports: `payvora/server`, `payvora/http`, `payvora/stripe`, `payvora/types`, `payvora/testing`, `payvora/manifest`, `payvora/buyer`, `payvora/mcp`.
 
-`payvora inspect` reports `nest` when `@nestjs/common` or `@nestjs/core` is installed, otherwise `next`, `express`, `fastify`, `hono`, or `node`. Those frameworks are host code. Payvora does not publish Nest or Next packages.
+`payvora inspect` reports `nest` when `@nestjs/common` or `@nestjs/core` is installed, otherwise `next`, `express`, `fastify`, `hono`, or `node`. Those frameworks are host code. Express uses `expressMiddleware` from `payvora/http`. Payvora does not publish Nest or Next packages.

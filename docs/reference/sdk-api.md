@@ -4,8 +4,10 @@ Import the server from `payvora/server`. Import the HTTP adapter from `payvora/h
 
 ```ts
 import { createPayvora, defineService, seedStarterCatalog, inspectProject, planIntegration, validateIntegration, getDiagnostics } from 'payvora/server'
-import { createPayvoraHandler } from 'payvora/http'
+import { createPayvoraHandler, expressMiddleware } from 'payvora/http'
 ```
+
+`expressMiddleware(handler)` is the Express and `node:http` mount. Call it before `express.json()`. It forwards the raw body, including `POST /internal/webhooks/stripe`.
 
 `createPayvora(config)` does not migrate. Call `payvora.migrate()` or `payvora migrate` once per deploy. `seedStarterCatalog(payvora)` writes the placeholder catalog and ignores only a missing Stripe config or a refused live mode.
 
@@ -65,7 +67,7 @@ Buyer and MCP are separate entrypoints. See [Buyer](../agents/buyer.md) and [MCP
 
 `recordEvent` writes one domain event. `withEvents` runs a function and flushes the events it records. `readyPromise` resolves after open. `doctor` reports schema, driver, and Stripe version checks. `redactedConfig` returns the config without secrets. `Payvora.fromEnv` builds a client from `PAYVORA_*`.
 
-Public functions and classes: `createPayvora`, `defineService`, `seedStarterCatalog`, `inspectProject`, `planIntegration`, `validateIntegration`, `getDiagnostics`, `configFromEnv`, `createPayvoraHandler`, `createBuyer`, `createMcpServer`, `serveMcp`, `createTestPayvora`, `readManifest`, `FakeStripe`, `RealStripe`, `parseStripeEvent`, `signStripeHeader`, `verifyStripeSignature`. `STRIPE_API_VERSION` is `2026-11-18.endive`. `HTTP_ROUTES` lists the always-on handler paths. `GET /v1/powered-by` is served only when `publicUsageEndpoint.enabled` is true. `REQUIRED_SCHEMA_VERSION` is the previous global schema that adoption recognizes. `payvora migrate status` reports each feature baseline.
+Public functions and classes: `createPayvora`, `defineService`, `seedStarterCatalog`, `inspectProject`, `planIntegration`, `validateIntegration`, `getDiagnostics`, `configFromEnv`, `createPayvoraHandler`, `expressMiddleware`, `createBuyer`, `createMcpServer`, `serveMcp`, `createTestPayvora`, `readManifest`, `FakeStripe`, `RealStripe`, `parseStripeEvent`, `signStripeHeader`, `verifyStripeSignature`. `STRIPE_API_VERSION` is `2026-11-18.endive`. `HTTP_ROUTES` lists the always-on handler paths. `GET /v1/powered-by` is served only when `publicUsageEndpoint.enabled` is true. `REQUIRED_SCHEMA_VERSION` is the previous global schema that adoption recognizes. `payvora migrate status` reports each feature baseline.
 
 `createBuyer` returns `listServices`, `getService`, `getResult`, `requestRefund`, `paymentCapabilities`, `quote`, `listPlans`, `listCreditPackages`, `listOneTimePrices`, `cancel`, `receipt`, `getAccount`, `payCreditPackage`, `paySubscription`, `createOrder`, `getOrder`, `payCheckout`, `paySpt`, and `payMpp`.
 
@@ -184,6 +186,7 @@ The feature is the registry owner. `core` is always on.
 | `events.on` | core |
 | `fulfillment.runOnce` | guest-orders |
 | `http.createPayvoraHandler` | core |
+| `http.expressMiddleware` | core |
 | `invoices.get` | core |
 | `invoices.list` | core |
 | `maintenance.prune` | core |

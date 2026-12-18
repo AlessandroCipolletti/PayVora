@@ -23,7 +23,7 @@ Payvora does not list host products. The host stores `planId`, `packageId`, and 
 This checklist does not change Boostrad. A later host project does the data migration.
 
 - [Owner billing](../recipes/owner-billing.md) covers plans, credit packs, debit, the portal, discounts, and webhooks.
-- [Nest example](../../examples/nestjs/README.md) shows the mount a Nest host uses. Payvora does not ship a Nest package.
+- [Nest snippet](../../examples/nestjs/host.snippet.ts) shows the mount a Nest host copies. Payvora does not ship a Nest package. Express hosts copy [examples/node-minimal/host.snippet.ts](../../examples/node-minimal/host.snippet.ts) and mount `expressMiddleware` before `express.json()`.
 - `accountId` is the host billing subject, returned by `authenticate`.
 - Moving existing subscribers, balances, and Stripe customer ids is host work. Payvora migrate only creates `payvora_*` tables.
 - Turning Stripe Tax on for subscribers that already exist is `payvora reconcile --enable-tax-on-existing-subscriptions`. Exclusive prices can change what those customers pay. `reconcile --apply` only replaces unspecified prices.

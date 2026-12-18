@@ -20,6 +20,10 @@ Order routes do not use this callback. They use the bearer access token.
 
 The webhook route does not use this callback. It requires the raw body and a valid `stripe-signature`.
 
+## Express
+
+`expressMiddleware` from `payvora/http` turns a Node request into that Web `Request` and writes the Web `Response` back. Mount it before `express.json()` on the Payvora paths, including `POST /internal/webhooks/stripe`. It does not read `req.body`. A parser that already consumed the stream fails the request and names that mount order. `node:http` can pass the same function to `createServer`. Nest and Next keep their own Web `Request` mounts.
+
 ## StripePort
 
 `createPayvora(config, { stripe })` accepts a port. Tests pass `FakeStripe` from `payvora/stripe`. Production uses the built-in client when no port is injected.

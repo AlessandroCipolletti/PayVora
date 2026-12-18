@@ -24,7 +24,7 @@ payvora info|doctor|migrate|migrate status|migrate plan|features list|features e
 | `init` | Dry-run file plan. With no `--preset` or `--features`, the command throws `FEATURES_NOT_CONFIGURED` | core |
 | `init --features <ids>` | Write the env example and the host example with those ids. An unknown id fails the same way startup does | core |
 | `init --preset <name>` | Write the env example and the host example with that preset. An unknown preset fails the same way startup does | core |
-| `init --recipe nest\|next\|node` | Choose the host example. Nest wins when both Nest and Next are installed | core |
+| `init --recipe nest\|next\|node` | Choose the host example. Nest wins when both Nest and Next are installed. Express detection and the node recipe export `expressMiddleware` | core |
 | `init --apply` | Write missing files, then seed the starter catalog. `--force` overwrites files | core |
 | `config validate --json` | Check the environment without opening Stripe | core |
 | `discovery export --json` | Payment capabilities for the current config | core |

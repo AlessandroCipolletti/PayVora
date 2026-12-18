@@ -26,7 +26,7 @@ pnpm add payvora
 
 Node `>=22.13`, ESM. This repository is the source. The package is publish-ready; publishing is a maintainer action. Agents must not publish.
 
-Public imports: `payvora/server`, `payvora/http`, `payvora/stripe`, `payvora/types`, `payvora/testing`, `payvora/manifest`, `payvora/buyer`, `payvora/mcp`.
+Public imports: `payvora/server`, `payvora/http`, `payvora/stripe`, `payvora/types`, `payvora/testing`, `payvora/manifest`, `payvora/buyer`, `payvora/mcp`. Express hosts call `expressMiddleware` from `payvora/http` before `express.json()`. Payvora does not publish Nest or Next packages.
 
 ### Local ports
 

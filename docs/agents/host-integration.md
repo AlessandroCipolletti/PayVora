@@ -12,7 +12,7 @@ Set `PAYVORA_DATABASE_URL` to the host database, or pass `storage.databaseUrl` t
 - `postgres://` or `postgresql://` when the optional `pg` package is installed
 - `mysql://` or `mariadb://` when the optional `mysql2` package is installed
 
-Call `payvora.migrate()` or `payvora migrate` once per deploy. Importing the package does not change schema. Tables are prefixed `payvora_`. Keep host tables separate. Store `planId`, `packageId`, and `oneTimePriceId` on the host product row and join them to `payvora_payment_logs`. Payvora does not list host products. `payvora catalog seed --starter` and `POST /v1/admin/catalog/...` manage Payvora prices only. The full-surface demo is [Quickstart](../quickstart.md). Follow it only when the preset is `all`. Nest and Next mounts are in [Express and Nest](../guides/express-nest.md) and [Next.js App Router](../guides/next-app-router.md). Join host products to `payvora_payment_logs` as described in [Cutover](cutover-checklist.md).
+Call `payvora.migrate()` or `payvora migrate` once per deploy. Importing the package does not change schema. Tables are prefixed `payvora_`. Keep host tables separate. Store `planId`, `packageId`, and `oneTimePriceId` on the host product row and join them to `payvora_payment_logs`. Payvora does not list host products. `payvora catalog seed --starter` and `POST /v1/admin/catalog/...` manage Payvora prices only. The full-surface demo is [Quickstart](../quickstart.md). Follow it only when the preset is `all`. Express uses `expressMiddleware` from `payvora/http` before any JSON parser. Nest and Next mounts are in [Express and Nest](../guides/express-nest.md) and [Next.js App Router](../guides/next-app-router.md). Copy `host.snippet.ts` from the matching example. The `run.ts`, `server.ts`, and `main.ts` files are in-repo runners. Join host products to `payvora_payment_logs` as described in [Cutover](cutover-checklist.md).
 
 ## 2. Stripe
 
@@ -22,7 +22,7 @@ Channels default to Checkout. Add `spt` when the host wants direct shared paymen
 
 A trial SetupIntent follows the payment methods enabled in the Stripe Dashboard unless the host passes `allowedPaymentMethodTypes` to `trials.createSetupIntent` or `stripe.createSetupIntent`. Pass `['card']` to keep that form on cards, or a wider list such as `['card', 'sepa_debit']` when the product should offer those methods. The host owns that choice. Payvora does not hard-code a method list. See [Trials](../guides/trials.md).
 
-Mount `POST /internal/webhooks/stripe` with the raw request body. The HTTP adapter reads `stripe-signature` and verifies it before any credit grant.
+Mount `POST /internal/webhooks/stripe` with the raw request body. On Express, `expressMiddleware` reads that body before `express.json()`. The HTTP adapter reads `stripe-signature` and verifies it before any credit grant.
 
 ## 3. Process API
 

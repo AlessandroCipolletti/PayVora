@@ -420,14 +420,19 @@ function hostExample(framework: string | null, features: string | null): string 
     : framework === 'nest'
       ? 'Nest controller: copy the raw request bytes into a Web Request, then return handler(request). Read POST /internal/webhooks/stripe before the JSON body parser.'
       : framework === 'express'
-        ? 'Mount `handler` on an Express route by converting the Node request into a Web Request. Keep the webhook body raw.'
+        ? 'Express: app.use(middleware) before express.json(). middleware reads the raw body, including POST /internal/webhooks/stripe.'
         : framework === 'fastify'
           ? 'Register a Fastify route that calls `handler` with a Web Request. Keep the webhook body raw.'
           : framework === 'hono'
             ? 'Return `handler(c.req.raw)` from a Hono route. Keep the webhook body raw.'
-            : 'Call `handler` from `node:http` by converting the Node request into a Web Request. Keep the webhook body raw.'
+            : 'node:http: createServer(middleware). Express: app.use(middleware) before express.json(). middleware reads the raw body, including POST /internal/webhooks/stripe.'
+  const usesMiddleware = framework !== 'next' && framework !== 'nest' && framework !== 'fastify' && framework !== 'hono'
+  const httpImport = usesMiddleware
+    ? "import { createPayvoraHandler, expressMiddleware } from 'payvora/http'"
+    : "import { createPayvoraHandler } from 'payvora/http'"
+  const expressExport = usesMiddleware ? '\nexport const middleware = expressMiddleware(handler)\n' : '\n'
   return `import { createPayvora, seedStarterCatalog } from 'payvora/server'
-import { createPayvoraHandler } from 'payvora/http'
+${httpImport}
 
 // ${mount}
 // The handler serves plans, credit packages, and one-time prices.
@@ -457,8 +462,7 @@ export const handler = createPayvoraHandler({
     isOwner: true,
     isAdmin: request.headers.get('x-admin') === '1',
   }),
-})
-`
+})${expressExport}`
 }
 
 async function loadWorkerHandlers(payvora: Payvora, register: string): Promise<{ ok: false; code: string; message: string } | null> {

@@ -2,6 +2,8 @@
 
 Feature set: all
 
+Copy [host.snippet.ts](host.snippet.ts) into the host. It imports `payvora/server` and `payvora/http` and mounts `expressMiddleware`. `server.ts` is only the in-repo runner. An Express app calls `app.use(middleware)` before `express.json()`.
+
 Build the package (`pnpm --filter ./packages/payvora build`), then:
 
 ```bash

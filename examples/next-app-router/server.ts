@@ -1,3 +1,4 @@
+// In-repo runner. Copy host.snippet.ts into the host.
 // Feature set: all
 import { createServer } from 'node:http'
 import { payvora, boot, stripe } from './host.ts'

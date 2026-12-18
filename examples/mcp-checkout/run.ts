@@ -1,3 +1,4 @@
+// In-repo runner. Copy host.snippet.ts into the host.
 // Feature set: paid-api
 import assert from 'node:assert/strict'
 import { createMcpServer } from '../../packages/payvora/dist/mcp/index.js'

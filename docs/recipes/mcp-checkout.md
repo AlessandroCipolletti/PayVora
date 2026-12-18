@@ -4,7 +4,7 @@ Feature set: paid-api
 
 Choose `paid-api` before migrating. MCP pay is guest-order Checkout. `examples/mcp-checkout` runs with that set.
 
-`examples/mcp-checkout` calls `pay_order` and receives a Checkout URL. The tool schema does not accept a shared payment token or a Payment credential.
+Copy [examples/mcp-checkout/host.snippet.ts](../../examples/mcp-checkout/host.snippet.ts). `run.ts` is only the in-repo runner. It calls `pay_order` and receives a Checkout URL. The tool schema does not accept a shared payment token or a Payment credential.
 
 ```bash
 node --experimental-strip-types examples/mcp-checkout/run.ts

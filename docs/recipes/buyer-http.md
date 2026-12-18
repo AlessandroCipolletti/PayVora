@@ -4,7 +4,7 @@ Feature set: paid-api
 
 Choose `paid-api` before migrating. The buyer HTTP API reads guest orders. `examples/buyer-http` runs with that set.
 
-`examples/buyer-http` uses `payvora/buyer` against the merchant handler. `payvora buy` is the same client from the command line.
+Copy [examples/buyer-http/host.snippet.ts](../../examples/buyer-http/host.snippet.ts). `run.ts` is only the in-repo runner. It uses `payvora/buyer` against the merchant handler. `payvora buy` is the same client from the command line.
 
 ```bash
 node --experimental-strip-types examples/buyer-http/run.ts

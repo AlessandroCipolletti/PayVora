@@ -1,3 +1,4 @@
+// In-repo runner. Copy host.snippet.ts into the host.
 // Feature set: saas-credits
 import assert from 'node:assert/strict'
 import { createTestPayvora } from '../../packages/payvora/dist/testing/index.js'

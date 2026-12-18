@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "baseUrl": ".",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "types": ["node"],
+    "paths": {
+      "payvora/server": ["./packages/payvora/dist/server/index.d.ts"],
+      "payvora/http": ["./packages/payvora/dist/http/index.d.ts"],
+      "payvora/stripe": ["./packages/payvora/dist/stripe/index.d.ts"],
+      "payvora/types": ["./packages/payvora/dist/types/index.d.ts"],
+      "payvora/testing": ["./packages/payvora/dist/testing/index.d.ts"],
+      "payvora/manifest": ["./packages/payvora/dist/manifest/index.d.ts"],
+      "payvora/buyer": ["./packages/payvora/dist/buyer/index.d.ts"],
+      "payvora/mcp": ["./packages/payvora/dist/mcp/index.d.ts"]
+    }
+  },
+  "include": ["examples/**/host.snippet.ts"]
+}
