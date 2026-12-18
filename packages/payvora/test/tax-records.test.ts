@@ -209,6 +209,6 @@ test('a credit note references the refund', async () => {
   assert.equal(note.taxMinor, 20)
   const body = decodeURIComponent(calls[0] ?? '')
   assert.match(body, /invoice=in_1/)
-  assert.match(body, /refund=re_1/)
+  assert.match(body, /refunds\[0\]\[refund\]=re_1/)
   assert.match(body, /lines\[0\]\[type\]=custom_line_item/)
 })

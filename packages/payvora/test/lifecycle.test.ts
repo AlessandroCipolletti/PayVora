@@ -389,7 +389,7 @@ test('real stripe builds a portal configuration and retries an upgrade that need
         return json({ id: 'sub_3ds', customer: 'cus_1', status: 'active', items: { data: [{ id: 'si_1', price: { id: 'price_old', unit_amount: 100 } }] }, metadata: {} })
       }
       if (url.includes('/subscriptions/sub_3ds') && method === 'POST' && body.includes('error_if_incomplete')) return jsonError(402, 'authentication_required')
-      if (url.includes('/subscriptions/sub_3ds') && method === 'POST' && body.includes('pending_if_incomplete')) {
+      if (url.includes('/subscriptions/sub_3ds') && method === 'POST' && body.includes('default_incomplete')) {
         return json({
           id: 'sub_3ds',
           customer: 'cus_1',

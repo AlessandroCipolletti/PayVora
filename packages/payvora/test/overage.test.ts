@@ -162,5 +162,9 @@ test('admin overage price route, settings toggle, and real stripe meter requests
   assert.match(joined, /transfer_lookup_key=true/)
   assert.match(joined, /billing\/meter_events/)
   assert.match(joined, /identifier=meter%3Ak/)
-  assert.match(joined, /billing_thresholds%5D%5Bamount_gte%5D=250/)
+  const checkout = calls.find((call) => call.includes('/checkout/sessions')) ?? ''
+  assert.equal(checkout.includes('billing_thresholds'), false)
+  assert.equal(checkout.includes('line_items%5B1%5D%5Bquantity%5D'), false)
+  await stripe.updateSubscription({ subscriptionId: 'sub_1', billingThresholdMinor: 250 })
+  assert.match(calls.join('\n'), /billing_thresholds%5Bamount_gte%5D=250/)
 })
