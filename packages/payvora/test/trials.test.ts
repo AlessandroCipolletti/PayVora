@@ -424,7 +424,12 @@ test('account trial history breaks ties by id when created_at matches', async ()
   const first = await ctx.payvora.store.insertTrial({ accountId: 'ws_order', status: 'canceled', targetPlanId: ctx.plan.id })
   const second = await ctx.payvora.store.insertTrial({ accountId: 'ws_order', status: 'failed', targetPlanId: ctx.smaller.id })
   assert.equal(first.createdAt, second.createdAt)
-  const expected = [first, second].sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))
+  const expected = [first, second].sort((left, right) => {
+    const byCreatedAt = right.createdAt.localeCompare(left.createdAt)
+    if (byCreatedAt !== 0) return byCreatedAt
+    if (left.id === right.id) return 0
+    return left.id < right.id ? 1 : -1
+  })
   const stored = await ctx.payvora.store.listTrialsForAccount('ws_order')
   const listed = await ctx.payvora.trials.listForAccount('ws_order')
   assert.deepEqual(stored.map((trial) => trial.id), expected.map((trial) => trial.id))
