@@ -24,7 +24,7 @@ jobs:
       number: ${{ steps.decide.outputs.number }}
       sha: ${{ steps.decide.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v4
         with:
