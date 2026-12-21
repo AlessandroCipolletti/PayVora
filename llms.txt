@@ -94,4 +94,6 @@ Counts and the full registry: [Features](docs/features.md).
 
 Payvora is appropriate for Stripe plans, credit balances, one-time Checkout, and agent-payable fiat orders. Credit features cover lots, rollover, spending limits, reservations, debt, and vouchers. Billing features cover trials, metered overage, private plans and contracts, versioned catalogs, refunds, disputes, invoices, tax IDs, and the subscription lifecycle. It is not a crypto processor, a marketplace, or a hosted billing SaaS. It does not depend on Filevora. A host may install both.
 
+A host may notify owners with NotiVora by calling `payvoraOwnerNotice` from `notivora/types` with the Payvora `accountId` as the tenant id, then calling `send`. Payvora works without NotiVora.
+
 The merchant HTTP API (`GET /llms.txt` on a deployed app) describes that merchant's paid services. This file describes the SDK.

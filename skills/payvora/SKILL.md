@@ -33,6 +33,8 @@ Pages that start with `Feature set: all`, including `docs/quickstart.md`, use th
 10. Run `payvora worker run --register <module>` for async fulfillment. Without `--register` the worker does not claim jobs.
 11. Report human steps that remain: Stripe account, webhook endpoint, replacing starter amounts, and `PAYVORA_LIVE_AUTHORIZED` for production.
 
+A host may notify owners with NotiVora by calling `payvoraOwnerNotice` from `notivora/types` with the Payvora `accountId` as the tenant id, then calling `send`. Payvora works without NotiVora.
+
 ## Which feature for which need
 
 Read a row only after the preset includes that feature. This table is not a second preset list.

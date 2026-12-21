@@ -98,3 +98,5 @@ A listener that throws does not undo the billing change. The row stays pending, 
 `payvora worker run --register` claims one async fulfillment job and then drains a batch of outbox rows. `payvora doctor` reports pending and dead-letter counts. `payvora reconcile` reports unpublished rows and dead letters.
 
 The order access token stays valid after payment, so the result can be downloaded again. Async fulfillment stays `queued` until a process that registered the handler runs `fulfillment.runOnce` or `payvora worker run --register`. A failed fulfillment handler does not remove `order.paid`. A repeated webhook does not insert another.
+
+A host may notify owners with NotiVora by calling `payvoraOwnerNotice` from `notivora/types` with the Payvora `accountId` as the tenant id, then calling `send`. Payvora works without NotiVora.
